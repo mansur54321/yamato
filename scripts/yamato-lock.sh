@@ -10,9 +10,10 @@ fi
 
 pidof -q hyprlock && exit 0
 
-# ii's lock takes ii's live Material colours: $ii_* for hyprlock from the file ii's
-# wallpaper switcher writes. Always written, so the `source` in it finds a file.
-ii_colors() {
+# Variables the styles' locks source: ii's live Material colours ($ii_*, from the
+# file ii's wallpaper switcher writes) and $lock_wallpaper, the picture awww shows
+# now (or `screenshot` without one). Always written, so `source` finds a file.
+lock_vars() {
     local json=$HOME/.local/state/quickshell/user/generated/colors.json
     local out=${XDG_CACHE_HOME:-$HOME/.cache}/yamato/lock-colors.conf
     mkdir -p "${out%/*}"
@@ -28,10 +29,14 @@ ii_colors() {
     else
         : > "$out.tmp"
     fi
+    local wallpaper
+    wallpaper=$(awww query 2>/dev/null | sed -n 's/.*currently displaying: image: //p' | head -n1) || :
+    # A `#` starts a comment in hyprlang; `##` is a literal one.
+    [[ -n $wallpaper && -r $wallpaper ]] && echo "\$lock_wallpaper = ${wallpaper//#/##}" >> "$out.tmp"
     mv "$out.tmp" "$out"
 }
 
 cfg=$HOME/.config/yamato/current/hyprlock.conf
 [[ -s $cfg ]] || cfg=$HOME/.config/hypr/hyprlock.conf
-ii_colors
+lock_vars
 exec hyprlock -c "$cfg"
