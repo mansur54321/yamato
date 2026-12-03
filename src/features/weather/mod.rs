@@ -14,7 +14,12 @@ use crate::config;
 use crate::features::agenda::dates;
 use crate::features::agenda::net::{self, Failure, Poller, Warned};
 use crate::features::agenda::widgets::set_class;
+use crate::panel::{Panel, Placement};
 use crate::util::{self, Subscribers};
+use crate::widgets::Reveal;
+
+/// Opening the panel fetches again when the forecast is older than this.
+const PANEL_REFRESH_AGE: Duration = Duration::from_secs(600);
 
 const EVERY: Duration = Duration::from_secs(20 * 60);
 const CACHE: &str = "weather.json";
@@ -286,9 +291,25 @@ pub fn init(shell: &Shell) {
         }
         Ok(weather.status_line())
     });
+    shell.register_panel("weather", panel);
 }
 
-/// The bar module: glyph and temperature; a click opens the agenda panel.
+/// The weather module's panel: the same block the agenda shows, on its own, so the
+/// module and the clock do not open one panel.
+fn panel(shell: &Shell) -> Panel {
+    let content = gtk::Box::builder().css_classes(["weather-panel"]).build();
+    content.append(&panel_block(shell));
+    let panel = Panel::new(shell, "weather", Placement::TopRight, Reveal::Down, &content);
+    let shell = shell.clone();
+    panel.connect_opened(move || {
+        if let Some(weather) = shell.get::<Weather>() {
+            weather.refresh_if_older(PANEL_REFRESH_AGE);
+        }
+    });
+    panel
+}
+
+/// The bar module: glyph and temperature; a click opens the weather panel.
 pub fn weather(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let Some(service) = shell.get::<Weather>() else {
         return crate::util::placeholder("weather");
@@ -303,9 +324,10 @@ pub fn weather(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         .child(&row)
         .visible(false)
         .build();
+    shell.anchor_panel("weather", &button);
     let shell = shell.clone();
     util::on_press(&button, move || {
-        if let Err(e) = shell.open_panel("agenda") {
+        if let Err(e) = shell.toggle_panel("weather") {
             log::warn!("weather: {e}");
         }
     });

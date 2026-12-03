@@ -38,6 +38,7 @@ impl Bar {
             .center_widget(&center)
             .end_widget(&right)
             .build();
+        features::bar_wheel(shell, monitor, &bar);
         let reveal = RevealBin::new(Reveal::Down, &bar);
         let window = gtk::Window::builder()
             .application(shell.app())

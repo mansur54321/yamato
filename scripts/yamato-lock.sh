@@ -39,4 +39,10 @@ lock_vars() {
 cfg=$HOME/.config/yamato/current/hyprlock.conf
 [[ -s $cfg ]] || cfg=$HOME/.config/hypr/hyprlock.conf
 lock_vars
-exec hyprlock -c "$cfg"
+# The styles' labels call yamato-lock-info (styles/lock-extras.conf); the spectrum
+# it shows is kept fresh for as long as the lock is up.
+export PATH=$HOME/.local/bin:$PATH
+yamato-lock-info cava-run &
+cava=$!
+trap 'kill "$cava" 2>/dev/null' EXIT
+hyprlock -c "$cfg"

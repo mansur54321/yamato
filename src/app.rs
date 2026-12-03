@@ -35,6 +35,8 @@ pub struct ShellInner {
     services: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
     commands: RefCell<BTreeMap<String, Command>>,
     panel_builders: RefCell<BTreeMap<String, Rc<PanelBuilder>>>,
+    /// Bar modules by the panel they open, one per bar.
+    panel_anchors: RefCell<HashMap<String, Vec<glib::WeakRef<gtk::Widget>>>>,
     panels: RefCell<HashMap<String, Panel>>,
     dnd: Cell<bool>,
     dnd_changed: Subscribers<bool>,
@@ -133,6 +135,7 @@ impl Shell {
             services: Default::default(),
             commands: Default::default(),
             panel_builders: Default::default(),
+            panel_anchors: Default::default(),
             panels: Default::default(),
             dnd: Cell::new(false),
             dnd_changed: Default::default(),
@@ -251,8 +254,31 @@ impl Shell {
             other.close();
             panel.hold_while_closing(&other);
         }
-        panel.open(self.focused_monitor().as_ref());
+        let monitor = self.focused_monitor();
+        panel.set_under(self.anchor_x(name, monitor.as_ref()));
+        panel.open(monitor.as_ref());
         Ok(())
+    }
+
+    /// The bar module `name`'s panel belongs to: the panel opens under it, however
+    /// it was asked for (a click, a bind, a command).
+    pub fn anchor_panel(&self, name: &str, module: &impl IsA<gtk::Widget>) {
+        let mut anchors = self.0.panel_anchors.borrow_mut();
+        let list = anchors.entry(name.to_owned()).or_default();
+        list.retain(|w| w.upgrade().is_some());
+        list.push(module.upcast_ref::<gtk::Widget>().downgrade());
+    }
+
+    /// Centre of the panel's module on the bar of `monitor` (else on any bar), px
+    /// from that monitor's left edge: a bar spans its monitor.
+    fn anchor_x(&self, name: &str, monitor: Option<&gdk::Monitor>) -> Option<f64> {
+        let anchors = self.0.panel_anchors.borrow();
+        let modules: Vec<gtk::Widget> =
+            anchors.get(name)?.iter().filter_map(|w| w.upgrade()).filter(|w| w.is_mapped()).collect();
+        let on = |w: &gtk::Widget| w.native().and_then(|n| n.surface()).and_then(|s| w.display().monitor_at_surface(&s));
+        let module = modules.iter().find(|w| monitor.is_some() && on(w).as_ref() == monitor).or(modules.first())?;
+        let bounds = module.compute_bounds(&module.root()?)?;
+        Some(f64::from(bounds.x() + bounds.width() / 2.0))
     }
 
     pub fn close_panel(&self, name: &str) -> Result<(), String> {

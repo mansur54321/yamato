@@ -80,6 +80,7 @@ pub fn media(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let root = gtk::Box::builder().css_classes(["module", "media"]).visible(false).build();
     root.append(&glyph);
     root.append(&text);
+    shell.anchor_panel("media", &root);
 
     // On press: the press takes keyboard focus from an open panel, which closes it before
     // the release, so toggling on release would open it again.

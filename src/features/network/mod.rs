@@ -9,6 +9,7 @@ mod wifi;
 use gtk::{gdk, glib, prelude::*};
 
 use crate::app::Shell;
+use crate::features::system::stats;
 use crate::util;
 use bars::SignalBars;
 pub use nm::{Link, NetState, Network, Status};
@@ -39,11 +40,36 @@ pub fn network(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     content.append(&glyph);
     content.append(&bars);
     content.append(&tunnel);
+    // Fixed-width figures, so the bar does not shift as the rates change; each
+    // figure starts at its arrow.
+    let figure = || gtk::Label::builder().css_classes(["net-speed", "pixel"]).xalign(0.0).build();
+    let (down, up) = (figure(), figure());
+    for (tag, value) in [("↓", &down), ("↑", &up)] {
+        content.append(&gtk::Label::builder().label(tag).css_classes(["net-speed-tag", "dim"]).build());
+        content.append(value);
+    }
+    let last = std::cell::Cell::new(stats::net_bytes());
+    let show = move || {
+        let now = stats::net_bytes();
+        let then = last.replace(now);
+        down.set_label(&speed(now.0.saturating_sub(then.0)));
+        up.set_label(&speed(now.1.saturating_sub(then.1)));
+    };
+    show();
+    let weak = content.downgrade();
+    glib::timeout_add_seconds_local(1, move || {
+        if weak.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        show();
+        glib::ControlFlow::Continue
+    });
     let button = gtk::Button::builder()
         .css_classes(["module", "network"])
         .child(&content)
         .visible(false)
         .build();
+    shell.anchor_panel("network", &button);
     // On press, like the media module: the press takes keyboard focus from the open
     // panel, which closes it before the release, so `clicked` would open it again.
     let click = gtk::GestureClick::builder()
@@ -68,6 +94,17 @@ pub fn network(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         glib::ControlFlow::Continue
     });
     button.upcast()
+}
+
+/// Bytes per second in at most four characters: 0K … 999K, 1.0M … 9.9M, 10M … 999M, 1.0G.
+fn speed(bytes: u64) -> String {
+    let k = bytes as f64 / 1024.0;
+    match k {
+        k if k < 999.5 => format!("{k:.0}K"),
+        k if k < 9.95 * 1024.0 => format!("{:.1}M", k / 1024.0),
+        k if k < 999.5 * 1024.0 => format!("{:.0}M", k / 1024.0),
+        k => format!("{:.1}G", k / 1024.0 / 1024.0),
+    }
 }
 
 fn update_module(button: &gtk::Button, glyph: &gtk::Label, bars: &SignalBars, tunnel: &gtk::Label, state: &NetState) {
@@ -220,4 +257,27 @@ fn report(state: &NetState) -> String {
         lines.push(format!("other: {} ({}, {}{pending})", c.name, c.kind, c.iface));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::speed;
+
+    #[test]
+    fn speed_fits_four_characters() {
+        let k = 1024;
+        for (bytes, text) in [
+            (0, "0K"),
+            (3 * k, "3K"),
+            (999 * k, "999K"),
+            (1000 * k, "1.0M"),
+            (9 * k * k + k * k / 2, "9.5M"),
+            (10 * k * k, "10M"),
+            (999 * k * k, "999M"),
+            (1024 * k * k, "1.0G"),
+        ] {
+            assert_eq!(speed(bytes), text);
+            assert!(speed(bytes).len() <= 4);
+        }
+    }
 }

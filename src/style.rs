@@ -303,12 +303,12 @@ impl StyleManager {
             None => None,
         };
         if let Some(path) = wallpaper.filter(|_| glib::find_program_in_path("awww").is_some()) {
-            let (kind, secs) = if startup {
-                ("none", 0.0)
+            let fps = refresh_hz(&self.display);
+            if startup {
+                restore_wallpaper(path, fps, 40);
             } else {
-                (meta.transition.as_str(), meta.transition_duration)
-            };
-            set_wallpaper(&path, kind, secs, refresh_hz(&self.display));
+                set_wallpaper(&path, &meta.transition, meta.transition_duration, fps);
+            }
         }
 
         if !startup && !util::is_test() {
@@ -443,6 +443,33 @@ fn set_wallpaper(path: &Path, transition: &str, secs: f32, fps: u32) {
         fps.to_string(),
     ];
     run_awww(argv, request, 40);
+}
+
+/// At startup awww-daemon has put its last picture back by itself, and that may be
+/// one the user chose over the style's: the style's own is set only when awww
+/// shows none (a first run). Retried like `set_wallpaper` while the daemon starts.
+fn restore_wallpaper(path: PathBuf, fps: u32, attempts: u32) {
+    let request = WALLPAPER_REQUEST.with(Cell::get);
+    let flags = gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE;
+    let process = match gio::Subprocess::newv(&["awww".as_ref(), "query".as_ref()], flags) {
+        Ok(p) => p,
+        Err(e) => return log::warn!("wallpaper: {e}"),
+    };
+    process.clone().communicate_utf8_async(None, gio::Cancellable::NONE, move |result| {
+        if WALLPAPER_REQUEST.with(Cell::get) != request {
+            return;
+        }
+        if process.is_successful() {
+            let shown = result.ok().and_then(|(out, _)| out).unwrap_or_default();
+            if !shown.contains("image:") {
+                set_wallpaper(&path, "none", 0.0, fps);
+            }
+        } else if attempts > 0 {
+            glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                restore_wallpaper(path, fps, attempts - 1)
+            });
+        }
+    });
 }
 
 fn run_awww(argv: Vec<String>, request: u64, attempts: u32) {

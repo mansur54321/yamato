@@ -126,10 +126,56 @@ text {
   color: var(--accent);
 }
 
+/* ---- notifications ------------------------------------------------------ */
+
+/* The title leads; the text under it stays quiet. */
+.notif-body {
+  color: var(--fg-dim);
+}
+
+/* In the centre each notification is a tile of the same glass as the toggles
+   above the list; the right margin keeps the tiles clear of the scrollbar. */
+.notif-row {
+  margin: 0 8px 6px 0;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background-color: rgba(168, 210, 242, 0.04);
+}
+
+.notif-row:hover {
+  background-color: var(--hover);
+}
+
+.notif-row.selected {
+  background-color: var(--glow);
+}
+
+.notif-row.critical {
+  background-image: linear-gradient(var(--urgent), var(--urgent));
+  background-size: 2px 50%;
+  background-position: left center;
+  background-repeat: no-repeat;
+  box-shadow: none;
+}
+
+/* The close mark waits for the pointer or the keyboard. */
+.notif-row .notif-close {
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+
+.notif-row:hover .notif-close,
+.notif-row.selected .notif-close {
+  opacity: 1;
+}
+
+.notif-icon-slot.photo {
+  border-radius: 8px;
+}
+
 /* An entry is a well in the glass; focus lights its rim. */
 .set-entry,
 .net-dns-entry,
-.notif-entry,
 .agenda-add-task {
   background: rgba(2, 6, 16, 0.28);
 }

@@ -147,7 +147,7 @@ impl Raw {
             return None;
         }
         let pixbuf = Pixbuf::from_bytes(&bytes, Colorspace::Rgb, alpha, 8, width, height, stride);
-        found(&fit(pixbuf)?)
+        found(&fit(square(pixbuf))?)
     }
 }
 
@@ -176,10 +176,22 @@ fn load(path: &Path) -> Option<Found> {
     if !meta.is_file() || meta.len() > MAX_FILE {
         return None;
     }
-    let pixbuf = Pixbuf::from_file_at_scale(path, MAX_SIZE, MAX_SIZE, true)
+    // Four times the size: the short side of a wide picture still fills the square.
+    let pixbuf = Pixbuf::from_file_at_scale(path, 4 * MAX_SIZE, 4 * MAX_SIZE, true)
         .map_err(|e| log::debug!("notification image {}: {e}", path.display()))
         .ok()?;
-    found(&pixbuf.apply_embedded_orientation().unwrap_or(pixbuf))
+    found(&fit(square(pixbuf.apply_embedded_orientation().unwrap_or(pixbuf)))?)
+}
+
+/// The centre square of a picture: a screenshot or a photo fills the icon's place
+/// instead of lying across it as a strip.
+fn square(pixbuf: Pixbuf) -> Pixbuf {
+    let (w, h) = (pixbuf.width(), pixbuf.height());
+    let side = w.min(h);
+    if w == h {
+        return pixbuf;
+    }
+    pixbuf.new_subpixbuf((w - side) / 2, (h - side) / 2, side, side)
 }
 
 /// The `Icon=` of `<id>.desktop`, looked up like application launchers do.

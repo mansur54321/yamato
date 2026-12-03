@@ -52,6 +52,7 @@ pub fn module(shell: &Shell, ticker: &Ticker) -> gtk::Widget {
     row.append(&date);
     row.append(&time);
     let button = gtk::Button::builder().css_classes(["module", "clock"]).child(&row).build();
+    shell.anchor_panel("agenda", &button);
     let shell = shell.clone();
     util::on_press(&button, move || {
         if let Err(e) = shell.toggle_panel("agenda") {

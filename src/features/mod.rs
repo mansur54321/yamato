@@ -129,13 +129,14 @@ pub fn populate_bar(
                 ("media", media::media),
                 ("weather", weather::weather),
                 ("tray", tray::tray),
-                ("keyboard", workspaces::keyboard),
                 ("resources", system::resources),
+                ("keyboard", workspaces::keyboard),
                 ("network", network::network),
                 ("volume", audio::volume),
                 ("battery", power::battery),
                 ("notifications", notifications::indicator),
                 ("rank", agenda::rank),
+                ("sidebar", sidebar_right::button),
             ],
         ),
     ];
@@ -146,4 +147,43 @@ pub fn populate_bar(
             }
         }
     }
+}
+
+/// The wheel over the bar, outside the modules that have a wheel of their own:
+/// brightness over the left half, volume over the right one, as on ii's bar.
+pub fn bar_wheel(shell: &Shell, monitor: &gdk::Monitor, bar: &impl IsA<gtk::Widget>) {
+    const BRIGHTNESS_STEP: i32 = 5;
+    if ii_layout() {
+        return;
+    }
+    let (shell, output, weak) = (shell.clone(), monitor.connector(), bar.downgrade());
+    // A scroll event carries no position: the pointer's last one is kept.
+    let pointer = std::rc::Rc::new(std::cell::Cell::new(f64::MAX));
+    let motion = gtk::EventControllerMotion::new();
+    let at = pointer.clone();
+    motion.connect_motion(move |_, x, _| at.set(x));
+    let at = pointer.clone();
+    motion.connect_enter(move |_, x, _| at.set(x));
+    bar.add_controller(motion);
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    let carry = std::cell::Cell::new(0.0);
+    scroll.connect_scroll(move |_, _, dy| {
+        let (whole, rest) = workspaces::notches(carry.get(), dy);
+        carry.set(rest);
+        let Some(bar) = weak.upgrade() else { return gtk::glib::Propagation::Proceed };
+        if whole == 0 {
+            return gtk::glib::Propagation::Stop;
+        }
+        if pointer.get() < f64::from(bar.width()) / 2.0 {
+            let screen = shell.get::<power::Screens>().zip(output.as_deref()).and_then(|(s, o)| s.for_output(o));
+            if let Some(screen) = screen {
+                let now = screen.set_percent(screen.percent() - whole * BRIGHTNESS_STEP);
+                shell.osd().show("光", &format!("Brightness {now}%"), Some(f64::from(now) / 100.0));
+            }
+        } else {
+            audio::wheel(&shell, -whole);
+        }
+        gtk::glib::Propagation::Stop
+    });
+    bar.add_controller(scroll);
 }

@@ -45,6 +45,12 @@ impl Placement {
 
 struct Inner {
     window: gtk::Window,
+    placement: Placement,
+    /// Where on the bar the panel was asked for, px from the monitor's left edge:
+    /// a top panel opens centred under that point, not in its corner.
+    under: Cell<Option<f64>>,
+    /// The window is off its corner, under such a point.
+    moved: Cell<bool>,
     reveal: RevealBin,
     anim: Anim,
     open: Cell<bool>,
@@ -96,6 +102,9 @@ impl Panel {
         let panel = Panel(Rc::new(Inner {
             anim: Anim::new(&reveal_bin, 0.0, Motion::Panel),
             window,
+            placement,
+            under: Cell::new(None),
+            moved: Cell::new(false),
             reveal: reveal_bin,
             open: Cell::new(false),
             stale_focus_out: Cell::new(false),
@@ -144,6 +153,44 @@ impl Panel {
             _ => glib::Propagation::Proceed,
         });
         panel.0.window.add_controller(closing);
+
+        // A right click on an entry opens GTK's text menu: a popup, which takes the
+        // keyboard and Hyprland's focus grab from the panel. The panel is held while
+        // the menu is up; the hold's end takes the grab and the focus back.
+        let menu = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let weak = Rc::downgrade(&panel.0);
+        menu.connect_pressed(move |_, _, x, y| {
+            let Some(inner) = weak.upgrade() else { return };
+            let text = inner
+                .window
+                .pick(x, y, gtk::PickFlags::DEFAULT)
+                .and_then(|w| std::iter::successors(Some(w), |w| w.parent()).find(|w| w.is::<gtk::Text>()));
+            let Some(text) = text else { return };
+            let panel = Panel(inner);
+            panel.hold(true);
+            // The text makes the menu its child while it handles this press.
+            glib::idle_add_local_once(move || {
+                let popover = std::iter::successors(text.first_child(), |w| w.next_sibling())
+                    .find_map(|w| w.downcast::<gtk::Popover>().ok())
+                    .filter(|p| p.is_visible());
+                let Some(popover) = popover else { return panel.hold(false) };
+                // Dressed like the tray's menus, in every style.
+                popover.add_css_class("tray-menu");
+                let handler = Rc::new(RefCell::new(None::<glib::SignalHandlerId>));
+                let slot = handler.clone();
+                let id = popover.connect_closed(move |popover| {
+                    if let Some(id) = slot.borrow_mut().take() {
+                        popover.disconnect(id);
+                        panel.hold(false);
+                    }
+                });
+                handler.replace(Some(id));
+            });
+        });
+        panel.0.window.add_controller(menu);
 
         // Keyboard focus moving elsewhere (a click on a window) closes the panel, unless
         // a focus grab is up: then only a click outside does. With Hyprland's
@@ -227,6 +274,12 @@ impl Panel {
         });
     }
 
+    /// Opens a top panel centred under `x` (px from the monitor's left edge, where
+    /// its bar module is) and kept on screen; `None` leaves it in its corner.
+    pub fn set_under(&self, x: Option<f64>) {
+        self.0.under.set(x);
+    }
+
     pub fn window(&self) -> &gtk::Window {
         &self.0.window
     }
@@ -255,6 +308,20 @@ impl Panel {
         }
         if let Some(monitor) = monitor {
             inner.window.set_monitor(Some(monitor));
+        }
+        let top = matches!(inner.placement, Placement::TopLeft | Placement::TopCenter | Placement::TopRight);
+        let left = inner.under.get().zip(monitor).filter(|_| top).map(|(x, monitor)| {
+            let width = inner.window.measure(gtk::Orientation::Horizontal, -1).1;
+            let left = (x - f64::from(width) / 2.0).round() as i32;
+            left.clamp(0, (monitor.geometry().width() - width).max(0))
+        });
+        // Only a panel this has moved goes back to its corner: some place themselves.
+        if left.is_some() || inner.moved.get() {
+            let anchors = inner.placement.anchors();
+            inner.window.set_anchor(Edge::Left, left.is_some() || anchors.contains(&Edge::Left));
+            inner.window.set_anchor(Edge::Right, left.is_none() && anchors.contains(&Edge::Right));
+            inner.window.set_margin(Edge::Left, left.unwrap_or(0));
+            inner.moved.set(left.is_some());
         }
         inner.window.present();
         inner.opened.emit(&());

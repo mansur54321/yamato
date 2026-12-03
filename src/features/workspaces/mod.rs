@@ -126,7 +126,7 @@ pub(super) fn on_scroll_steps(widget: &impl IsA<gtk::Widget>, step: impl Fn(i32)
 }
 
 /// Adds `dy` to the carried fraction of a notch: whole notches and the new carry.
-fn notches(carry: f64, dy: f64) -> (i32, f64) {
+pub(super) fn notches(carry: f64, dy: f64) -> (i32, f64) {
     let sum = carry + dy;
     let whole = sum.trunc();
     (whole as i32, sum - whole)

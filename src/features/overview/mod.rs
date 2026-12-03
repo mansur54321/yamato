@@ -3,8 +3,9 @@
 //! workspace grid, which gives way to the results while there is text. The
 //! prefixes and results follow ii's LauncherSearch (see `search`); the keys follow
 //! ii too: typing goes to the search, Up/Down pick a result, Enter runs it, Tab
-//! completes its name, Shift+Delete drops a clipboard entry, Left/Right switch
-//! workspaces while the search is empty, Esc closes.
+//! completes its name, Shift+Delete drops a clipboard entry, Esc closes. While the
+//! search is empty the arrows pick a workspace in the grid and Enter goes there
+//! (ii switches at once on Left/Right, which leaves no way to choose).
 //!
 //! `overview search ;` and `overview search :` open straight into the clipboard
 //! and the emoji list (Super+V, Super+.) and close again when repeated, like ii's
@@ -19,7 +20,6 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gtk::{gdk, gio, glib, pango, prelude::*};
-use gtk4_layer_shell::{KeyboardMode, LayerShell};
 
 use crate::anim::{Anim, Motion};
 use crate::app::Shell;
@@ -173,6 +173,8 @@ fn build(shell: &Shell) -> Panel {
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["ov-search"])
         .halign(gtk::Align::Center)
+        // The list and its "more below" band end at the pill's rounded corners.
+        .overflow(gtk::Overflow::Hidden)
         .build();
     search_box.append(&bar);
     search_box.append(&sep);
@@ -524,6 +526,11 @@ impl State {
         let empty = self.entry.text().is_empty();
         let rows = self.items.borrow().len().min(MAX_ROWS);
         match key {
+            gdk::Key::Left | gdk::Key::KP_Left if empty => self.grid.move_cursor(-1, 0),
+            gdk::Key::Right | gdk::Key::KP_Right if empty => self.grid.move_cursor(1, 0),
+            gdk::Key::Up | gdk::Key::KP_Up if empty => self.grid.move_cursor(0, -1),
+            gdk::Key::Down | gdk::Key::KP_Down if empty => self.grid.move_cursor(0, 1),
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter if empty && self.grid.activate_cursor() => {}
             gdk::Key::Down | gdk::Key::KP_Down if rows > 0 => {
                 self.select((self.selected() + 1).min(rows - 1));
             }
@@ -551,8 +558,6 @@ impl State {
                     None => return glib::Propagation::Proceed,
                 }
             }
-            gdk::Key::Left | gdk::Key::KP_Left if empty => self.step(false),
-            gdk::Key::Right | gdk::Key::KP_Right if empty => self.step(true),
             _ => {
                 // Typing goes to the search wherever the focus is.
                 if !self.entry.has_focus()
@@ -569,15 +574,6 @@ impl State {
             }
         }
         glib::Propagation::Stop
-    }
-
-    /// Switches workspace with the overview staying open: a workspace switch hands the
-    /// keyboard to the window there, and losing it would close the panel.
-    fn step(&self, forward: bool) {
-        let window = self.panel.window().clone();
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
-        self.grid.step(forward);
-        glib::timeout_add_local_once(Duration::from_millis(250), move || window.set_keyboard_mode(KeyboardMode::OnDemand));
     }
 
     fn activate(self: &Rc<Self>, index: i32) {

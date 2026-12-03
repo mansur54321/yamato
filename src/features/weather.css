@@ -4,6 +4,10 @@
   border-spacing: 5px;
 }
 
+.weather-panel {
+  min-width: 250px;
+}
+
 .weather-glyph {
   font-family: var(--font-display);
   color: var(--accent);

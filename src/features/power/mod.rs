@@ -269,6 +269,7 @@ pub fn battery(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     root.append(&glyph);
     root.append(&level);
 
+    shell.anchor_panel("quick", &root);
     let s = shell.clone();
     util::on_press(&root, move || {
         if let Err(e) = s.toggle_panel("quick") {

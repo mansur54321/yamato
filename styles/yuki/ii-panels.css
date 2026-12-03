@@ -153,6 +153,12 @@
 .ov-ws.bl { border-bottom-left-radius: 13px; }
 .ov-ws.br { border-bottom-right-radius: 13px; }
 
+/* The workspace the arrows picked: lit glass; the ring stays on the active one. */
+.ov-ws.selected {
+  background: var(--glow);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
 .ov-num {
   font-family: var(--font-display);
   font-weight: 400;

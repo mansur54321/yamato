@@ -55,6 +55,11 @@ popover.tray-menu modelbutton:selected {
   box-shadow: inset 2px 0 var(--accent);
 }
 
+popover.tray-menu modelbutton accelerator {
+  margin-left: 16px;
+  color: var(--fg-dim);
+}
+
 popover.tray-menu modelbutton:disabled {
   color: var(--fg-dim);
 }

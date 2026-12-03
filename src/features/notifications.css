@@ -46,6 +46,10 @@ window {
   -gtk-icon-size: var(--notif-icon-size);
 }
 
+.notif-icon-slot.photo {
+  border-radius: var(--radius-small);
+}
+
 .notif-glyph {
   font-size: 18pt;
   color: var(--fg-dim);

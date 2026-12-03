@@ -65,6 +65,8 @@ impl Card {
             .css_classes(["notif-icon-slot"])
             .valign(gtk::Align::Start)
             .hexpand(false)
+            // A picture (.photo) is cut to the slot's rounded corners.
+            .overflow(gtk::Overflow::Hidden)
             .build();
         slot.append(&image);
         slot.append(&glyph);
@@ -191,6 +193,10 @@ impl Card {
         };
         card.image.set_visible(image);
         card.glyph.set_visible(!image);
+        if let Some(slot) = card.image.parent() {
+            let photo = matches!(&*n.icon.borrow(), IconState::Ready(Some(Icon::Texture(_))));
+            if photo { slot.add_css_class("photo") } else { slot.remove_css_class("photo") }
+        }
     }
 
     pub fn refresh_time(&self, now: DateTime<Local>) {

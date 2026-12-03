@@ -9,6 +9,16 @@ window {
   border-spacing: 5px;
 }
 
+.net-speed-tag {
+  margin-left: 3px;
+  margin-right: -3px;
+}
+
+/* Room for four characters ("999K") of the pixel font. */
+.net-speed {
+  min-width: 26px;
+}
+
 .net-glyph,
 .net-wg,
 .net-head-glyph,

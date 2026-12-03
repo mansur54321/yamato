@@ -109,6 +109,7 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         root.append(&pair);
         values.push((pair, value));
     }
+    shell.anchor_panel("system", &root);
     let s = shell.clone();
     util::on_press(&root, move || {
         if let Err(e) = s.toggle_panel("system") {

@@ -69,6 +69,7 @@ pub fn indicator(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         .css_classes(["module", "notif-indicator"])
         .tooltip_text("Notifications")
         .build();
+    shell.anchor_panel(center::NAME, &button);
     let clicked = shell.clone();
     util::on_press(&button, move || {
         if let Err(e) = clicked.toggle_panel(center::NAME) {

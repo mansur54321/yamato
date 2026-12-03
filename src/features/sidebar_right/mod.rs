@@ -69,6 +69,22 @@ pub fn init(shell: &Shell) {
     });
 }
 
+/// The bar module that opens the sidebar.
+pub fn button(shell: &Shell, _monitor: &gtk::gdk::Monitor) -> gtk::Widget {
+    let button = gtk::Button::builder()
+        .label("盤")
+        .css_classes(["module", "sidebar-toggle", "display"])
+        .tooltip_text("Sidebar")
+        .build();
+    let shell = shell.clone();
+    util::on_press(&button, move || {
+        if let Err(e) = shell.toggle_panel(NAME) {
+            log::warn!("sidebar: {e}");
+        }
+    });
+    button.upcast()
+}
+
 fn build(shell: &Shell, timers: &Rc<timer::Timers>) -> Panel {
     let store = Store::load();
     let quick = toggles::QuickPanel::new(shell, &store);

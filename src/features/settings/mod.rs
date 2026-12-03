@@ -19,7 +19,7 @@ const NAME: &str = "settings";
 const FORM_MAX_HEIGHT: i32 = 620;
 
 /// Bar modules `[bar] hide` can leave out, in populate_bar's order (features/mod.rs).
-const BAR_MODULES: [&str; 15] = [
+const BAR_MODULES: [&str; 16] = [
     "style_badge",
     "workspaces",
     "title",
@@ -28,13 +28,14 @@ const BAR_MODULES: [&str; 15] = [
     "media",
     "weather",
     "tray",
-    "keyboard",
     "resources",
+    "keyboard",
     "network",
     "volume",
     "battery",
     "notifications",
     "rank",
+    "sidebar",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

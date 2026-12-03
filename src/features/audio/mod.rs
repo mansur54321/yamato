@@ -178,6 +178,16 @@ fn register_commands(shell: &Shell, cfg: Config) {
 
 // ---- bar module -------------------------------------------------------------------
 
+/// `notches` wheel steps on the output volume (up is positive), as over the module.
+pub(super) fn wheel(shell: &Shell, notches: i32) {
+    let Some(audio) = shell.get::<Audio>() else { return };
+    let cfg = Config::load();
+    let state = audio.state();
+    if let Some(sink) = state.sink() {
+        audio.set_sink_volume(&sink.name, step_percent(sink.volume, notches * cfg.step, cfg.max_volume));
+    }
+}
+
 pub fn volume(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let Some(audio) = shell.get::<Audio>() else {
         return util::placeholder("volume");
@@ -188,6 +198,7 @@ pub fn volume(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let root = gtk::Box::builder().css_classes(["module", "volume"]).visible(false).build();
     root.append(&glyph);
     root.append(&level);
+    shell.anchor_panel("audio", &root);
 
     let scroll = gtk::EventControllerScroll::new(
         gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,

@@ -160,6 +160,11 @@ pub struct Grid {
     running: RefCell<HashSet<String>>,
     /// The picture of each window in the current build, which a finished capture fills.
     pictures: RefCell<HashMap<String, gtk::Picture>>,
+    /// Workspace numbers of the tiles in the current build, and the active one's tile.
+    numbers: RefCell<Vec<i64>>,
+    active: Cell<Option<usize>>,
+    /// The tile the arrow keys picked; Enter goes there.
+    cursor: Cell<Option<usize>>,
     open: Cell<bool>,
     on_done: Box<dyn Fn()>,
     /// A window drag starts (true) or ends (false).
@@ -195,6 +200,9 @@ impl Grid {
             queue: RefCell::default(),
             running: RefCell::default(),
             pictures: RefCell::default(),
+            numbers: Default::default(),
+            active: Cell::new(None),
+            cursor: Cell::new(None),
             open: Cell::new(false),
             on_done: Box::new(on_done),
             on_drag: Rc::new(on_drag),
@@ -227,20 +235,43 @@ impl Grid {
         self.open.set(open);
         self.shots.borrow_mut().clear();
         self.queue.borrow_mut().clear();
+        self.cursor.set(None);
         if open {
             self.rebuild(true);
         }
     }
 
-    /// The previous or next workspace, like ii's Left/Right on an empty search.
-    pub fn step(&self, forward: bool) {
-        match self.shell.niri().backend() {
-            Backend::Hyprland => dispatch(Dispatch::Workspace(if forward { "r+1" } else { "r-1" })),
-            Backend::Niri => {
-                let action = if forward { Action::FocusWorkspaceDown {} } else { Action::FocusWorkspaceUp {} };
-                self.shell.niri().action(action);
+    /// Moves the keyboard pick by one tile, starting from the active workspace.
+    pub fn move_cursor(&self, dx: i64, dy: i64) {
+        let len = self.numbers.borrow().len() as i64;
+        if len == 0 {
+            return;
+        }
+        let from = self.cursor.get().or(self.active.get()).unwrap_or(0) as i64;
+        let col = (from % COLUMNS + dx).clamp(0, COLUMNS - 1);
+        let row = (from / COLUMNS + dy).clamp(0, (len - 1) / COLUMNS);
+        self.cursor.set(Some((row * COLUMNS + col).min(len - 1) as usize));
+        self.mark_cursor();
+    }
+
+    /// Goes to the picked workspace and closes the overview; false without a pick.
+    pub fn activate_cursor(&self) -> bool {
+        let number = self.cursor.get().and_then(|i| self.numbers.borrow().get(i).copied());
+        let Some(number) = number else { return false };
+        self.switch(number);
+        (self.on_done)();
+        true
+    }
+
+    fn mark_cursor(&self) {
+        let cursor = self.cursor.get().map(|i| i as i64);
+        for i in 0..self.numbers.borrow().len() as i64 {
+            if let Some(tile) = self.grid.child_at((i % COLUMNS) as i32, (i / COLUMNS) as i32) {
+                tile.set_css_classes(&tile.css_classes().iter().map(|c| c.as_str()).filter(|c| *c != "selected").collect::<Vec<_>>());
+                if cursor == Some(i) {
+                    tile.add_css_class("selected");
+                }
             }
-            Backend::None => {}
         }
     }
 
@@ -265,6 +296,9 @@ impl Grid {
             let widget = self.tile_widget(tile, row, col, pixel_scale, &mut to_capture);
             self.grid.attach(&widget, col as i32, row as i32, 1, 1);
         }
+        self.numbers.replace(layout.tiles.iter().map(|t| t.number).collect());
+        self.active.set(layout.active);
+        self.mark_cursor();
         match layout.active.and_then(|a| layout.tiles.get(a).map(|t| (a, t))) {
             Some((a, t)) => {
                 self.indicator.set_visible(true);
