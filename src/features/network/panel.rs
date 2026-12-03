@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gtk::{gio, glib, pango, prelude::*};
 
 use super::nm::{Conn, Link, NetState, Network};
+use super::wifi::Wifi;
 use super::{headline, is_urgent, kind_glyph, kind_label, set_class};
 use crate::app::Shell;
 use crate::panel::{Panel, Placement};
@@ -21,6 +22,9 @@ const DNS_PRESETS: [(&str, &str); 5] = [
     ("AdGuard", "94.140.14.14 94.140.15.15"),
     ("Yandex", "77.88.8.8 77.88.8.1"),
 ];
+
+/// Height of the other-connections list before it scrolls (about five rows).
+const OTHERS_MAX_HEIGHT: i32 = 240;
 
 const FIELDS: [&str; 8] = ["Interface", "IPv4", "IPv6", "Gateway", "DNS", "Network", "Signal", "Speed"];
 
@@ -45,6 +49,7 @@ struct View {
     others: gtk::Box,
     settings: gtk::Button,
     dns: Rc<Dns>,
+    wifi: Rc<Wifi>,
     open: Cell<bool>,
     iface: RefCell<String>,
     sample: RefCell<Option<Sample>>,
@@ -62,6 +67,7 @@ pub fn build(shell: &Shell) -> Panel {
         opened.render(&service.as_ref().map(|n| n.state()).unwrap_or_default());
         opened.settings.grab_focus();
         opened.dns.refresh();
+        opened.wifi.refresh(false);
         opened.sample.replace(None);
         sample(&opened);
         schedule(&opened);
@@ -69,6 +75,7 @@ pub fn build(shell: &Shell) -> Panel {
     let closed = view.clone();
     panel.connect_closed(move || {
         closed.open.set(false);
+        closed.wifi.close();
         if let Some(id) = closed.timer.take() {
             id.remove();
         }
@@ -139,7 +146,15 @@ impl View {
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["net-conns"])
             .build();
-        let others_section = section("他 · OTHERS", &others);
+        // Docker alone adds a bridge per network; past this height the list scrolls
+        // instead of pushing the panel off the screen.
+        let others_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(OTHERS_MAX_HEIGHT)
+            .child(&others)
+            .build();
+        let others_section = section("他 · OTHERS", &others_scroll);
 
         let settings_content = gtk::Box::builder().css_classes(["net-settings-content"]).build();
         settings_content.append(&label("設", &["net-settings-glyph", "accent"]));
@@ -161,6 +176,9 @@ impl View {
             .css_classes(["net-panel"])
             .build();
         root.append(&head);
+        // Wi-Fi first on a laptop: picking a network is why the panel is open.
+        let wifi = Wifi::new();
+        root.append(&wifi.root);
         root.append(&details);
         root.append(&traffic);
         // DNS above the other connections, which run long with docker's bridges.
@@ -183,6 +201,7 @@ impl View {
             others,
             settings,
             dns,
+            wifi,
             open: Cell::new(false),
             iface: RefCell::default(),
             sample: RefCell::new(None),

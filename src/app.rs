@@ -224,7 +224,7 @@ impl Shell {
         self.0.panel_builders.borrow_mut().insert(name.to_owned(), Rc::new(build));
     }
 
-    fn panel(&self, name: &str) -> Result<Panel, String> {
+    pub fn panel(&self, name: &str) -> Result<Panel, String> {
         if let Some(panel) = self.0.panels.borrow().get(name) {
             return Ok(panel.clone());
         }

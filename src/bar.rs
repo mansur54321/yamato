@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gtk::{gdk, prelude::*};
+use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::anim::{Anim, Motion};
@@ -73,6 +73,18 @@ impl Bar {
             {
                 inner.anim.animate_to(1.0);
             }
+        });
+        // A resizable window grows with its content but never shrinks, so after a
+        // switch to a lower style the bar kept the old height (and exclusive zone)
+        // until a restart. Not resizable for one frame, it takes its natural height;
+        // resizable again, it takes the full width the compositor gives it.
+        let weak = Rc::downgrade(&bar.0);
+        shell.style().connect_changed(move |_| {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            inner.window.set_resizable(false);
+            let window = inner.window.clone();
+            glib::idle_add_local_once(move || window.set_resizable(true));
+            glib::ControlFlow::Continue
         });
         bar.0.window.present();
         bar

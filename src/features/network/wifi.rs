@@ -1,0 +1,444 @@
+//! The Wi-Fi part of the network panel, through nmcli: the radio switch, networks
+//! in range (strongest access point per name), connect, disconnect, and a password
+//! field for a secured network NetworkManager has no secrets for. Hidden when the
+//! machine has no Wi-Fi device. The list is read when the panel opens and after
+//! each action; the refresh button asks for a rescan.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gtk::{pango, prelude::*};
+
+use crate::features::quick;
+use crate::util;
+
+/// Height of the network list before it scrolls (about six rows).
+const LIST_MAX_HEIGHT: i32 = 260;
+/// The list keeps about four rows even when the panel is taller than the screen
+/// and GTK shrinks its scrolled parts.
+const LIST_MIN_HEIGHT: i32 = 190;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ap {
+    pub ssid: String,
+    pub signal: u8,
+    /// nmcli's SECURITY ("WPA2", "WPA1 WPA2", "WPA3"); empty for an open network.
+    pub security: String,
+    pub in_use: bool,
+}
+
+pub struct Wifi {
+    pub root: gtk::Box,
+    power: gtk::Switch,
+    rescan: gtk::Button,
+    scroll: gtk::ScrolledWindow,
+    list: gtk::Box,
+    note: gtk::Label,
+    /// The Wi-Fi interface ("wlan0"); empty when there is none.
+    device: RefCell<String>,
+    /// SSID whose row shows the password field.
+    asking: RefCell<Option<String>>,
+    /// SSID being connected or disconnected.
+    busy: RefCell<Option<String>>,
+    aps: RefCell<Vec<Ap>>,
+}
+
+impl Wifi {
+    pub fn new() -> Rc<Self> {
+        let power = gtk::Switch::builder().valign(gtk::Align::Center).tooltip_text("Wi-Fi radio").build();
+        let rescan = gtk::Button::builder()
+            .child(&util::icon("refresh"))
+            .css_classes(["icon-button"])
+            .focus_on_click(false)
+            .tooltip_text("Scan again")
+            .build();
+        let title = gtk::Label::builder()
+            .label("無線 · WI-FI")
+            .xalign(0.0)
+            .hexpand(true)
+            .css_classes(["section-title"])
+            .build();
+        let head = gtk::Box::builder().css_classes(["net-wifi-head"]).build();
+        head.append(&title);
+        head.append(&rescan);
+        head.append(&power);
+
+        let list = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["net-wifi-list"])
+            .build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(LIST_MAX_HEIGHT)
+            .child(&list)
+            .build();
+        let note = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["net-conn-detail", "dim"]).build();
+        note.set_visible(false);
+
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["panel-section", "net-wifi"])
+            .visible(false)
+            .build();
+        root.append(&head);
+        root.append(&scroll);
+        root.append(&note);
+
+        let wifi = Rc::new(Self {
+            root,
+            power,
+            rescan,
+            scroll: scroll.clone(),
+            list,
+            note,
+            device: RefCell::default(),
+            asking: RefCell::new(None),
+            busy: RefCell::new(None),
+            aps: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&wifi);
+        wifi.power.connect_state_set(move |switch, on| {
+            if let Some(wifi) = weak.upgrade()
+                && switch.is_sensitive()
+                && switch.state() != on
+            {
+                let w = Rc::downgrade(&wifi);
+                quick::run(&["nmcli", "radio", "wifi", if on { "on" } else { "off" }], move |ok, out| {
+                    if let Some(wifi) = w.upgrade() {
+                        if !ok {
+                            wifi.show_note(&format!("Radio: {}", first_line(&out)));
+                        }
+                        wifi.refresh(false);
+                    }
+                });
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        let weak = Rc::downgrade(&wifi);
+        wifi.rescan.connect_clicked(move |_| {
+            if let Some(wifi) = weak.upgrade() {
+                wifi.refresh(true);
+            }
+        });
+        wifi
+    }
+
+    /// Finds the Wi-Fi device, the radio state and the networks in range.
+    pub fn refresh(self: &Rc<Self>, rescan: bool) {
+        if glib_program("nmcli").is_none() {
+            return self.root.set_visible(false);
+        }
+        let weak = Rc::downgrade(self);
+        quick::run(&["nmcli", "-t", "-e", "yes", "-f", "DEVICE,TYPE", "device"], move |ok, out| {
+            let Some(wifi) = weak.upgrade() else { return };
+            let device = if ok { wifi_device(&out) } else { None };
+            wifi.root.set_visible(device.is_some());
+            let Some(device) = device else { return };
+            wifi.device.replace(device);
+            let w = Rc::downgrade(&wifi);
+            quick::run(&["nmcli", "-t", "-f", "WIFI", "radio"], move |_, out| {
+                let Some(wifi) = w.upgrade() else { return };
+                let on = out.trim() == "enabled";
+                wifi.set_power(on);
+                if !on {
+                    wifi.aps.replace(Vec::new());
+                    return wifi.render();
+                }
+                let w = Rc::downgrade(&wifi);
+                let device = wifi.device.borrow().clone();
+                let argv = [
+                    "nmcli", "-t", "-e", "yes", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                    "ifname", &device, "--rescan", if rescan { "yes" } else { "auto" },
+                ];
+                quick::run(&argv, move |ok, out| {
+                    let Some(wifi) = w.upgrade() else { return };
+                    if ok {
+                        wifi.aps.replace(parse_list(&out));
+                    } else {
+                        wifi.show_note(&format!("Scan: {}", first_line(&out)));
+                    }
+                    wifi.render();
+                });
+            });
+        });
+    }
+
+    pub fn close(&self) {
+        self.asking.replace(None);
+        self.note.set_visible(false);
+    }
+
+    fn set_power(&self, on: bool) {
+        // Insensitive while following NetworkManager, so the handler does nothing.
+        self.power.set_sensitive(false);
+        self.power.set_state(on);
+        self.power.set_active(on);
+        self.power.set_sensitive(true);
+        self.rescan.set_sensitive(on);
+    }
+
+    fn render(self: &Rc<Self>) {
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
+        }
+        let aps = self.aps.borrow().clone();
+        if self.power.is_active() && aps.is_empty() {
+            self.list.append(&gtk::Label::builder().label("No networks found").xalign(0.0).css_classes(["dim"]).build());
+        }
+        for ap in &aps {
+            self.list.append(&self.row(ap));
+        }
+        self.scroll.set_min_content_height(if aps.len() >= 4 { LIST_MIN_HEIGHT } else { -1 });
+    }
+
+    fn row(self: &Rc<Self>, ap: &Ap) -> gtk::Box {
+        let busy = self.busy.borrow().as_deref() == Some(ap.ssid.as_str());
+        let name = gtk::Label::builder()
+            .label(&ap.ssid)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .max_width_chars(26)
+            .css_classes(["net-wifi-name"])
+            .build();
+        let detail = gtk::Label::builder().label(detail(ap, busy)).xalign(0.0).css_classes(["net-conn-detail", "dim"]).build();
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .build();
+        text.append(&name);
+        text.append(&detail);
+        let inner = gtk::Box::builder().css_classes(["net-wifi-ap"]).build();
+        inner.append(&util::icon(signal_icon(ap.signal)));
+        inner.append(&text);
+        if !ap.security.is_empty() {
+            inner.append(&util::icon("lock"));
+        }
+        let button = gtk::Button::builder()
+            .child(&inner)
+            .css_classes(["net-wifi-row"])
+            .focus_on_click(false)
+            .sensitive(self.busy.borrow().is_none())
+            .tooltip_text(if ap.in_use { "Disconnect" } else { "Connect" })
+            .build();
+        if ap.in_use {
+            button.add_css_class("on");
+        }
+        let (weak, a) = (Rc::downgrade(self), ap.clone());
+        button.connect_clicked(move |_| {
+            if let Some(wifi) = weak.upgrade() {
+                wifi.act(&a);
+            }
+        });
+
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        row.append(&button);
+        if self.asking.borrow().as_deref() == Some(ap.ssid.as_str()) {
+            let entry = gtk::PasswordEntry::builder()
+                .placeholder_text("Password")
+                .show_peek_icon(true)
+                .activates_default(false)
+                .css_classes(["net-dns-entry", "net-wifi-password"])
+                .build();
+            let (weak, ssid) = (Rc::downgrade(self), ap.ssid.clone());
+            entry.connect_activate(move |entry| {
+                let password = entry.text().to_string();
+                if let (Some(wifi), false) = (weak.upgrade(), password.is_empty()) {
+                    wifi.connect(&ssid, Some(&password));
+                }
+            });
+            row.append(&entry);
+            // Once the row is in the list: focus scrolls the field into view.
+            gtk::glib::idle_add_local_once(move || {
+                entry.grab_focus();
+            });
+        }
+        row
+    }
+
+    fn act(self: &Rc<Self>, ap: &Ap) {
+        if ap.in_use {
+            let device = self.device.borrow().clone();
+            self.run(&ap.ssid, &["nmcli", "device", "disconnect", &device]);
+        } else {
+            self.connect(&ap.ssid, None);
+        }
+    }
+
+    /// Without a password NetworkManager uses the saved profile or an open network;
+    /// when it needs secrets the row asks for them. The password goes to nmcli's
+    /// argv: visible to this user's processes for the second nmcli runs.
+    fn connect(self: &Rc<Self>, ssid: &str, password: Option<&str>) {
+        let device = self.device.borrow().clone();
+        let mut argv = vec!["nmcli", "device", "wifi", "connect", ssid, "ifname", &device];
+        if let Some(password) = password {
+            argv.extend(["password", password]);
+        }
+        self.run(ssid, &argv);
+    }
+
+    fn run(self: &Rc<Self>, ssid: &str, argv: &[&str]) {
+        if self.busy.borrow().is_some() {
+            return;
+        }
+        self.busy.replace(Some(ssid.to_owned()));
+        self.note.set_visible(false);
+        self.render();
+        let (weak, ssid) = (Rc::downgrade(self), ssid.to_owned());
+        quick::run(argv, move |ok, out| {
+            let Some(wifi) = weak.upgrade() else { return };
+            wifi.busy.replace(None);
+            if ok {
+                wifi.asking.replace(None);
+            } else if needs_secrets(&out) {
+                // Asked already: the password given was wrong.
+                if wifi.asking.replace(Some(ssid.clone())).as_deref() == Some(ssid.as_str()) {
+                    wifi.show_note(&format!("{ssid}: wrong password?"));
+                }
+            } else {
+                wifi.show_note(&format!("{ssid}: {}", first_line(&out)));
+            }
+            wifi.refresh(false);
+        });
+    }
+
+    fn show_note(&self, text: &str) {
+        self.note.set_label(text);
+        self.note.set_visible(true);
+    }
+}
+
+fn glib_program(name: &str) -> Option<std::path::PathBuf> {
+    gtk::glib::find_program_in_path(name)
+}
+
+/// `nmcli -t -e yes -f DEVICE,TYPE device`: the first "wifi" device.
+fn wifi_device(out: &str) -> Option<String> {
+    out.lines().find_map(|line| {
+        let fields = split_terse(line);
+        (fields.len() == 2 && fields[1] == "wifi").then(|| fields[0].clone())
+    })
+}
+
+/// `nmcli -t -e yes -f IN-USE,SSID,SIGNAL,SECURITY device wifi list`: one entry
+/// per SSID (the one in use, else the strongest), hidden networks left out; the
+/// network in use first, then by signal.
+pub fn parse_list(out: &str) -> Vec<Ap> {
+    let mut aps: Vec<Ap> = Vec::new();
+    for line in out.lines() {
+        let f = split_terse(line);
+        if f.len() != 4 || f[1].is_empty() {
+            continue;
+        }
+        let security = if f[3] == "--" { String::new() } else { f[3].trim().to_owned() };
+        let ap = Ap { ssid: f[1].clone(), signal: f[2].parse().unwrap_or(0), security, in_use: f[0] == "*" };
+        match aps.iter_mut().find(|a| a.ssid == ap.ssid) {
+            Some(seen) => {
+                if (ap.in_use, ap.signal) > (seen.in_use, seen.signal) {
+                    let in_use = seen.in_use || ap.in_use;
+                    *seen = Ap { in_use, ..ap };
+                } else {
+                    seen.in_use |= ap.in_use;
+                }
+            }
+            None => aps.push(ap),
+        }
+    }
+    aps.sort_by(|a, b| (b.in_use, b.signal).cmp(&(a.in_use, a.signal)).then_with(|| a.ssid.cmp(&b.ssid)));
+    aps
+}
+
+/// Splits a terse nmcli line on unescaped ':' and undoes `\:` and `\\`.
+fn split_terse(line: &str) -> Vec<String> {
+    let mut fields = vec![String::new()];
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    fields.last_mut().unwrap().push(next);
+                }
+            }
+            ':' => fields.push(String::new()),
+            c => fields.last_mut().unwrap().push(c),
+        }
+    }
+    fields
+}
+
+/// nmcli's answer when the network needs a password it does not have, or the one
+/// given was wrong (NetworkManager then reports missing secrets again).
+fn needs_secrets(out: &str) -> bool {
+    let out = out.to_lowercase();
+    out.contains("secrets were required") || out.contains("password") || out.contains("no secrets")
+}
+
+fn first_line(out: &str) -> String {
+    let line = out.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+    line.strip_prefix("Error: ").unwrap_or(line).to_owned()
+}
+
+fn detail(ap: &Ap, busy: bool) -> String {
+    if busy {
+        return if ap.in_use { "Disconnecting…" } else { "Connecting…" }.into();
+    }
+    let security = if ap.security.is_empty() { "Open" } else { ap.security.as_str() };
+    if ap.in_use {
+        format!("Connected · {security} · {}%", ap.signal)
+    } else {
+        format!("{security} · {}%", ap.signal)
+    }
+}
+
+/// The same steps as the sidebar's network tile.
+fn signal_icon(strength: u8) -> &'static str {
+    match strength {
+        81.. => "signal_wifi_4_bar",
+        61..=80 => "network_wifi_3_bar",
+        41..=60 => "network_wifi_2_bar",
+        21..=40 => "network_wifi_1_bar",
+        _ => "signal_wifi_0_bar",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terse_escapes() {
+        assert_eq!(split_terse(r"*:Cafe\: free:72:WPA2"), ["*", "Cafe: free", "72", "WPA2"]);
+        assert_eq!(split_terse(r" :a\\b::"), [" ", r"a\b", "", ""]);
+    }
+
+    #[test]
+    fn finds_wifi_device() {
+        let out = "enp35s0:ethernet\nwlan0:wifi\np2p-dev-wlan0:wifi-p2p\nlo:loopback\n";
+        assert_eq!(wifi_device(out).as_deref(), Some("wlan0"));
+        assert_eq!(wifi_device("enp35s0:ethernet\nlo:loopback\n"), None);
+    }
+
+    #[test]
+    fn list_dedups_and_sorts() {
+        let out = " :Neighbour:40:WPA2\n\
+                   *:Home:65:WPA2\n \
+                   :Home:80:WPA2\n \
+                   ::90:WPA2\n \
+                   :Cafe\\: free:55:\n \
+                   :Old:30:--\n";
+        let aps = parse_list(out);
+        let names: Vec<_> = aps.iter().map(|a| a.ssid.as_str()).collect();
+        assert_eq!(names, ["Home", "Cafe: free", "Neighbour", "Old"]);
+        assert!(aps[0].in_use);
+        assert_eq!(aps[0].signal, 65, "the access point in use, not the stronger one");
+        assert!(aps[1].security.is_empty() && aps[3].security.is_empty());
+    }
+
+    #[test]
+    fn errors() {
+        assert!(needs_secrets("Error: Connection activation failed: Secrets were required, but not provided."));
+        assert!(!needs_secrets("Error: No network with SSID 'x' found."));
+        assert_eq!(first_line("\nError: No network with SSID 'x' found.\n"), "No network with SSID 'x' found.");
+    }
+}

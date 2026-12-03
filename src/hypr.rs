@@ -157,6 +157,7 @@ pub fn action(action: Action) -> Result<(), String> {
 
 #[derive(Deserialize)]
 struct HWorkspace {
+    #[serde(default, deserialize_with = "id_or_zero")]
     id: i64,
     name: String,
     monitor: String,
@@ -173,7 +174,14 @@ struct HMonitor {
 
 #[derive(Deserialize)]
 struct HRef {
+    #[serde(default, deserialize_with = "id_or_zero")]
     id: i64,
+}
+
+/// Hyprland 0.57 gives a special workspace `"id": null`, and windows on it no id at
+/// all; as 0 they fall out with the other non-positive (special) ids.
+fn id_or_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(Option::<i64>::deserialize(d)?.unwrap_or(0))
 }
 
 #[derive(Deserialize)]
@@ -427,6 +435,18 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn special_workspace_without_id() {
+        let ws: Vec<HWorkspace> = serde_json::from_str(
+            r#"[{"id":1,"name":"1","monitor":"DP-1","lastwindow":"0x0"},
+                {"id":null,"name":"special:yamato","monitor":"DP-1","lastwindow":"0x0"}]"#,
+        )
+        .unwrap();
+        assert_eq!(ws.iter().map(|w| w.id).collect::<Vec<_>>(), [1, 0]);
+        let r: HRef = serde_json::from_str(r#"{"address":"special:yamato","type":"special"}"#).unwrap();
+        assert_eq!(r.id, 0);
+    }
 
     #[test]
     fn both_dialects() {

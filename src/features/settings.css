@@ -1,0 +1,98 @@
+/* settings: the settings panel. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+.set-panel {
+  min-width: 560px;
+  border-spacing: 14px;
+}
+
+.set-form {
+  border-spacing: 18px;
+  padding-right: 10px;
+}
+
+.set-section {
+  border-spacing: 8px;
+}
+
+.set-row {
+  border-spacing: 16px;
+}
+
+.set-names {
+  min-width: 170px;
+}
+
+.set-hint {
+  font-size: 0.85em;
+}
+
+.set-entry {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.set-entry:focus-within {
+  border-color: var(--accent);
+}
+
+.set-chips {
+  border-spacing: 6px;
+}
+
+.set-chip,
+.set-button {
+  padding: 3px 9px;
+}
+
+.set-chip:hover,
+.set-button:hover {
+  background: var(--hover);
+}
+
+.set-chip:checked {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.set-save {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.set-foot {
+  border-spacing: 8px;
+}
+
+.set-note {
+  color: var(--fg-dim);
+}
+
+.set-note.error {
+  color: var(--urgent);
+}
+
+/* base.css unsets everything, the switch included: draw it again. */
+.set-row switch {
+  min-width: 40px;
+  min-height: 22px;
+  border-radius: 11px;
+  background: var(--line);
+}
+
+.set-row switch:checked {
+  background: var(--accent);
+}
+
+.set-row switch slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 3px;
+  border-radius: 8px;
+  background: var(--fg);
+}
+
+.set-row switch:checked slider {
+  background: var(--accent-fg);
+}

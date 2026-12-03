@@ -1,0 +1,90 @@
+/* bluetooth: the Bluetooth panel. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+.bt-panel {
+  min-width: 340px;
+  border-spacing: 16px;
+}
+
+.bt-head {
+  border-spacing: 12px;
+}
+
+.bt-head .icon.bt-head-glyph {
+  min-width: 40px;
+  color: var(--accent);
+  font-size: 28px;
+}
+
+/* base.css unsets everything, the switch included: draw it again. */
+.bt-head switch {
+  min-width: 40px;
+  min-height: 22px;
+  border-radius: 11px;
+  background: var(--line);
+}
+
+.bt-head switch:checked {
+  background: var(--accent);
+}
+
+.bt-head switch slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 3px;
+  border-radius: 8px;
+  background: var(--fg);
+}
+
+.bt-head switch:checked slider {
+  background: var(--accent-fg);
+}
+
+.bt-head switch:disabled {
+  opacity: 0.4;
+}
+
+.bt-list {
+  border-spacing: 2px;
+}
+
+.bt-row {
+  border-spacing: 4px;
+}
+
+.bt-row-main {
+  padding: 5px 8px;
+  border-radius: var(--radius-small);
+  background: none;
+  box-shadow: none;
+}
+
+.bt-row-main:hover {
+  background: var(--hover);
+}
+
+.bt-device {
+  border-spacing: 12px;
+}
+
+.bt-device-glyph {
+  min-width: 22px;
+  color: var(--fg-dim);
+}
+
+.bt-row-main.on .bt-device-glyph,
+.bt-row-main.on .bt-name {
+  color: var(--accent);
+}
+
+.bt-detail {
+  font-size: 0.9em;
+}
+
+.bt-empty {
+  padding: 4px 8px;
+}
+
+.bt-note {
+  color: var(--urgent);
+}

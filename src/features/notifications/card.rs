@@ -7,6 +7,7 @@ use chrono::{DateTime, Local};
 use gtk::{gio, glib, pango, prelude::*};
 
 use super::icon::{Icon, IconState};
+use super::markup;
 use super::service::{Body, Notification, Notifications};
 use crate::util;
 use crate::widgets::Meter;
@@ -156,11 +157,12 @@ impl Card {
             card.root.remove_css_class("critical");
         }
         card.app.set_text(&n.app_name);
-        card.summary.set_text(&n.summary);
+        card.summary.set_text(&markup::first_lines(&n.summary, card.summary.lines() as usize, false));
         card.summary.set_visible(!n.summary.is_empty());
+        let lines = card.body.lines() as usize;
         match &n.body {
-            Body::Markup(markup) => card.body.set_markup(markup),
-            Body::Plain(text) => card.body.set_text(text),
+            Body::Markup(text) => card.body.set_markup(&markup::first_lines(text, lines, true)),
+            Body::Plain(text) => card.body.set_text(&markup::first_lines(text, lines, false)),
         }
         card.body.set_visible(!n.body.is_empty());
         self.show_value(n.value);

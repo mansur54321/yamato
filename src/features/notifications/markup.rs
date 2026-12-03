@@ -278,8 +278,61 @@ fn xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n') || (c >= ' ' && !c.is_control() && !matches!(c, '\u{FFFE}' | '\u{FFFF}'))
 }
 
+/// The first `lines` lines of `text` (markup when `markup`), with "…" when more
+/// follow. A label's line limit counts per paragraph, so a message of thirty short
+/// lines would otherwise show all thirty. Tags still open at the cut are closed;
+/// sanitized markup has raw `<` only in tags.
+pub fn first_lines(text: &str, lines: usize, markup: bool) -> String {
+    let mut open: Vec<&str> = Vec::new();
+    let mut seen = 0;
+    let mut chars = text.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '<' if markup => {
+                let Some(len) = text[i..].find('>') else { break };
+                let tag = &text[i + 1..i + len];
+                if let Some(name) = tag.strip_prefix('/') {
+                    if open.last() == Some(&name.trim()) {
+                        open.pop();
+                    }
+                } else {
+                    open.push(tag.split_whitespace().next().unwrap_or(""));
+                }
+                // Skip to the '>'.
+                chars.nth(text[i + 1..i + len + 1].chars().count() - 1);
+            }
+            '\n' => {
+                seen += 1;
+                if seen == lines {
+                    let mut out = text[..i].trim_end().to_owned();
+                    out.push('…');
+                    for name in open.iter().rev() {
+                        out.push_str("</");
+                        out.push_str(name);
+                        out.push('>');
+                    }
+                    return out;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn first_lines_cuts_paragraphs() {
+        assert_eq!(first_lines("a\nb\nc", 2, false), "a\nb…");
+        assert_eq!(first_lines("a\nb", 2, false), "a\nb");
+        assert_eq!(first_lines("<b>a\nb</b>\nc", 1, true), "<b>a…</b>");
+        assert_eq!(first_lines("<a href=\"x\">1</a>\n<i>2\n3</i>", 2, true), "<a href=\"x\">1</a>\n<i>2…</i>");
+        // A '<' in plain text is not a tag.
+        assert_eq!(first_lines("a<b\nc", 1, false), "a<b…");
+        assert!(is_valid(&first_lines("<b>a\n<i>b\nc</i></b>", 2, true)));
+    }
+
     use super::*;
 
     #[test]

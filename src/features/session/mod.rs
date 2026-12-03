@@ -9,7 +9,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk::{gdk, glib, prelude::*};
+use gtk::{gdk, glib, graphene, prelude::*};
+use gtk4_layer_shell::{Edge, LayerShell};
 
 use crate::app::Shell;
 
@@ -38,7 +39,10 @@ pub fn style_badge(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         let pair = s.style().meta().pair.clone().filter(|_| g.current_button() == gdk::BUTTON_PRIMARY);
         let result = match pair {
             Some(pair) => s.style().apply(&pair),
-            None => s.toggle_panel("styles"),
+            None => {
+                place_under(&s, g.widget().as_ref());
+                s.toggle_panel("styles")
+            }
         };
         if let Err(e) = result {
             log::warn!("{e}");
@@ -96,6 +100,24 @@ fn show_style(shell: &Shell, badge: &PopBin, emblem: &gtk::Label) {
         None => title.to_owned(),
     };
     badge.set_tooltip_text(Some(&tip));
+}
+
+/// Moves the styles picker under `badge`, flush with the badge's edge on the side of
+/// the screen it is on: the badge may sit anywhere in the bar.
+fn place_under(shell: &Shell, badge: Option<&gtk::Widget>) {
+    let (Some(badge), Ok(panel)) = (badge, shell.panel("styles")) else { return };
+    let Some(bar) = badge.root().and_downcast::<gtk::Window>() else { return };
+    let Some(point) = badge.compute_point(&bar, &graphene::Point::new(0.0, 0.0)) else { return };
+    let monitor = bar.surface().and_then(|s| badge.display().monitor_at_surface(&s));
+    let Some(width) = monitor.map(|m| m.geometry().width()) else { return };
+    let left = bar.margin(Edge::Left) + point.x() as i32;
+    let right = width - left - badge.width();
+    let window = panel.window();
+    let near_left = left < right;
+    window.set_anchor(Edge::Left, near_left);
+    window.set_anchor(Edge::Right, !near_left);
+    window.set_margin(Edge::Left, if near_left { left.max(0) } else { 0 });
+    window.set_margin(Edge::Right, if near_left { 0 } else { right.max(0) });
 }
 
 fn non_empty(s: &str) -> Option<&str> {

@@ -2,7 +2,9 @@
 # colours come live from the file ii's wallpaper switcher writes; shapes and
 # sizes are ii's Appearance.qml tokens. No wallpaper: live-wallpaper sets it.
 title = "ii"
-emblem = "spark"
+# ii's spark as a plain glyph: a ligature name would show as text in the
+# picker and in any style without Material Symbols.
+emblem = "✦"
 radius = 23.0
 bar_radius = 17.0
 material = "~/.local/state/quickshell/user/generated/colors.json"

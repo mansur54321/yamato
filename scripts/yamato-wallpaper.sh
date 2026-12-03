@@ -4,7 +4,9 @@
 # fuzzel instead. `set [PATH] [--mode dark|light]` applies PATH (yamato's
 # wallpaper panel, Ctrl+Super+T); without PATH ii's switcher asks for a file.
 # Without awww (the laptop) the path goes to the illogical-impulse config that
-# live-wallpaper.service reads, and that restarts.
+# live-wallpaper.service reads, and that restarts. `konachan [--mode …]` downloads
+# a random safe-rated picture at least the size of the largest monitor from
+# konachan.net into ~/Pictures/Wallpapers/konachan (the last 10 are kept).
 set -euo pipefail
 
 ii_config=${XDG_CONFIG_HOME:-$HOME/.config}/illogical-impulse/config.json
@@ -37,6 +39,42 @@ apply() {
     fi
     exec systemctl --user restart live-wallpaper.service
 }
+
+konachan() {
+    local dir=$HOME/Pictures/Wallpapers/konachan min_w=1920 min_h=1080 tags posts n i url ext out
+    mkdir -p "$dir"
+    if command -v hyprctl >/dev/null; then
+        read -r min_w min_h < <(hyprctl monitors -j | jq -r '"\([.[].width] | max) \([.[].height] | max)"') || true
+    fi
+    [[ $min_w =~ ^[0-9]+$ && $min_h =~ ^[0-9]+$ ]] || { min_w=1920 min_h=1080; }
+    tags=$(jq -rn --arg t "rating:safe width:>=$min_w height:>=$min_h score:>=20 order:random" '$t | @uri')
+    for _ in 1 2 3; do
+        posts=$(curl -fsSL --max-time 20 "https://konachan.net/post.json?tags=$tags&limit=10") || continue
+        n=$(jq length <<<"$posts")
+        for ((i = 0; i < n; i++)); do
+            url=$(jq -r ".[$i].file_url // empty" <<<"$posts")
+            [[ -n $url ]] || continue
+            ext=${url%%\?*}
+            ext=${ext##*.}
+            ext=${ext,,}
+            [[ $ext =~ ^(jpe?g|png|webp)$ ]] || continue
+            out=$dir/konachan-$(jq -r ".[$i].id" <<<"$posts").$ext
+            curl -fsSL --max-time 120 "$url" -o "$out.part" || { rm -f "$out.part"; continue; }
+            mv "$out.part" "$out"
+            # Keep the newest 10.
+            find "$dir" -maxdepth 1 -type f -name 'konachan-*' -printf '%T@ %p\n' | sort -rn | tail -n +11 |
+                cut -d' ' -f2- | xargs -r -d '\n' rm -f
+            apply "$out" "$@"
+        done
+    done
+    notify-send -a yamato -i image-x-generic "Обои" "Konachan: не удалось скачать картинку"
+    exit 1
+}
+
+if [[ ${1:-} == konachan ]]; then
+    shift
+    konachan "$@"
+fi
 
 if [[ ${1:-} == set ]]; then
     shift

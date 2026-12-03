@@ -113,3 +113,57 @@ signalbars {
   background: none;
   box-shadow: none;
 }
+
+.net-wifi-head {
+  border-spacing: 6px;
+}
+
+.net-wifi-list {
+  border-spacing: 2px;
+}
+
+.net-wifi-row {
+  padding: 5px 8px;
+  border-radius: var(--radius-small);
+}
+
+.net-wifi-row:hover {
+  background: var(--hover);
+}
+
+.net-wifi-row.on .net-wifi-name,
+.net-wifi-row.on .icon {
+  color: var(--accent);
+}
+
+.net-wifi-ap {
+  border-spacing: 12px;
+}
+
+.net-wifi-password {
+  margin: 4px 8px 6px 42px;
+}
+
+/* base.css unsets everything, the switch included: draw it again. */
+.net-wifi-head switch {
+  min-width: 40px;
+  min-height: 22px;
+  border-radius: 11px;
+  background: var(--line);
+}
+
+.net-wifi-head switch:checked {
+  background: var(--accent);
+}
+
+.net-wifi-head switch slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 3px;
+  border-radius: 8px;
+  background: var(--fg);
+}
+
+.net-wifi-head switch:checked slider {
+  background: var(--accent-fg);
+}

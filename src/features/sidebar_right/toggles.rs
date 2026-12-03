@@ -427,7 +427,7 @@ fn pack(sizes: &[u8], cols: u8, fill: bool) -> Vec<(u8, i32, u8)> {
 fn make(kind: &str, shell: &Shell) -> Option<Rc<Tile>> {
     let tile = match kind {
         "network" => network(shell),
-        "bluetooth" => bluetooth(),
+        "bluetooth" => bluetooth(shell),
         "nightLight" => night_light(shell),
         "gameMode" => game_mode(shell),
         "cloudflareWarp" => warp()?,
@@ -509,7 +509,7 @@ fn net_look(state: &NetState, wifi: bool) -> (bool, &'static str, String) {
     }
 }
 
-fn bluetooth() -> Rc<Tile> {
+fn bluetooth(shell: &Shell) -> Rc<Tile> {
     let t = Tile::new("Bluetooth");
     t.unavailable("bluetooth_disabled", "No adapter");
     let adapter = Rc::new(RefCell::new(None::<gio::DBusProxy>));
@@ -550,9 +550,9 @@ fn bluetooth() -> Rc<Tile> {
             dbus::set_prop(a, "Powered", (!dbus::bool_prop(a, "Powered")).to_variant());
         }
     });
-    if glib::find_program_in_path("blueman-manager").is_some() {
-        t.on_alt(|| util::spawn("blueman-manager"));
-    }
+    // Our own panel: blueman-manager also started blueman-applet, a second tray icon.
+    let s = shell.clone();
+    t.on_alt(move || open(&s, "bluetooth"));
     t.on_refresh(move || render());
     t
 }

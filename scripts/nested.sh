@@ -46,8 +46,11 @@ niri_socket() {
 up() {
     if ! systemctl --user is-active -q yamato-nested; then
         rm -f "$RUNTIME"/niri.$DISPLAY_NAME.*.sock
-        hyprctl -q keyword windowrule "match:class ^(niri)$, workspace special:yamato silent"
-        hyprctl -q keyword windowrule "match:class ^(niri)$, render_unfocused on"
+        # A Lua config ignores `keyword windowrule` (and answers "ok" only to eval).
+        if [[ $(hyprctl eval 'hl.window_rule({ match = { class = "^(niri)$" }, render_unfocused = true, workspace = "special:yamato silent" })' 2>/dev/null) != ok ]]; then
+            hyprctl -q keyword windowrule "match:class ^(niri)$, workspace special:yamato silent"
+            hyprctl -q keyword windowrule "match:class ^(niri)$, render_unfocused on"
+        fi
         systemd-run --user --quiet --unit=yamato-nested --collect \
             --setenv=WAYLAND_DISPLAY="$WAYLAND_DISPLAY" --setenv=XDG_RUNTIME_DIR="$RUNTIME" \
             --setenv=RUST_LOG=niri=warn niri -c "$CONFIG"

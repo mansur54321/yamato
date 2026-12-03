@@ -149,13 +149,15 @@ fn build(shell: &Shell) -> Panel {
     picker.set_tooltip_text(Some("Use the system file picker instead"));
     let random = icon_button("ifl", "wps-tool");
     random.set_tooltip_text(Some("Pick random from this folder"));
+    let konachan = icon_button("cloud_download", "wps-tool");
+    konachan.set_tooltip_text(Some("Random wallpaper from Konachan"));
     let mode_button = icon_button("dark_mode", "wps-tool");
     mode_button.set_tooltip_text(Some("Click to toggle light/dark mode\n(applied when wallpaper is chosen)"));
     let mode = mode_button.child().and_downcast::<gtk::Label>().expect("icon label");
     let search = gtk::Entry::builder().placeholder_text("Search wallpapers").css_classes(["wps-search"]).build();
     let close = icon_button("close", "wps-tool");
     close.set_tooltip_text(Some("Cancel wallpaper selection"));
-    for w in [picker.upcast_ref::<gtk::Widget>(), random.upcast_ref(), mode_button.upcast_ref(), search.upcast_ref(), close.upcast_ref()] {
+    for w in [picker.upcast_ref::<gtk::Widget>(), random.upcast_ref(), konachan.upcast_ref(), mode_button.upcast_ref(), search.upcast_ref(), close.upcast_ref()] {
         toolbar.append(w);
     }
     region.add_overlay(&toolbar);
@@ -281,6 +283,13 @@ fn build(shell: &Shell) -> Panel {
     random.connect_clicked(move |_| {
         if let Some(s) = w.upgrade() {
             s.random();
+        }
+    });
+    let w = Rc::downgrade(&state);
+    konachan.connect_clicked(move |_| {
+        if let Some(s) = w.upgrade() {
+            util::spawn_argv(&[&script(), "konachan", "--mode", s.mode_name()]);
+            s.close();
         }
     });
     let w = Rc::downgrade(&state);

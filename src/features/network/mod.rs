@@ -4,6 +4,7 @@
 mod bars;
 mod nm;
 mod panel;
+mod wifi;
 
 use gtk::{gdk, glib, prelude::*};
 

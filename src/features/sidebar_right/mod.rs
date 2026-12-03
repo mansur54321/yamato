@@ -151,8 +151,9 @@ fn header(shell: &Shell, quick: &Rc<toggles::QuickPanel>) -> (gtk::Box, gtk::Lab
     let s = shell.clone();
     button("settings", "Settings").connect_clicked(move |_| {
         let _ = s.close_panel(NAME);
-        let path = util::config_dir().join("config.toml");
-        s.spawn(&format!("xdg-open {}", glib::shell_quote(&path).to_string_lossy()));
+        if let Err(e) = s.open_panel("settings") {
+            log::warn!("sidebar_right: {e}");
+        }
     });
     let s = shell.clone();
     button("power_settings_new", "Session").connect_clicked(move |_| {
@@ -178,7 +179,11 @@ fn reload(shell: &Shell) {
     {
         log::warn!("sidebar_right: hyprctl reload: {e}");
     }
-    util::spawn_argv(&["systemctl", "--user", "--no-block", "restart", "yamato.service"]);
+    // Its own unit: under Hyprland that is yamato-desktop.service, and restarting
+    // yamato.service there would start a second shell.
+    if !util::restart_self() {
+        log::warn!("sidebar_right: not in a systemd unit, not restarting");
+    }
 }
 
 fn set_uptime(label: &gtk::Label) {

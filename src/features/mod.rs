@@ -4,6 +4,7 @@
 
 pub mod agenda;
 pub mod audio;
+pub mod bluetooth;
 pub mod ii_bar;
 pub mod keys;
 pub mod media;
@@ -15,6 +16,7 @@ pub mod paper;
 pub mod power;
 pub mod quick;
 pub mod session;
+pub mod settings;
 pub mod sidebar_left;
 pub mod sidebar_right;
 pub mod system;
@@ -29,9 +31,10 @@ use crate::app::Shell;
 
 /// Each feature's stylesheet, loaded after base.css and before the style's
 /// style.css (see `style.rs`).
-pub const CSS: [(&str, &str); 20] = [
+pub const CSS: [(&str, &str); 22] = [
     ("agenda", include_str!("agenda.css")),
     ("audio", include_str!("audio.css")),
+    ("bluetooth", include_str!("bluetooth.css")),
     ("ii_bar", include_str!("ii_bar.css")),
     ("keys", include_str!("keys.css")),
     ("media", include_str!("media.css")),
@@ -43,6 +46,7 @@ pub const CSS: [(&str, &str); 20] = [
     ("power", include_str!("power.css")),
     ("quick", include_str!("quick.css")),
     ("session", include_str!("session.css")),
+    ("settings", include_str!("settings.css")),
     ("sidebar_left", include_str!("sidebar_left.css")),
     ("sidebar_right", include_str!("sidebar_right.css")),
     ("system", include_str!("system.css")),
@@ -60,6 +64,8 @@ pub fn init(shell: &Shell) {
     weather::init(shell);
     tray::init(shell);
     network::init(shell);
+    bluetooth::init(shell);
+    settings::init(shell);
     audio::init(shell);
     notifications::init(shell);
     system::init(shell);
