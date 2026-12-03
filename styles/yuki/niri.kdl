@@ -1,0 +1,214 @@
+// 雪 Yuki: the look of niri only (no input, outputs, binds, spawns or environment).
+// A thin ice ring on the focused window, soft cool shadows, frosted blur for the
+// bar and panels, critically damped springs and a "snow dust" open/close shader.
+
+layout {
+    gaps 12
+
+    focus-ring {
+        on
+        width 2
+        active-gradient from="#dcedfb" to="#8fc1eb" angle=135
+        inactive-color "#2a3a55"
+        urgent-color "#ec6a5e"
+    }
+
+    border {
+        off
+    }
+
+    shadow {
+        on
+        softness 30
+        spread 2
+        offset x=0 y=8
+        color "#01040c99"
+        inactive-color "#01040c66"
+    }
+
+    tab-indicator {
+        active-color "#a8d2f2"
+        inactive-color "#2a3a55"
+        urgent-color "#ec6a5e"
+    }
+
+    insert-hint {
+        color "#a8d2f240"
+    }
+}
+
+// Frosted glass for the bar, panels and the OSD (GTK asks for it through
+// ext-background-effect). Smooth but not milky; noise keeps the night sky free
+// of banding; low saturation keeps the lanterns from glaring through the glass.
+blur {
+    passes 3
+    offset 3.5
+    noise 0.03
+    saturation 1.2
+}
+
+overview {
+    backdrop-color "#070b14"
+    workspace-shadow {
+        softness 40
+        spread 8
+        offset x=0 y=10
+        color "#01040c80"
+    }
+}
+
+window-rule {
+    geometry-corner-radius 13
+    clip-to-geometry true
+}
+
+// fuzzel gets the same frosted glass, corners and shadow as the panels.
+layer-rule {
+    match namespace="^launcher$"
+    geometry-corner-radius 13
+    shadow {
+        on
+        softness 24
+        spread 2
+        offset x=0 y=8
+        color "#01040c80"
+    }
+    background-effect {
+        blur true
+    }
+}
+
+// Springs without wobble everywhere: damping-ratio 1.0 arrives in minimum time
+// and never overshoots. Small epsilons keep the end smooth at 200 Hz.
+animations {
+    workspace-switch {
+        spring damping-ratio=1.0 stiffness=900 epsilon=0.0001
+    }
+
+    // Snow dust: the window condenses out of fine frost, bottom first, settling
+    // in from 98% size; grains on the threshold glow ice-white. The progress is
+    // stretched by 6% so the spring tail does not linger; the larger epsilon ends
+    // the animation soon after the window is whole.
+    window-open {
+        spring damping-ratio=1.0 stiffness=420 epsilon=0.02
+        custom-shader r"
+            float yuki_hash(vec2 p) {
+                vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
+            }
+
+            float yuki_noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(yuki_hash(i), yuki_hash(i + vec2(1.0, 0.0)), f.x),
+                           mix(yuki_hash(i + vec2(0.0, 1.0)), yuki_hash(i + vec2(1.0, 1.0)), f.x),
+                           f.y);
+            }
+
+            // Threshold per logical pixel: soft clumps plus a 2 px crystal grain.
+            float yuki_frost(vec2 px) {
+                float n = 0.6 * yuki_noise(px / 34.0) + 0.4 * yuki_hash(floor(px / 2.0));
+                return clamp((n - 0.5) * 1.6 + 0.5, 0.0, 1.0);
+            }
+
+            vec4 yuki_snow(vec2 uv, float a) {
+                vec3 tex = niri_geo_to_tex * vec3(uv, 1.0);
+                vec4 color = texture2D(niri_tex, tex.st);
+                vec2 inside = step(vec2(0.0), tex.st) * step(tex.st, vec2(1.0));
+                color *= inside.x * inside.y;
+                float edge = 4.0 * a * (1.0 - a);
+                color.rgb = mix(color.rgb, vec3(0.86, 0.93, 1.0) * color.a, 0.8 * edge);
+                return color * a;
+            }
+
+            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+                float p = min(niri_clamped_progress * 1.06, 1.0);
+                vec2 uv = (coords_geo.xy - 0.5) / mix(0.98, 1.0, p) + 0.5;
+                vec2 px = uv * size_geo.xy + niri_random_seed * 1000.0;
+                float n = 0.75 * yuki_frost(px) + 0.25 * (1.0 - uv.y);
+                float w = 0.22;
+                return yuki_snow(uv, smoothstep(n, n + w, p * (1.0 + w)));
+            }
+        "
+    }
+
+    // The reverse: the window falls apart into frost, top first, drifting down
+    // by 10 px.
+    window-close {
+        spring damping-ratio=1.0 stiffness=520 epsilon=0.02
+        custom-shader r"
+            float yuki_hash(vec2 p) {
+                vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
+            }
+
+            float yuki_noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(yuki_hash(i), yuki_hash(i + vec2(1.0, 0.0)), f.x),
+                           mix(yuki_hash(i + vec2(0.0, 1.0)), yuki_hash(i + vec2(1.0, 1.0)), f.x),
+                           f.y);
+            }
+
+            float yuki_frost(vec2 px) {
+                float n = 0.6 * yuki_noise(px / 34.0) + 0.4 * yuki_hash(floor(px / 2.0));
+                return clamp((n - 0.5) * 1.6 + 0.5, 0.0, 1.0);
+            }
+
+            vec4 yuki_snow(vec2 uv, float a) {
+                vec3 tex = niri_geo_to_tex * vec3(uv, 1.0);
+                vec4 color = texture2D(niri_tex, tex.st);
+                vec2 inside = step(vec2(0.0), tex.st) * step(tex.st, vec2(1.0));
+                color *= inside.x * inside.y;
+                float edge = 4.0 * a * (1.0 - a);
+                color.rgb = mix(color.rgb, vec3(0.86, 0.93, 1.0) * color.a, 0.8 * edge);
+                return color * a;
+            }
+
+            vec4 close_color(vec3 coords_geo, vec3 size_geo) {
+                float p = min(niri_clamped_progress * 1.06, 1.0);
+                vec2 uv = coords_geo.xy - vec2(0.0, 10.0 * p * p / size_geo.y);
+                vec2 px = uv * size_geo.xy + niri_random_seed * 1000.0;
+                float n = 0.75 * yuki_frost(px) + 0.25 * uv.y;
+                float w = 0.22;
+                return yuki_snow(uv, 1.0 - smoothstep(n, n + w, p * (1.0 + w)));
+            }
+        "
+    }
+
+    horizontal-view-movement {
+        spring damping-ratio=1.0 stiffness=760 epsilon=0.0001
+    }
+
+    window-movement {
+        spring damping-ratio=1.0 stiffness=760 epsilon=0.0001
+    }
+
+    window-resize {
+        spring damping-ratio=1.0 stiffness=760 epsilon=0.0001
+    }
+
+    config-notification-open-close {
+        spring damping-ratio=1.0 stiffness=800 epsilon=0.001
+    }
+
+    exit-confirmation-open-close {
+        spring damping-ratio=1.0 stiffness=600 epsilon=0.01
+    }
+
+    screenshot-ui-open {
+        spring damping-ratio=1.0 stiffness=900 epsilon=0.001
+    }
+
+    overview-open-close {
+        spring damping-ratio=1.0 stiffness=700 epsilon=0.0001
+    }
+
+    recent-windows-close {
+        spring damping-ratio=1.0 stiffness=800 epsilon=0.001
+    }
+}

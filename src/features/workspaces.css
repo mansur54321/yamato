@@ -1,0 +1,58 @@
+/* workspaces: workspaces, window title, keyboard layout. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+.ws-items {
+  border-spacing: 2px;
+}
+
+/* Sans medium: at bar size the Mincho's hairline horizontals fade and 三 loses a stroke. */
+.ws-item {
+  padding: 0 5px;
+  font-weight: 500;
+}
+
+.ws-item.empty {
+  color: var(--fg-dim);
+}
+
+.ws-item:hover,
+.ws-item.active {
+  color: var(--accent);
+}
+
+/* The active workspace of an output without focus. */
+.ws-item.active:not(.focused) {
+  color: var(--fg);
+}
+
+/* The second selector outranks the rule above, where :not(.focused) counts as a class. */
+.ws-item.urgent,
+.ws-item.urgent.active:not(.focused) {
+  color: var(--urgent);
+}
+
+/* A dot rather than an underline: a line under 一 or 二 reads as 二 or 三. */
+.ws-indicator {
+  min-width: 4px;
+  min-height: 4px;
+  margin-bottom: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.workspaces:not(.focused) .ws-indicator {
+  background: var(--fg-dim);
+}
+
+.module.title {
+  color: var(--fg-dim);
+}
+
+.module.keyboard {
+  font-size: 0.9em;
+  letter-spacing: 0.06em;
+}
+
+.module.keyboard:hover {
+  color: var(--accent);
+}

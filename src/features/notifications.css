@@ -1,0 +1,157 @@
+/* notifications: popups, notification centre, bar indicator. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+window {
+  --notif-width: 340px;
+  --notif-center-width: 380px;
+  --notif-icon-size: 36px;
+}
+
+/* One popup. The stack draws them; their margins are the gaps between them. */
+.notif-card {
+  min-width: var(--notif-width);
+  margin: var(--gap) var(--gap) 0 var(--gap);
+  padding: 10px 12px;
+  border-spacing: 8px;
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px var(--shadow);
+}
+
+/* A straight urgent stripe in the left padding, clear of the rounded corners. */
+.notif-card.critical {
+  background-image: linear-gradient(var(--urgent), var(--urgent));
+  background-size: 2px 100%;
+  background-origin: content-box;
+  background-position: -7px 0;
+  background-repeat: no-repeat;
+}
+
+.notif-main {
+  border-spacing: 10px;
+}
+
+.notif-text {
+  border-spacing: 2px;
+}
+
+.notif-icon-slot {
+  min-width: var(--notif-icon-size);
+  min-height: var(--notif-icon-size);
+}
+
+.notif-icon {
+  -gtk-icon-size: var(--notif-icon-size);
+}
+
+.notif-glyph {
+  font-size: 18pt;
+  color: var(--fg-dim);
+}
+
+.critical .notif-glyph {
+  color: var(--urgent);
+}
+
+.notif-header {
+  border-spacing: 6px;
+  font-size: 0.85em;
+}
+
+.notif-close {
+  min-width: 20px;
+  min-height: 20px;
+  color: var(--fg-dim);
+}
+
+.notif-close:hover {
+  color: var(--fg);
+}
+
+.notif-summary {
+  font-weight: bold;
+}
+
+.notif-body link {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.notif-meter {
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.notif-actions {
+  border-spacing: 6px;
+}
+
+.notif-action:hover,
+.notif-clear:hover {
+  background: var(--hover);
+}
+
+/* The centre. */
+.notif-center {
+  min-width: var(--notif-center-width);
+  border-spacing: 10px;
+}
+
+.notif-toggles {
+  border-spacing: 6px;
+}
+
+.notif-toggle-box {
+  border-spacing: 2px;
+}
+
+.notif-toggle-glyph {
+  font-size: 1.3em;
+}
+
+.notif-toggle-text {
+  font-size: 0.85em;
+}
+
+/* Devil Trigger burns in the rank red. */
+.toggle.notif-toggle-dt.on {
+  color: var(--rank-red);
+  box-shadow: inset 0 -2px var(--rank-red);
+}
+
+.notif-center-head {
+  border-spacing: 8px;
+}
+
+.notif-row {
+  margin-bottom: 2px;
+}
+
+.notif-entry {
+  border-spacing: 6px;
+}
+
+/* The urgent edge takes the place of the selection edge: one edge, one gutter. */
+.notif-row.critical {
+  box-shadow: inset 2px 0 var(--urgent);
+}
+
+.notif-empty {
+  padding: 28px 0;
+  border-spacing: 6px;
+}
+
+.notif-empty-glyph {
+  font-size: 40pt;
+}
+
+/* Bar indicator. */
+.notif-indicator-box {
+  border-spacing: 4px;
+}
+
+.notif-dnd {
+  color: var(--accent);
+}

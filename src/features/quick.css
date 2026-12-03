@@ -1,0 +1,52 @@
+/* quick: quick settings card (battery, profiles, sliders, toggles, actions). */
+
+.quick-panel {
+  min-width: 360px;
+  border-spacing: 10px;
+}
+
+.qs-profiles {
+  border-spacing: 4px;
+}
+
+.qs-profile {
+  font-size: 0.85em;
+  padding: 4px 6px;
+}
+
+.qs-sliders {
+  border-spacing: 10px 6px;
+}
+
+.qs-slider-glyph {
+  min-width: 1.4em;
+}
+
+.qs-toggles {
+  border-spacing: 4px;
+}
+
+.qt {
+  padding: 6px 2px;
+}
+
+.qt-glyph {
+  font-size: 1.3em;
+}
+
+.qt-name {
+  font-size: 0.8em;
+}
+
+.qt-caption {
+  font-size: 0.7em;
+}
+
+.qs-actions {
+  border-spacing: 4px;
+}
+
+.qs-action {
+  font-size: 1.1em;
+  padding: 6px 0;
+}

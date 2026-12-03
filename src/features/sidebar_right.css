@@ -1,0 +1,511 @@
+/* Right sidebar (quickshell ii): layout and sizes; styles/ii/sidebar-right.css
+   gives it ii's Material colours. */
+
+.sbr {
+  min-width: 440px;
+}
+
+.sbr > * {
+  margin-bottom: 10px;
+}
+
+.sbr > *:last-child {
+  margin-bottom: 0;
+}
+
+/* Header */
+.sbr-header {
+  padding: 0 5px;
+}
+
+.sbr-uptime {
+  padding: 5px 10px 5px 5px;
+  border-radius: 9999px;
+}
+
+.sbr-uptime-text {
+  margin-left: 8px;
+  font-size: 15px;
+}
+
+.sbr-header-button {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 9999px;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.sbr-header-button:hover {
+  background: var(--hover);
+}
+
+.sbr-header-button.on {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Quick toggles */
+.sbr-toggles {
+  padding: 6px;
+  border-radius: 17px;
+}
+
+.sbr-toggle {
+  min-height: 56px;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  border-radius: 9999px;
+  transition: border-radius 150ms ease, background 150ms ease;
+}
+
+.sbr-toggle.on {
+  border-radius: 23px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.sbr-toggle .icon {
+  font-size: 22px;
+}
+
+.sbr-toggle.expanded {
+  padding-left: 8px;
+}
+
+.sbr-toggle-icon {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 9999px;
+}
+
+.sbr-toggle.expanded.alt.on {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.sbr-toggle.expanded.alt.on .sbr-toggle-icon {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-radius: 14px;
+}
+
+.sbr-toggle-text {
+  margin-left: 8px;
+  margin-right: 8px;
+}
+
+.sbr-toggle-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sbr-toggle-status {
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.sbr-toggle.unavailable {
+  opacity: 0.4;
+}
+
+.sbr-toggles.editing .sbr-toggle {
+  outline: 1px dashed alpha(currentColor, 0.5);
+  outline-offset: -2px;
+}
+
+.sbr-toggles-unused-title {
+  margin: 10px 4px 6px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.sbr-toggles-unused flowboxchild {
+  padding: 0;
+}
+
+/* Notifications */
+.sbr-notifs {
+  min-height: 120px;
+}
+
+.sbr-notif-group {
+  padding: 10px;
+  border-radius: 17px;
+}
+
+.sbr-notif-icon {
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 9999px;
+}
+
+.sbr-notif-app,
+.sbr-notif-time {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.sbr-notif-title,
+.sbr-notif-summary {
+  font-size: 15px;
+}
+
+.sbr-notif-item {
+  font-size: 15px;
+}
+
+.sbr-notif-expand {
+  min-height: 0;
+  min-width: 0;
+  padding: 0 4px 0 8px;
+  border-radius: 9999px;
+  border: none;
+  box-shadow: none;
+  font-size: 11px;
+}
+
+.sbr-notif-expand .icon {
+  font-size: 16px;
+}
+
+.sbr-notif-body {
+  color: var(--fg-dim);
+}
+
+.sbr-notif-actions {
+  margin-top: 5px;
+}
+
+.sbr-notif-action {
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  border: none;
+  box-shadow: none;
+}
+
+.sbr-notif-footer {
+  padding: 0 5px;
+}
+
+.sbr-notif-footer-button {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.sbr-notif-footer-button:hover {
+  background: var(--hover);
+}
+
+.sbr-notif-footer-button.on {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.sbr-notif-count {
+  font-size: 13px;
+}
+
+.sbr-empty-icon {
+  font-size: 55px;
+  opacity: 0.6;
+}
+
+.sbr-notif-empty,
+.sbr-todo-empty {
+  color: var(--fg-dim);
+}
+
+/* Bottom group */
+.sbr-bottom {
+  padding: 10px;
+  border-radius: 17px;
+}
+
+.sbr-rail-collapse {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.sbr-rail-collapse:hover {
+  background: var(--hover);
+}
+
+.sbr-rail {
+  min-width: 56px;
+}
+
+.sbr-rail-item {
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.sbr-rail-pill {
+  min-width: 46px;
+  min-height: 26px;
+  border-radius: 9999px;
+}
+
+.sbr-rail-item:hover .sbr-rail-pill {
+  background: var(--hover);
+}
+
+.sbr-rail-item.on .sbr-rail-pill {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.sbr-rail-label {
+  font-size: 12px;
+}
+
+.sbr-bottom-summary {
+  font-size: 15px;
+}
+
+/* Calendar */
+.sbr-cal-title {
+  padding: 2px 10px;
+  border: none;
+  box-shadow: none;
+  background: none;
+  font-size: 17px;
+  border-radius: 9999px;
+}
+
+.sbr-cal-title:hover,
+.sbr-cal-nav:hover {
+  background: var(--hover);
+}
+
+.sbr-cal-nav {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 9999px;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.sbr-cal-cell {
+  min-width: 38px;
+  min-height: 29px;
+  border-radius: 9999px;
+  font-size: 13px;
+}
+
+.sbr-cal-cell.weekday {
+  font-weight: bold;
+}
+
+.sbr-cal-cell.other {
+  opacity: 0.35;
+}
+
+.sbr-cal-cell.today {
+  background: var(--accent);
+  color: var(--accent-fg);
+  opacity: 1;
+}
+
+/* Secondary tabs (To Do, Timer) */
+.sbr-subtab {
+  padding: 6px 0;
+  border: none;
+  box-shadow: none;
+  background: none;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--fg-dim);
+}
+
+.sbr-subtab.on {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+/* To Do */
+.sbr-todo-list {
+  padding: 5px 0 70px;
+}
+
+.sbr-todo-item {
+  padding: 6px 6px 6px 12px;
+  border-radius: 12px;
+}
+
+.sbr-todo-text {
+  font-size: 15px;
+}
+
+.sbr-todo-button {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 9999px;
+  border: none;
+  box-shadow: none;
+  background: none;
+}
+
+.sbr-todo-button:hover {
+  background: var(--hover);
+}
+
+.sbr-fab {
+  min-width: 48px;
+  min-height: 48px;
+  margin: 14px;
+  padding: 0;
+  border-radius: 14px;
+  border: none;
+}
+
+.sbr-fab .icon {
+  font-size: 26px;
+}
+
+.sbr-dialog-scrim {
+  padding: 20px;
+  border-radius: 17px;
+  background: alpha(black, 0.45);
+}
+
+.sbr-dialog {
+  padding: 20px;
+  border-radius: 23px;
+  background: var(--card-bg);
+}
+
+.sbr-dialog-entry {
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.sbr-dialog-title {
+  font-size: 19px;
+}
+
+.sbr-dialog-button {
+  padding: 4px 14px;
+  border-radius: 9999px;
+  border: none;
+  box-shadow: none;
+  background: none;
+  color: var(--accent);
+}
+
+.sbr-dialog-button:hover {
+  background: var(--hover);
+}
+
+/* Timer */
+.sbr-ring {
+  color: var(--accent);
+}
+
+.sbr-timer-big {
+  font-size: 40px;
+}
+
+.sbr-timer-big.dim,
+.sbr-timer-phase {
+  color: var(--fg-dim);
+}
+
+.sbr-timer-phase {
+  font-size: 16px;
+}
+
+.sbr-timer-cycle {
+  border-radius: 9999px;
+}
+
+.sbr-timer-button {
+  border-radius: 9999px;
+  border: none;
+  box-shadow: none;
+  font-size: 19px;
+  padding: 0;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.sbr-timer-button.running {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.sbr-timer-button.reset {
+  background: alpha(var(--urgent), 0.3);
+  color: var(--fg);
+}
+
+.sbr-timer-button:disabled {
+  opacity: 0.5;
+}
+
+.sbr-lap {
+  padding: 6px 10px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.sbr-lap-n {
+  color: var(--fg-dim);
+}
+
+.sbr-lap-diff {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+/* Calendar days and events */
+button.sbr-cal-cell {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: none;
+}
+
+button.sbr-cal-cell:not(.today):hover {
+  background: var(--hover);
+}
+
+colormark.sbr-cal-dot {
+  min-width: 4px;
+  min-height: 4px;
+  margin-bottom: 2px;
+}
+
+.sbr-cal-day-title {
+  font-size: 17px;
+}
+
+.sbr-cal-event-time,
+.sbr-dialog-hint {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.sbr-dialog-error {
+  color: var(--error, #ffb4ab);
+}

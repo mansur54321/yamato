@@ -1,0 +1,140 @@
+/* DMC: black, blood red, bone. Same tokens as ii (the --m3-* names are what ii's
+   files read), so the linked layout files pick this palette up unchanged.
+   Shapes are square; zz-dmc.css adds the red rules and capitals. */
+
+window {
+  /* Graphite and bone. One muted crimson, only for "active"; status colours are
+     desaturated and appear only when something needs reading. */
+  --c-bg: #0c0c0e;
+  --c-plate: #131316;
+  --c-raised: #1a1a1e;
+  --c-hair: #27272c;
+  --c-text: #e8e4dc;
+  --c-dim: #aaa79f;
+  --c-faint: #77767c;
+  --c-accent: #b3202e;
+  --c-accent-bg: #2a1015;
+  --c-ok: #7fa892;
+  --c-warn: #c4a465;
+
+  --m3-background: #0c0c0e;
+  --m3-surface-container-low: #131316;
+  --m3-surface-container: #1a1a1e;
+  --m3-surface-container-high: #222227;
+  --m3-surface-container-highest: #2b2b31;
+  --m3-on-surface: #e8e4dc;
+  --m3-on-surface-variant: #8b8880;
+  --m3-primary: #b3202e;
+  --m3-on-primary: #f4efe6;
+  --m3-primary-container: #2a1015;
+  --m3-on-primary-container: #e8a9ae;
+  --m3-secondary: #c4a465;
+  --m3-secondary-container: #2a1015;
+  --m3-on-secondary-container: #e8e4dc;
+  --m3-outline: #55545a;
+  --m3-outline-variant: #27272c;
+  --m3-error: #d4505a;
+  --m3-on-error: #f4efe6;
+  --m3-error-container: #3a1217;
+  --m3-on-error-container: #f2c4c7;
+  --m3-inverse-surface: #e8e4dc;
+  --m3-inverse-on-surface: #131316;
+
+  --font: "Fira Sans Condensed", "Noto Sans", sans-serif;
+  --font-display: "Fira Sans Condensed", "Noto Sans", sans-serif;
+  --font-mono: "JetBrainsMono Nerd Font", monospace;
+  --font-pixel: "Fira Sans Condensed", "Noto Sans", sans-serif;
+  --font-icon: "Material Symbols Sharp";
+  --font-size: 11.25pt;
+
+  --layer0: var(--m3-background);
+  --layer0-border: var(--c-hair);
+  --layer1: var(--m3-surface-container-low);
+  --layer1-hover: var(--m3-surface-container);
+  --layer2: var(--m3-surface-container);
+  --layer2-hover: var(--m3-surface-container-high);
+  --layer3: var(--m3-surface-container-high);
+  --layer4: var(--m3-surface-container-highest);
+  --on-layer: var(--m3-on-surface);
+  --subtext: var(--m3-on-surface-variant);
+  --primary: var(--m3-primary);
+  --on-primary: var(--m3-on-primary);
+  --primary-container: var(--m3-primary-container);
+  --secondary-container: var(--m3-secondary-container);
+  --on-secondary-container: var(--m3-on-secondary-container);
+  --outline: var(--m3-outline);
+  --error: var(--m3-error);
+
+  --fg: var(--on-layer);
+  --fg-dim: var(--subtext);
+  --bar-bg: var(--layer0);
+  --card-bg: var(--layer0);
+  --line: var(--layer0-border);
+  --hover: alpha(var(--c-text), 0.06);
+  --accent: var(--primary);
+  --accent-fg: var(--on-primary);
+  --urgent: var(--error);
+  --shadow: rgba(0, 0, 0, 0.6);
+
+  --r-small: 0px;
+  --r-normal: 0px;
+  --r-large: 0px;
+  --r-full: 0px;
+  --radius-small: 0px;
+
+  --bar-height: 40px;
+  --bar-pad: 0;
+  --gap: 10px;
+  --card-pad: 14px;
+}
+
+.icon {
+  font-family: var(--font-icon);
+  font-size: 20px;
+  font-variation-settings: "FILL" 0, "wght" 400, "opsz" 24;
+}
+
+.icon.fill {
+  font-variation-settings: "FILL" 1, "wght" 400, "opsz" 24;
+}
+
+.panel-card {
+  margin: var(--gap);
+  padding: var(--card-pad);
+  background: var(--layer0);
+  backdrop-filter: none;
+  border: 1px solid var(--c-hair);
+  border-radius: 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+tooltip {
+  padding: 6px 12px;
+  border-radius: 0;
+  background: var(--c-plate);
+  backdrop-filter: none;
+  border: 1px solid var(--c-hair);
+  color: var(--on-layer);
+}
+
+.osd-card {
+  backdrop-filter: none;
+  background: var(--layer0);
+  border: 1px solid var(--c-hair);
+  border-radius: 0;
+}
+
+meter {
+  min-height: 3px;
+  color: var(--c-text);
+}
+
+.toggle.on {
+  color: var(--c-text);
+  background: var(--c-accent-bg);
+  box-shadow: inset 0 -2px 0 var(--c-accent);
+}
+
+.row.selected {
+  box-shadow: none;
+}

@@ -1,0 +1,278 @@
+//! Spring-animated layer-shell panels: drawers under the bar and centred dialogs.
+//! A panel window is sized to its card once; opening and closing only move the
+//! card through a `RevealBin`; GTK derives the blur region from the card's
+//! `backdrop-filter`, so it follows the animation frame by frame.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::{gdk, glib, prelude::*};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use crate::anim::{Anim, Motion};
+use crate::app::Shell;
+use crate::focus_grab::{self, Grab};
+use crate::util::Subscribers;
+use crate::widgets::{Reveal, RevealBin};
+
+#[derive(Clone, Copy, Debug)]
+pub enum Placement {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    Center,
+    BottomCenter,
+    /// Full height along the left edge (left sidebar).
+    Left,
+    /// Full height along the right edge (right sidebar).
+    Right,
+}
+
+impl Placement {
+    fn anchors(self) -> &'static [Edge] {
+        match self {
+            Placement::TopLeft => &[Edge::Top, Edge::Left],
+            Placement::TopCenter => &[Edge::Top],
+            Placement::TopRight => &[Edge::Top, Edge::Right],
+            Placement::Center => &[],
+            Placement::BottomCenter => &[Edge::Bottom],
+            Placement::Left => &[Edge::Top, Edge::Bottom, Edge::Left],
+            Placement::Right => &[Edge::Top, Edge::Bottom, Edge::Right],
+        }
+    }
+}
+
+struct Inner {
+    window: gtk::Window,
+    reveal: RevealBin,
+    anim: Anim,
+    open: Cell<bool>,
+    stale_focus_out: Cell<bool>,
+    /// A drag from the panel is running: it takes the keyboard focus, and that
+    /// focus-out must not close the panel.
+    held: Cell<bool>,
+    /// Hyprland's focus grab while open: a click outside the shell closes the panel.
+    grab: RefCell<Option<Grab>>,
+    opened: Subscribers<()>,
+    closed: Subscribers<()>,
+}
+
+#[derive(Clone)]
+pub struct Panel(Rc<Inner>);
+
+impl Panel {
+    /// `content` is placed in a `.panel-card.<name>` box; the window stays transparent
+    /// around the card so styles can give it margins and a shadow.
+    pub fn new(
+        shell: &Shell,
+        name: &str,
+        placement: Placement,
+        reveal: Reveal,
+        content: &impl IsA<gtk::Widget>,
+    ) -> Self {
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["panel-card", name])
+            .build();
+        card.append(content);
+        let reveal_bin = RevealBin::new(reveal, &card);
+        reveal_bin.set_progress(0.0);
+        let window = gtk::Window::builder()
+            .application(shell.app())
+            .css_classes(["yamato-panel"])
+            .child(&reveal_bin)
+            .build();
+        // Not resizable, so the window also shrinks when its content does.
+        window.set_resizable(false);
+        window.init_layer_shell();
+        window.set_namespace(Some(&format!("yamato-{name}")));
+        window.set_layer(Layer::Overlay);
+        window.set_keyboard_mode(KeyboardMode::OnDemand);
+        for &edge in placement.anchors() {
+            window.set_anchor(edge, true);
+        }
+
+        let panel = Panel(Rc::new(Inner {
+            anim: Anim::new(&reveal_bin, 0.0, Motion::Panel),
+            window,
+            reveal: reveal_bin,
+            open: Cell::new(false),
+            stale_focus_out: Cell::new(false),
+            held: Cell::new(false),
+            grab: Default::default(),
+            opened: Default::default(),
+            closed: Default::default(),
+        }));
+
+        let weak = Rc::downgrade(&panel.0);
+        panel.0.anim.connect_update(move |v| {
+            if let Some(inner) = weak.upgrade() {
+                inner.reveal.set_progress(v);
+            }
+        });
+        // The opening animation starts once the surface is mapped and has a frame clock.
+        let weak = Rc::downgrade(&panel.0);
+        panel.0.reveal.connect_map(move |_| {
+            if let Some(inner) = weak.upgrade()
+                && inner.open.get()
+            {
+                inner.anim.animate_to(1.0);
+                arm_grab(&inner);
+            }
+        });
+
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(&panel.0);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key != gdk::Key::Escape {
+                return glib::Propagation::Proceed;
+            }
+            if let Some(inner) = weak.upgrade() {
+                Panel(inner).close();
+            }
+            glib::Propagation::Stop
+        });
+        panel.0.window.add_controller(keys);
+
+        // Once closing starts, keys no longer reach the content.
+        let closing = gtk::EventControllerKey::new();
+        closing.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&panel.0);
+        closing.connect_key_pressed(move |_, _, _, _| match weak.upgrade() {
+            Some(inner) if !inner.open.get() => glib::Propagation::Stop,
+            _ => glib::Propagation::Proceed,
+        });
+        panel.0.window.add_controller(closing);
+
+        // Keyboard focus moving elsewhere (a click on a window) closes the panel.
+        let weak = Rc::downgrade(&panel.0);
+        panel.0.window.connect_is_active_notify(move |window| {
+            if window.is_active() {
+                return;
+            }
+            let Some(inner) = weak.upgrade() else { return };
+            if inner.held.get() {
+                log::debug!("panel: focus-out during a drag, kept open");
+            } else if inner.stale_focus_out.replace(false) {
+                log::debug!("panel: focus-out from before the reopen, kept open");
+            } else {
+                Panel(inner).close();
+            }
+        });
+        panel
+    }
+
+    /// Keeps the panel open through the focus-out of a drag that starts in it; after
+    /// the drop the panel takes the focus back. The focus-out can come just after the
+    /// drag ends, so the hold lasts a little longer.
+    pub fn hold(&self, on: bool) {
+        if on {
+            self.0.held.set(true);
+            return;
+        }
+        let weak = Rc::downgrade(&self.0);
+        glib::timeout_add_local_once(Duration::from_millis(300), move || {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.held.set(false);
+            if inner.open.get() {
+                arm_grab(&inner);
+            }
+            if inner.open.get() && !inner.window.is_active() {
+                // A layer surface can't ask for focus; exclusive mode for a moment
+                // hands it the keyboard back.
+                let window = inner.window.clone();
+                window.set_keyboard_mode(KeyboardMode::Exclusive);
+                glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                    window.set_keyboard_mode(KeyboardMode::OnDemand)
+                });
+            }
+        });
+    }
+
+    pub fn window(&self) -> &gtk::Window {
+        &self.0.window
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.open.get()
+    }
+
+    pub fn open(&self, monitor: Option<&gdk::Monitor>) {
+        let inner = &self.0;
+        if inner.open.replace(true) {
+            return;
+        }
+        inner.reveal.set_can_target(true);
+        // Always map it again: niri gives an on-demand surface keyboard focus only when
+        // it maps, and a bar press that reopens a closing panel also takes the focus
+        // away. A closing window that still has focus gets one more focus-out (from that
+        // press or from the unmap), and it must not close the reopened panel.
+        let closing = inner.window.is_visible();
+        inner.stale_focus_out.set(closing && inner.window.is_active());
+        if closing {
+            // The card turns back from where it is.
+            inner.window.set_visible(false);
+        } else {
+            inner.anim.jump(0.0);
+        }
+        if let Some(monitor) = monitor {
+            inner.window.set_monitor(Some(monitor));
+        }
+        inner.window.present();
+        inner.opened.emit(&());
+    }
+
+    pub fn close(&self) {
+        let inner = &self.0;
+        if !inner.open.replace(false) {
+            return;
+        }
+        inner.reveal.set_can_target(false);
+        inner.grab.replace(None);
+        let weak = Rc::downgrade(&self.0);
+        inner.anim.animate_to_then(0.0, move || {
+            if let Some(inner) = weak.upgrade()
+                && !inner.open.get()
+            {
+                inner.window.set_visible(false);
+            }
+        });
+        inner.closed.emit(&());
+    }
+
+    pub fn toggle(&self, monitor: Option<&gdk::Monitor>) {
+        if self.is_open() { self.close() } else { self.open(monitor) }
+    }
+
+    /// Runs when the panel starts opening (refresh data, focus an entry…).
+    pub fn connect_opened(&self, f: impl Fn() + 'static) {
+        self.0.opened.add(move |_| {
+            f();
+            glib::ControlFlow::Continue
+        });
+    }
+
+    pub fn connect_closed(&self, f: impl Fn() + 'static) {
+        self.0.closed.add(move |_| {
+            f();
+            glib::ControlFlow::Continue
+        });
+    }
+}
+
+/// (Re)takes the focus grab; it is cleared by a click outside, or inert after a drag.
+fn arm_grab(inner: &Rc<Inner>) {
+    let Some(app) = inner.window.application() else { return };
+    let weak = Rc::downgrade(inner);
+    let grab = focus_grab::grab(&app, move || {
+        let Some(inner) = weak.upgrade() else { return };
+        if inner.held.get() {
+            log::debug!("panel: focus grab cleared during a drag, kept open");
+        } else {
+            log::debug!("panel: focus grab cleared, closing");
+            Panel(inner).close();
+        }
+    });
+    inner.grab.replace(grab);
+}

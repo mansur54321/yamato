@@ -1,0 +1,83 @@
+/* ii left sidebar (SidebarLeft.qml / SidebarLeftContent.qml): a colLayer0 card
+   445 px wide (sidebarWidth 460 minus gaps), Toolbar with a ToolbarTabBar on top,
+   the page on colLayer1 with rounding normal and padding 10. */
+
+.panel-card.sidebar_left {
+  min-width: 425px;
+  margin: 5px;
+  padding: 10px;
+  border-radius: 0;
+}
+
+.ii-toolbar {
+  padding: 8px;
+  background: var(--layer2);
+}
+
+.ii-tab {
+  color: var(--on-layer);
+}
+
+.ii-tab:hover {
+  background: alpha(var(--on-layer), 0.05);
+}
+
+.ii-tab.current {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.sbl-page {
+  background: var(--layer1);
+  border-radius: var(--r-normal);
+}
+
+.sbl-host {
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.sbl-ring {
+  color: var(--c-text);
+}
+
+.sbl-ring.urgent {
+  color: var(--error);
+}
+
+.sbl-ring-inner .icon {
+  font-size: 22px;
+  color: var(--c-text);
+}
+
+.sbl-ring-value {
+  font-size: 13px;
+}
+
+.sbl-ring-caption {
+  color: var(--on-layer);
+}
+
+.sbl-section-title {
+  color: var(--on-layer);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.sbl-section-title .icon {
+  color: var(--c-text);
+}
+
+.sbl-temp,
+.sbl-chip {
+  background: var(--layer2);
+  border-radius: var(--r-small);
+}
+
+.sbl-chip .icon {
+  color: var(--c-text);
+}
+
+.sbl-disk meter {
+  min-height: 6px;
+}

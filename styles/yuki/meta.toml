@@ -1,0 +1,18 @@
+# 雪 Yuki: a winter night in Japan. Frosted night-blue glass, snow-white text,
+# ice-blue light and a small warm lantern amber.
+title = "雪 Yuki"
+emblem = "雪"
+wallpaper = "wallpaper.jpg"
+transition = "fade"
+transition_duration = 1.4
+radius = 13.0
+bar_radius = 0.0
+
+# Springs (mass 1, damping = damping ratio). Critically damped where motion
+# should simply arrive; pop keeps one barely visible overshoot and no wobble.
+[motion]
+enabled = true
+quick = { stiffness = 1100.0, damping = 1.0 }
+panel = { stiffness = 560.0, damping = 0.92 }
+pop = { stiffness = 640.0, damping = 0.72 }
+calm = { stiffness = 140.0, damping = 1.0 }

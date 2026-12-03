@@ -1,0 +1,392 @@
+/* quickshell ii's bar (features/ii_bar): colours first, then geometry. */
+
+.bar.ii-bar {
+  background: var(--layer0);
+  backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px var(--layer0-border), 0 1px 4px var(--shadow);
+}
+
+.ii-group {
+  background: var(--layer1);
+  color: var(--on-layer);
+}
+
+.ii-side-button {
+  color: var(--on-layer);
+  transition: background-color 200ms;
+}
+
+.ii-side-button.hovered,
+.ii-indicators.hovered {
+  background: var(--layer1-hover);
+}
+
+.ii-side-button.toggled,
+.ii-indicators.toggled {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.ii-window-app,
+.ii-scroll-hint {
+  color: var(--outline);
+}
+
+.ii-window-title {
+  color: var(--on-layer);
+}
+
+/* ClippedFilledCircularProgress / ClippedProgressBar: colour = fill. */
+.ii-res-ring,
+.ii-media-ring,
+.ii-battery {
+  color: var(--on-secondary-container);
+}
+
+.ii-res-ring.hot,
+.ii-battery.low {
+  color: var(--error);
+}
+
+.ii-ws-bg.occupied {
+  background: alpha(var(--secondary-container), 0.6);
+}
+
+.ii-ws-active {
+  background: var(--primary);
+}
+
+/* colOnLayer1Inactive: onLayer1 mixed 45 % into layer1. */
+.ii-ws-number {
+  color: mix(var(--on-layer), var(--layer1), 0.55);
+}
+
+.ii-ws-cell.occupied .ii-ws-number {
+  color: var(--on-secondary-container);
+}
+
+.ii-ws-cell.active .ii-ws-number {
+  color: var(--on-primary);
+}
+
+/* monochromeIcons: desaturated, slightly tinted towards the accent. */
+.ii-ws-icon {
+  filter: grayscale(0.8) opacity(0.9);
+}
+
+.bar .ii-util-button {
+  background: var(--layer2);
+  color: var(--on-layer);
+}
+
+.bar .ii-util-button:hover {
+  background: var(--layer2-hover);
+}
+
+/* VpnIndicator: mix(layer0 base, status container, 0.8). */
+.bar .ii-vpn {
+  background: mix(var(--m3-background, #161312), var(--m3-surface-container-low, #1e1b1a), 0.8);
+  color: var(--on-layer);
+}
+
+.bar .ii-vpn.active {
+  background: mix(var(--m3-background, #161312), #374b3e, 0.8);
+  color: #b5ccba;
+}
+
+.bar .ii-vpn.inactive,
+.ii-vpn.inactive .ii-vpn-strike {
+  background: mix(var(--m3-background, #161312), var(--m3-error-container, #93000a), 0.8);
+  color: var(--error);
+}
+
+.ii-vpn-strike .line {
+  background: currentColor;
+}
+
+/* DynamicIsland (AFK update): layer2 pill, error container when it failed. */
+.bar .ii-afk {
+  background: var(--layer2);
+  color: var(--on-layer);
+}
+
+.bar .ii-afk.failed {
+  background: mix(var(--m3-background, #161312), var(--m3-error-container, #93000a), 0.8);
+  color: var(--error);
+}
+
+.ii-afk.updating .ii-afk-icon {
+  color: var(--primary);
+}
+
+.ii-vpn-profile:hover {
+  background: var(--layer2-hover);
+}
+
+.ii-vpn-profile.selected {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+popover.ii-popup > contents {
+  padding: 12px;
+  background: var(--layer0);
+  border: 1px solid var(--layer0-border);
+  border-radius: var(--r-normal);
+  color: var(--on-layer);
+}
+
+.ii-popup-header {
+  font-weight: 600;
+}
+
+.ii-error {
+  color: var(--error);
+}
+
+.ii-indicators {
+  color: var(--on-layer);
+  transition: background-color 200ms;
+}
+
+.ii-badge {
+  background: var(--on-layer);
+  color: var(--m3-background, #161312);
+}
+
+/* ---- geometry (BarContent.qml, Appearance.qml sizes) ---- */
+
+.bar.ii-bar {
+  margin: 5px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 0;
+}
+
+.ii-bar .bar-left,
+.ii-bar .bar-right {
+  border-spacing: 0;
+}
+
+.ii-bar .bar-center {
+  border-spacing: 4px;
+}
+
+.ii-group {
+  min-height: 32px;
+  margin: 4px 0;
+  padding: 0 5px;
+  border-radius: 0;
+}
+
+.ii-group.ii-ws-group {
+  padding: 0 4px;
+}
+
+.ii-side-button {
+  margin-left: 23px;
+  padding: 5px;
+  border-radius: 0;
+}
+
+.ii-window-app {
+  font-size: 12px;
+}
+
+.ii-window-title {
+  font-size: 15px;
+  margin-top: -4px;
+}
+
+.ii-scroll-hint .icon {
+  font-size: 14px;
+  margin: -2px 0;
+}
+
+.ii-resources {
+  margin: 0 4px;
+}
+
+.ii-res-ring .icon,
+.ii-media-ring .icon {
+  font-size: 16px;
+  font-variation-settings: "FILL" 1, "wght" 600, "opsz" 24;
+}
+
+.ii-res-value,
+.ii-media-text,
+.ii-clock-date,
+.ii-net-text,
+.ii-weather-text,
+.ii-layout {
+  font-size: 15px;
+}
+
+.ii-ws-bg {
+  border-radius: 0;
+  transition: background-color 200ms, border-radius 200ms;
+}
+
+.ii-ws-bg.join-left {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.ii-ws-bg.join-right {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.ii-ws-active {
+  border-radius: 0;
+}
+
+.ii-ws-number {
+  font-size: 15px;
+  transition: color 200ms;
+}
+
+/* The icon shrunk into the corner while Super is held (workspaceNumber). */
+.ii-ws-small {
+  opacity: 0;
+  transition: opacity 200ms;
+}
+
+.ii-ws-small.shown {
+  opacity: 1;
+}
+
+.ii-clock {
+  margin: 0 4px;
+}
+
+.ii-clock-time {
+  font-size: 17px;
+}
+
+.ii-utils {
+  margin: 0 4px;
+}
+
+.bar .ii-util-button {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 0;
+}
+
+.ii-util-button .icon {
+  font-size: 17px;
+}
+
+.ii-battery {
+  margin: 0 4px;
+}
+
+.ii-bat-text {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ii-bat-text.long {
+  font-weight: 500;
+}
+
+.ii-bat-bolt {
+  font-size: 12px;
+}
+
+.bar .ii-vpn {
+  min-width: 30px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0 4px;
+  border-radius: 0;
+}
+
+.ii-vpn .icon {
+  font-size: 18px;
+}
+
+.ii-vpn.inactive .icon {
+  transform: scale(0.9);
+}
+
+.ii-vpn-strike {
+  min-width: 19px;
+  min-height: 3px;
+  transform: rotate(45deg);
+}
+
+.ii-vpn-strike .line {
+  min-height: 1px;
+  margin: 0 1px;
+}
+
+.ii-vpn-profile {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 0;
+}
+
+.ii-net-icon {
+  font-size: 15px;
+}
+
+.ii-weather {
+  margin: 0 5px;
+}
+
+.ii-weather-icon {
+  font-size: 17px;
+}
+
+.ii-indicators {
+  margin-right: 23px;
+  padding: 5px 10px;
+  border-radius: 0;
+}
+
+.ii-indicator {
+  font-size: 19px;
+}
+
+.ii-badge {
+  min-width: 13px;
+  min-height: 13px;
+  padding: 0 1px;
+  border-radius: 0;
+  font-size: 10px;
+}
+
+.ii-bar .ii-tray {
+  border-spacing: 15px;
+}
+
+.bar .ii-afk {
+  min-height: 24px;
+  padding: 0 10px;
+  margin-right: 8px;
+  border-radius: 0;
+}
+
+.ii-afk-icon {
+  font-size: 15px;
+}
+
+.ii-afk-label {
+  font-size: 12px;
+}
+
+.ii-afk.updating .ii-afk-icon {
+  animation: ii-afk-spin 1s linear infinite;
+}
+
+@keyframes ii-afk-spin {
+  to { transform: rotate(360deg); }
+}
+
+.ii-afk-action {
+  padding: 4px 12px;
+  border-radius: 0;
+}

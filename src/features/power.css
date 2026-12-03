@@ -1,0 +1,5 @@
+/* power: battery module in the bar. */
+
+.battery.charging .bat-percent {
+  color: var(--accent);
+}

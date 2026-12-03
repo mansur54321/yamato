@@ -1,0 +1,117 @@
+/* tray: status notifier tray. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+window {
+  --tray-menu-bg: var(--card-bg);
+}
+
+.tray {
+  border-spacing: 6px;
+}
+
+.tray-item {
+  padding: 2px;
+  border-radius: 4px;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.tray-item:hover {
+  background: var(--hover);
+}
+
+.tray-item.urgent {
+  box-shadow: inset 0 -2px var(--urgent);
+}
+
+/* Item menus: a GtkPopoverMenu, which base.css leaves completely unstyled. It
+   hangs off its item and would take on the item's .urgent colour. */
+popover.tray-menu {
+  margin-top: 4px;
+  color: var(--fg);
+}
+
+popover.tray-menu > contents {
+  padding: 4px;
+  background: var(--tray-menu-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 22px var(--shadow);
+}
+
+popover.tray-menu modelbutton {
+  min-width: 140px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-small);
+}
+
+popover.tray-menu modelbutton:hover,
+popover.tray-menu modelbutton:selected {
+  background: var(--hover);
+}
+
+popover.tray-menu modelbutton:selected {
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+popover.tray-menu modelbutton:disabled {
+  color: var(--fg-dim);
+}
+
+popover.tray-menu .title {
+  font-weight: bold;
+}
+
+popover.tray-menu check,
+popover.tray-menu radio {
+  min-width: 14px;
+  min-height: 14px;
+  margin-right: 8px;
+  border: 1px solid var(--fg-dim);
+  -gtk-icon-size: 12px;
+}
+
+popover.tray-menu check {
+  border-radius: 3px;
+}
+
+popover.tray-menu radio {
+  border-radius: 999px;
+}
+
+popover.tray-menu check:checked,
+popover.tray-menu radio:checked {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+popover.tray-menu check:checked {
+  -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+}
+
+popover.tray-menu radio:checked {
+  -gtk-icon-source: -gtk-icontheme("media-record-symbolic");
+}
+
+popover.tray-menu arrow {
+  min-width: 16px;
+  min-height: 16px;
+  color: var(--fg-dim);
+}
+
+popover.tray-menu arrow.right {
+  margin-left: 8px;
+  -gtk-icon-source: -gtk-icontheme("pan-end-symbolic");
+}
+
+popover.tray-menu arrow.left {
+  margin-right: 8px;
+  -gtk-icon-source: -gtk-icontheme("pan-start-symbolic");
+}
+
+popover.tray-menu separator {
+  min-height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}

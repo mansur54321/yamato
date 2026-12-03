@@ -1,0 +1,44 @@
+/* weather: the bar module and the agenda panel's weather block. */
+
+.weather-row {
+  border-spacing: 5px;
+}
+
+.weather-glyph {
+  font-family: var(--font-display);
+  color: var(--accent);
+}
+
+.weather.stale,
+.weather-block.stale {
+  opacity: 0.55;
+}
+
+.weather-now {
+  border-spacing: 10px;
+}
+
+.weather-big-glyph {
+  font-size: 2.2em;
+  color: var(--accent);
+}
+
+/* Twice the pixel font's 12 px grid. */
+.weather-big-temp {
+  font-size: 24px;
+}
+
+.weather-days {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  border-spacing: 6px;
+}
+
+.weather-day {
+  border-spacing: 2px;
+}
+
+.weather-day-glyph {
+  font-family: var(--font-display);
+  font-size: 1.2em;
+}

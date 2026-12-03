@@ -1,0 +1,76 @@
+//! ii's bottom widget group, down to the timer: the calendar and the to-do list
+//! live in the agenda panel under the clock. Collapsed, it is one line with the
+//! date. The collapsed state is remembered.
+
+use std::rc::Rc;
+
+use chrono::Local;
+use gtk::prelude::*;
+
+use super::{Store, timer};
+use crate::features::power::set_class;
+use crate::util;
+
+pub struct Bottom {
+    root: gtk::Box,
+    expanded: gtk::Box,
+    collapsed: gtk::Box,
+    summary: gtk::Label,
+}
+
+impl Bottom {
+    pub fn new(store: &Rc<Store>, timers: &Rc<timer::Timers>) -> Rc<Self> {
+        let summary = gtk::Label::builder().css_classes(["sbr-bottom-summary"]).xalign(0.0).hexpand(true).build();
+        let collapse = gtk::Button::builder()
+            .child(&util::icon("keyboard_arrow_down"))
+            .css_classes(["sbr-rail-collapse"])
+            .valign(gtk::Align::Start)
+            .tooltip_text("Collapse")
+            .build();
+        let page = timer::view(timers);
+        page.set_hexpand(true);
+        let expanded = gtk::Box::builder().spacing(10).height_request(350).vexpand(false).build();
+        expanded.append(&collapse);
+        expanded.append(&page);
+
+        let expand = gtk::Button::builder()
+            .child(&util::icon("keyboard_arrow_up"))
+            .css_classes(["sbr-rail-collapse"])
+            .tooltip_text("Expand")
+            .build();
+        let collapsed = gtk::Box::builder().spacing(10).css_classes(["sbr-bottom-collapsed"]).build();
+        collapsed.append(&expand);
+        collapsed.append(&summary);
+
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["sbr-bottom"]).vexpand(false).build();
+        root.append(&expanded);
+        root.append(&collapsed);
+
+        let bottom = Rc::new(Bottom { root, expanded, collapsed, summary });
+        bottom.set_collapsed(store.0.borrow().collapsed);
+        for (button, collapsed) in [(&collapse, true), (&expand, false)] {
+            let (weak, store) = (Rc::downgrade(&bottom), store.clone());
+            button.connect_clicked(move |_| {
+                if let Some(b) = weak.upgrade() {
+                    b.set_collapsed(collapsed);
+                    store.update(|s| s.collapsed = collapsed);
+                }
+            });
+        }
+        bottom
+    }
+
+    pub fn root(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    pub fn opened(&self) {
+        self.summary.set_label(&Local::now().format("%A, %B %-d").to_string());
+    }
+
+    fn set_collapsed(&self, collapsed: bool) {
+        self.expanded.set_visible(!collapsed);
+        self.collapsed.set_visible(collapsed);
+        set_class(&self.root, "collapsed", collapsed);
+    }
+}

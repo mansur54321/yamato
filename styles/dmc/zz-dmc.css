@@ -1,0 +1,147 @@
+/* DMC finishing for everything that is not the bar: square controls, hairlines,
+   crimson only where something is on. Loaded after the linked ii files. */
+
+popover > contents,
+tooltip {
+  border: 1px solid var(--c-hair);
+  border-radius: 0;
+  background: var(--c-plate);
+}
+
+scale trough,
+scale highlight,
+progressbar trough,
+progressbar progress,
+button,
+entry,
+.row {
+  border-radius: 0;
+}
+
+scale trough,
+progressbar trough {
+  background: var(--c-raised);
+}
+
+scale highlight,
+progressbar progress {
+  background: var(--c-text);
+}
+
+scale slider {
+  border-radius: 0;
+  background: var(--c-text);
+}
+
+selection {
+  background: var(--c-accent);
+  color: var(--on-primary);
+}
+
+/* "On" is a dark crimson tile with a crimson rule, not a solid red block. */
+.sbr-toggle.on,
+.sbr-header-button.on,
+.sbr-notif-footer-button.on {
+  box-shadow: inset 0 -2px 0 var(--c-accent);
+}
+
+/* Every feature hardcodes its own radii; DMC has none. Generated from the feature CSS. */
+.agenda-today-button,
+calday,
+.agenda-prio,
+.agenda-add-task,
+.keys-tabs,
+.keys-tabs .ii-tab,
+.keys-close,
+.keys-cap,
+.keys-element,
+.media-art,
+.notif-card,
+.overlay-panel entry,
+.ov-search,
+.ov-search-icon,
+.ov-bar-button,
+.ov-item,
+.ov-action,
+.ov-clip-image,
+.ov-card,
+.ov-ws,
+.ov-ws.tl,
+.ov-ws.tr,
+.ov-ws.bl,
+.ov-ws.br,
+.ov-win,
+.ov-indicator,
+.session-action,
+.ii-toolbar,
+.ii-tab,
+.sbl-page,
+.sbl-temp,
+.sbl-chip,
+.sbr-uptime,
+.sbr-header-button,
+.sbr-toggles,
+.sbr-toggle,
+.sbr-toggle.on,
+.sbr-toggle-icon,
+.sbr-toggle.expanded.alt.on .sbr-toggle-icon,
+.sbr-notif-group,
+.sbr-notif-icon,
+.sbr-notif-expand,
+.sbr-notif-action,
+.sbr-notif-footer-button,
+.sbr-bottom,
+.sbr-rail-collapse,
+.sbr-rail-pill,
+.sbr-cal-title,
+.sbr-cal-nav,
+.sbr-cal-cell,
+.sbr-subtab,
+.sbr-todo-item,
+.sbr-todo-button,
+.sbr-fab,
+.sbr-dialog-scrim,
+.sbr-dialog,
+.sbr-dialog-button,
+.sbr-timer-cycle,
+.sbr-timer-button,
+.sbr-lap,
+.tray-item,
+popover.tray-menu > contents,
+popover.tray-menu modelbutton,
+popover.tray-menu check,
+popover.tray-menu radio,
+.panel-card.wallpaper,
+.wps-side,
+.wps-place,
+.wps-address,
+.wps-address-button,
+.wps-crumb,
+.wps-crumb.leftmost,
+.wps-crumb.rightmost,
+.wps-crumb.toggled,
+.wps-address-entry,
+.wps-scroll,
+.wps-item,
+.wps-thumb,
+.wps-progress trough,
+.wps-progress progress,
+.wps-toolbar,
+.wps-tool,
+.wps-search,
+.ws-indicator,
+scrollbar slider,
+tooltip,
+.bar,
+.module button,
+.bar button,
+.badge,
+.chip,
+.row,
+.icon-button,
+.toggle,
+.panel-card scrolledwindow:focus:focus-visible,
+.panel-card,
+.osd-card {
+  border-radius: 0;
+}

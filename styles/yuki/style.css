@@ -1,0 +1,70 @@
+/* 雪 Yuki: a winter night in Japan. Frosted night-blue glass over a snowy
+   street, snow-white text, ice-blue light and a small warm lantern amber. */
+
+window {
+  --fg: #eaf1f8;
+  --fg-dim: rgba(220, 231, 243, 0.7);
+  --bar-bg: rgba(8, 13, 25, 0.46);
+  --card-bg: rgba(10, 16, 30, 0.64);
+  --line: rgba(186, 216, 246, 0.12);
+  --hover: rgba(168, 210, 242, 0.09);
+  --accent: #a8d2f2;
+  --accent-fg: #0a1322;
+  --urgent: #ec6a5e;
+  --shadow: rgba(2, 6, 16, 0.45);
+
+  /* Yuki's own: the lantern amber and the frost line on the top edge of glass. */
+  --accent-warm: #f2b46a;
+  --frost: rgba(200, 228, 252, 0.2);
+
+  /* The OSD floats over anything, snow included: a denser night glass. */
+  --osd-bg: rgba(8, 13, 25, 0.8);
+
+  /* Feature variables: the DMC rank in lantern gold and torii red. */
+  --rank-gold: #f2b46a;
+  --rank-red: #ec6a5e;
+}
+
+/* Light catches the top edge of every glass card. */
+.panel-card {
+  box-shadow: inset 0 1px var(--frost), 0 10px 28px var(--shadow);
+}
+
+.osd-card {
+  background: var(--osd-bg);
+  box-shadow: inset 0 1px var(--frost), 0 8px 22px var(--shadow);
+}
+
+.notif-card {
+  box-shadow: inset 0 1px var(--frost), 0 6px 18px var(--shadow);
+}
+
+popover.tray-menu > contents {
+  box-shadow: inset 0 1px var(--frost), 0 8px 22px var(--shadow);
+}
+
+tooltip {
+  box-shadow: inset 0 1px var(--frost);
+}
+
+/* A hairline of frost under the bar. */
+.bar {
+  box-shadow: inset 0 -1px var(--line);
+}
+
+/* Lantern accents: counters and the text caret. */
+.badge {
+  background: var(--accent-warm);
+  color: var(--accent-fg);
+}
+
+text {
+  caret-color: var(--accent-warm);
+}
+
+.row,
+.icon-button,
+.toggle,
+.bar button {
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}

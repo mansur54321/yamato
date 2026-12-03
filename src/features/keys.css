@@ -1,0 +1,68 @@
+/* keys: ii's cheatsheet (Keybinds and Elements tabs), restyled by each style. */
+
+.panel-card.keys {
+  padding: 0;
+}
+
+.panel-card.keys .icon {
+  font-family: "Material Symbols Rounded";
+  font-size: 22px;
+}
+
+.keys-column {
+  padding: 20px;
+}
+
+.keys-tabs {
+  border-radius: 9999px;
+}
+
+.keys-tabs .ii-tab {
+  min-height: 20px;
+  padding: 10px;
+  border-radius: 9999px;
+}
+
+.keys-close {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 9999px;
+}
+
+.keys-binds {
+  padding: 4px;
+}
+
+.keys-title {
+  font-size: 22px;
+}
+
+.keys-cap {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  font-family: "JetBrains Mono NF", monospace;
+  font-size: 12px;
+}
+
+.keys-comment {
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.keys-element {
+  border-radius: 12px;
+  background: alpha(currentColor, 0.08);
+}
+
+.keys-element-small {
+  margin: 4px;
+  font-size: 10px;
+}
+
+.keys-element-symbol {
+  font-size: 22px;
+  color: var(--accent);
+}

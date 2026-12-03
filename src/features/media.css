@@ -1,0 +1,84 @@
+/* media: MPRIS module and media panel. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+window {
+  --media-art-size: 84px;
+}
+
+.module.media {
+  border-spacing: 6px;
+}
+
+.media-panel {
+  min-width: 320px;
+  border-spacing: 10px;
+}
+
+.media-body {
+  border-spacing: 8px;
+}
+
+.media-head {
+  border-spacing: 12px;
+}
+
+.media-art {
+  min-width: var(--media-art-size);
+  min-height: var(--media-art-size);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--hover);
+}
+
+.media-art-glyph {
+  color: var(--fg-dim);
+  font-size: 22pt;
+}
+
+.media-info {
+  border-spacing: 2px;
+}
+
+.media-title {
+  font-size: 1.2em;
+}
+
+.media-cava {
+  min-height: 36px;
+  color: alpha(var(--accent), 0.8);
+}
+
+media-seek {
+  min-width: 200px;
+  min-height: 14px;
+  color: var(--accent);
+}
+
+media-seek:disabled {
+  color: var(--fg-dim);
+}
+
+.media-controls {
+  border-spacing: 10px;
+}
+
+.media-play {
+  min-width: 36px;
+  font-size: 1.2em;
+}
+
+.media-players {
+  border-spacing: 6px;
+}
+
+.media-chip:hover {
+  background: var(--hover);
+}
+
+.media-chip.active {
+  border-color: var(--accent);
+}
+
+.media-empty {
+  padding: 12px 0;
+}

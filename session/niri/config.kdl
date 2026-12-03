@@ -1,0 +1,192 @@
+// A starting niri config for yamato (niri 26.04 or newer). install.sh copies it to
+// ~/.config/niri/config.kdl only when you have no config yet; after that it is
+// yours to edit. If you already have a config, keep it and add one line:
+//
+//     include "yamato.kdl"
+//
+// Includes are positional: an included file overrides what is set before it,
+// and everything after it overrides the include.
+
+input {
+    keyboard {
+        xkb {
+            // Several layouts: layout "us,de" and options "grp:alt_shift_toggle".
+            layout "us"
+        }
+        repeat-delay 250
+        repeat-rate 35
+        numlock
+    }
+
+    touchpad {
+        tap
+        dwt
+        natural-scroll
+        click-method "clickfinger"
+    }
+
+    // Only fully visible windows take focus from the pointer; the view stays still.
+    focus-follows-mouse max-scroll-amount="0%"
+}
+
+// Monitors: `niri msg outputs` lists names and modes.
+// output "DP-1" {
+//     mode "2560x1440@144.000"
+//     scale 1
+//     variable-refresh-rate
+// }
+
+// Look defaults, kept minimal. The style overrides them per property.
+// Do not add an empty border {} here: in the main config it turns the border on.
+layout {
+    gaps 8
+    center-focused-column "on-overflow"
+    always-center-single-column
+    default-column-width { proportion 0.5; }
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+    }
+    focus-ring {
+        width 1
+        active-color "#a9b8c8"
+        inactive-color "#3b4452"
+    }
+    // The wallpaper daemon sits in the backdrop; a transparent workspace
+    // background keeps it visible on the workspaces, not only in the overview.
+    background-color "transparent"
+}
+
+prefer-no-csd
+
+screenshot-path "~/Pictures/Screenshots/Screenshot_%Y-%m-%d_%H.%M.%S.png"
+
+// yamato's own shortcut list is on Super+/; niri's stays on Super+F1.
+hotkey-overlay {
+    skip-at-startup
+    hide-not-bound
+}
+
+gestures {
+    hot-corners {
+        off
+    }
+}
+
+// The shell: style look, layer rules, startup programs and its shortcuts.
+include "yamato.kdl"
+
+// Dialogs float; niri centres new floating windows.
+window-rule {
+    match title="^Open File"
+    match title="^Select a File"
+    match title="^Open Folder"
+    match title="^Save As"
+    match title="^File Upload"
+    match title="wants to save$"
+    match title="wants to open$"
+    open-floating true
+}
+
+window-rule {
+    match app-id="^nm-connection-editor$"
+    match app-id="^pavucontrol"
+    match app-id="^org\\.pulseaudio\\.pavucontrol$"
+    open-floating true
+    default-column-width { proportion 0.45; }
+    default-window-height { proportion 0.45; }
+}
+
+window-rule {
+    match title=r#"^[Pp]icture[-\s]?[Ii]n[-\s]?[Pp]icture"#
+    open-floating true
+    default-column-width { proportion 0.25; }
+    default-window-height { proportion 0.25; }
+    default-floating-position x=51 y=32 relative-to="bottom-right"
+}
+
+// Explicit Super instead of Mod: Mod is Alt when niri runs nested. Super+LMB drag
+// moves and Super+RMB drag resizes natively. repeat=false wherever holding the
+// keys would act twice.
+binds {
+    // Workspaces
+    Super+1 hotkey-overlay-title="Workspace 1…10" { focus-workspace 1; }
+    Super+2 hotkey-overlay-title=null { focus-workspace 2; }
+    Super+3 hotkey-overlay-title=null { focus-workspace 3; }
+    Super+4 hotkey-overlay-title=null { focus-workspace 4; }
+    Super+5 hotkey-overlay-title=null { focus-workspace 5; }
+    Super+6 hotkey-overlay-title=null { focus-workspace 6; }
+    Super+7 hotkey-overlay-title=null { focus-workspace 7; }
+    Super+8 hotkey-overlay-title=null { focus-workspace 8; }
+    Super+9 hotkey-overlay-title=null { focus-workspace 9; }
+    Super+0 hotkey-overlay-title=null { focus-workspace 10; }
+
+    Super+Shift+1 repeat=false hotkey-overlay-title="Window to workspace 1…10" { move-window-to-workspace 1 focus=false; }
+    Super+Shift+2 repeat=false hotkey-overlay-title=null { move-window-to-workspace 2 focus=false; }
+    Super+Shift+3 repeat=false hotkey-overlay-title=null { move-window-to-workspace 3 focus=false; }
+    Super+Shift+4 repeat=false hotkey-overlay-title=null { move-window-to-workspace 4 focus=false; }
+    Super+Shift+5 repeat=false hotkey-overlay-title=null { move-window-to-workspace 5 focus=false; }
+    Super+Shift+6 repeat=false hotkey-overlay-title=null { move-window-to-workspace 6 focus=false; }
+    Super+Shift+7 repeat=false hotkey-overlay-title=null { move-window-to-workspace 7 focus=false; }
+    Super+Shift+8 repeat=false hotkey-overlay-title=null { move-window-to-workspace 8 focus=false; }
+    Super+Shift+9 repeat=false hotkey-overlay-title=null { move-window-to-workspace 9 focus=false; }
+    Super+Shift+0 repeat=false hotkey-overlay-title=null { move-window-to-workspace 10 focus=false; }
+
+    Super+Page_Up hotkey-overlay-title="Previous / next workspace" { focus-workspace-up; }
+    Super+Page_Down hotkey-overlay-title=null { focus-workspace-down; }
+    Super+WheelScrollUp cooldown-ms=150 hotkey-overlay-title=null { focus-workspace-up; }
+    Super+WheelScrollDown cooldown-ms=150 hotkey-overlay-title=null { focus-workspace-down; }
+    Super+Shift+Page_Up hotkey-overlay-title="Window to the previous / next workspace" { move-window-to-workspace-up; }
+    Super+Shift+Page_Down hotkey-overlay-title=null { move-window-to-workspace-down; }
+    Super+Tab repeat=false hotkey-overlay-title="Overview" { toggle-overview; }
+
+    // Windows
+    Super+Q repeat=false hotkey-overlay-title="Close the window" { close-window; }
+    Super+F repeat=false hotkey-overlay-title="Fullscreen (with Alt: inside the window)" { fullscreen-window; }
+    Super+Alt+F repeat=false hotkey-overlay-title=null { toggle-windowed-fullscreen; }
+    Super+T repeat=false hotkey-overlay-title="Floating / tiled" { toggle-window-floating; }
+    Super+Shift+V repeat=false hotkey-overlay-title="Focus: floating / tiled" { switch-focus-between-floating-and-tiling; }
+
+    Super+Left hotkey-overlay-title="Focus left / right" { focus-column-left; }
+    Super+Right hotkey-overlay-title=null { focus-column-right; }
+    Super+Up hotkey-overlay-title="Focus up / down (or the next workspace)" { focus-window-or-workspace-up; }
+    Super+Down hotkey-overlay-title=null { focus-window-or-workspace-down; }
+
+    Super+Shift+Left hotkey-overlay-title="Column left / right" { move-column-left; }
+    Super+Shift+Right hotkey-overlay-title=null { move-column-right; }
+    Super+Shift+Up hotkey-overlay-title="Window up / down" { move-window-up; }
+    Super+Shift+Down hotkey-overlay-title=null { move-window-down; }
+    Super+Shift+BracketLeft hotkey-overlay-title="Window into the column on the left / right" { consume-or-expel-window-left; }
+    Super+Shift+BracketRight hotkey-overlay-title=null { consume-or-expel-window-right; }
+
+    Super+Semicolon hotkey-overlay-title="Column narrower / wider" { set-column-width "-10%"; }
+    Super+Apostrophe hotkey-overlay-title=null { set-column-width "+10%"; }
+
+    // Apps: put your own here.
+    Super+Return repeat=false hotkey-overlay-title="Terminal" { spawn "kitty" "-1"; }
+    Super+E repeat=false hotkey-overlay-title="Files" { spawn "xdg-open" "."; }
+    Super+W repeat=false hotkey-overlay-title="Browser" { spawn-sh "for b in firefox zen-browser google-chrome-stable chromium brave librewolf; do command -v $b >/dev/null && exec $b; done"; }
+
+    // Screenshots. niri's UI: Space or Enter copies and saves a file, Ctrl+C copies only.
+    Super+Shift+S repeat=false hotkey-overlay-title="Screenshot of a region" { screenshot show-pointer=false; }
+    Print repeat=false hotkey-overlay-title="Screenshot to the clipboard (with Ctrl: to a file)" { screenshot-screen write-to-disk=false show-pointer=false; }
+    Ctrl+Print repeat=false hotkey-overlay-title=null { screenshot-screen show-pointer=false; }
+
+    // Session. Super+Shift+E is the way out when the shell, and with it the
+    // session menu, is down; niri asks to confirm.
+    Super+Shift+E repeat=false hotkey-overlay-title=null { quit; }
+    Super+F1 repeat=false hotkey-overlay-title=null { show-hotkey-overlay; }
+    Super+Alt+F1 repeat=false allow-inhibiting=false hotkey-overlay-title=null { toggle-keyboard-shortcuts-inhibit; }
+
+    // Media and volume
+    XF86AudioNext repeat=false allow-when-locked=true hotkey-overlay-title=null { spawn "playerctl" "next"; }
+    XF86AudioPrev repeat=false allow-when-locked=true hotkey-overlay-title=null { spawn "playerctl" "previous"; }
+    XF86AudioPlay repeat=false allow-when-locked=true hotkey-overlay-title=null { spawn "playerctl" "play-pause"; }
+    XF86AudioPause repeat=false allow-when-locked=true hotkey-overlay-title=null { spawn "playerctl" "play-pause"; }
+    XF86AudioStop repeat=false allow-when-locked=true hotkey-overlay-title=null { spawn "playerctl" "stop"; }
+    XF86AudioRaiseVolume allow-when-locked=true hotkey-overlay-title=null { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%+" "-l" "1.5"; }
+    XF86AudioLowerVolume allow-when-locked=true hotkey-overlay-title=null { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "2%-"; }
+    XF86AudioMute repeat=false allow-when-locked=true hotkey-overlay-title=null { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+    XF86AudioMicMute repeat=false allow-when-locked=true hotkey-overlay-title=null { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
+}

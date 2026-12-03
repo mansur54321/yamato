@@ -1,0 +1,73 @@
+/* ii session screen (SessionScreen.qml, SessionActionButton.qml): m3background
+   at 0.95 over the whole screen, "Session" in the title font, the hint, 120 px
+   secondaryContainer buttons rounded 30 that turn primary and round when focused,
+   and the focused button's name in a tooltip-coloured pill. */
+
+.panel-card.session {
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: alpha(var(--m3-background, #161312), 0.95);
+}
+
+.session-title {
+  font-size: 22px;
+  font-weight: 550;
+  color: var(--on-layer);
+}
+
+.session-hint {
+  font-size: 16px;
+  color: var(--on-layer);
+}
+
+.session-action {
+  min-width: 120px;
+  min-height: 120px;
+  padding: 0;
+  border-radius: 0;
+  background: var(--secondary-container);
+  color: var(--on-layer);
+  box-shadow: none;
+  transition: border-radius 200ms cubic-bezier(0.34, 0.8, 0.34, 1), background 150ms;
+}
+
+.session-action:hover,
+.session-action.selected {
+  background: var(--c-accent-bg);
+  color: var(--c-text);
+  box-shadow: none;
+}
+
+.session-action.selected {
+  border-radius: 0;
+}
+
+.session-action:active {
+  background: mix(var(--secondary-container), var(--on-secondary-container), 0.54);
+}
+
+.session-action .session-icon {
+  font-size: 45px;
+  color: inherit;
+}
+
+.session-action.armed {
+  background: var(--error);
+  color: var(--m3-on-error, #690005);
+  box-shadow: none;
+}
+
+.session-description {
+  padding: 10px 15px;
+  border-radius: var(--r-normal);
+  background: var(--m3-inverse-surface, #e9e1df);
+  color: var(--m3-inverse-on-surface, #322f2e);
+}
+
+.session-description.armed {
+  background: var(--error);
+  color: var(--m3-on-error, #690005);
+}

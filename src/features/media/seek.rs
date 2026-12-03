@@ -1,0 +1,201 @@
+//! The media panel's seek bar: a hairline track whose knob grows under the pointer;
+//! click or drag to seek. Keyboard seeking is handled by the panel (Left/Right).
+
+use std::cell::{Cell, OnceCell, RefCell};
+
+use gtk::{gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
+
+use crate::anim::{Anim, Motion};
+
+const LINE: f32 = 2.0;
+const KNOB: f32 = 1.5;
+const KNOB_GROW: f32 = 3.0;
+/// Room left and right so the grown knob is never clipped.
+const INSET: f32 = KNOB + KNOB_GROW;
+
+type SeekFn = Box<dyn Fn(f64)>;
+type PreviewFn = Box<dyn Fn(Option<f64>)>;
+
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct SeekBar {
+        pub fraction: Cell<f64>,
+        /// Fraction under the pointer while dragging.
+        pub preview: Cell<Option<f64>>,
+        pub hovered: Cell<bool>,
+        pub grow: Cell<f64>,
+        pub grow_anim: OnceCell<Anim>,
+        pub on_seek: RefCell<Option<SeekFn>>,
+        pub on_preview: RefCell<Option<PreviewFn>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for SeekBar {
+        const NAME: &'static str = "YamatoMediaSeek";
+        type Type = super::SeekBar;
+        type ParentType = gtk::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_css_name("media-seek");
+            klass.set_accessible_role(gtk::AccessibleRole::Slider);
+        }
+    }
+
+    impl ObjectImpl for SeekBar {
+        fn constructed(&self) {
+            self.parent_constructed();
+            self.obj().setup();
+        }
+    }
+
+    impl WidgetImpl for SeekBar {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let obj = self.obj();
+            let (w, h) = (obj.width() as f32, obj.height() as f32);
+            let span = w - 2.0 * INSET;
+            if span <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let color = obj.color();
+            let track = gdk::RGBA::new(color.red(), color.green(), color.blue(), color.alpha() * 0.22);
+            let f = self.preview.get().unwrap_or(self.fraction.get()).clamp(0.0, 1.0) as f32;
+            let cy = h / 2.0;
+            let line = graphene::Rect::new(INSET, cy - LINE / 2.0, span, LINE);
+            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(line, LINE / 2.0));
+            snapshot.append_color(&track, &line);
+            snapshot.append_color(&color, &graphene::Rect::new(INSET, cy - LINE / 2.0, span * f, LINE));
+            snapshot.pop();
+            let r = KNOB + KNOB_GROW * self.grow.get() as f32;
+            let knob = graphene::Rect::new(INSET + span * f - r, cy - r, 2.0 * r, 2.0 * r);
+            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(knob, r));
+            snapshot.append_color(&color, &knob);
+            snapshot.pop();
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Position within the track (0..1); CSS `color` is the fill and the knob.
+    pub struct SeekBar(ObjectSubclass<imp::SeekBar>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl SeekBar {
+    pub fn new() -> Self {
+        glib::Object::new()
+    }
+
+    /// Ignored while the user drags.
+    pub fn set_fraction(&self, fraction: f64) {
+        let imp = self.imp();
+        if imp.preview.get().is_some() || imp.fraction.replace(fraction) == fraction {
+            return;
+        }
+        self.update_property(&[gtk::accessible::Property::ValueNow(fraction * 100.0)]);
+        self.queue_draw();
+    }
+
+    /// Called with the chosen fraction when a click or drag ends.
+    pub fn connect_seek(&self, f: impl Fn(f64) + 'static) {
+        *self.imp().on_seek.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Called with the fraction under the pointer while dragging, `None` at the end.
+    pub fn connect_preview(&self, f: impl Fn(Option<f64>) + 'static) {
+        *self.imp().on_preview.borrow_mut() = Some(Box::new(f));
+    }
+
+    fn setup(&self) {
+        self.update_property(&[
+            gtk::accessible::Property::ValueMin(0.0),
+            gtk::accessible::Property::ValueMax(100.0),
+        ]);
+        let drag = gtk::GestureDrag::new();
+        drag.connect_drag_begin(glib::clone!(
+            #[weak(rename_to = bar)]
+            self,
+            move |_, x, _| bar.preview(Some(bar.fraction_at(x)))
+        ));
+        drag.connect_drag_update(glib::clone!(
+            #[weak(rename_to = bar)]
+            self,
+            move |gesture, dx, _| {
+                if let Some((x, _)) = gesture.start_point() {
+                    bar.preview(Some(bar.fraction_at(x + dx)));
+                }
+            }
+        ));
+        // A cancelled drag ends without seeking.
+        drag.connect_cancel(glib::clone!(
+            #[weak(rename_to = bar)]
+            self,
+            move |_, _| bar.preview(None)
+        ));
+        drag.connect_drag_end(glib::clone!(
+            #[weak(rename_to = bar)]
+            self,
+            move |_, _, _| {
+                let Some(f) = bar.imp().preview.get() else { return };
+                bar.preview(None);
+                bar.set_fraction(f);
+                if let Some(on_seek) = bar.imp().on_seek.borrow().as_ref() {
+                    on_seek(f);
+                }
+            }
+        ));
+        self.add_controller(drag);
+
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_enter(glib::clone!(
+            #[weak(rename_to = bar)]
+            self,
+            move |_, _, _| {
+                bar.imp().hovered.set(true);
+                bar.update_grow();
+            }
+        ));
+        motion.connect_leave(glib::clone!(
+            #[weak(rename_to = bar)]
+            self,
+            move |_| {
+                bar.imp().hovered.set(false);
+                bar.update_grow();
+            }
+        ));
+        self.add_controller(motion);
+    }
+
+    fn fraction_at(&self, x: f64) -> f64 {
+        let span = (self.width() as f64 - 2.0 * INSET as f64).max(1.0);
+        ((x - INSET as f64) / span).clamp(0.0, 1.0)
+    }
+
+    fn preview(&self, fraction: Option<f64>) {
+        self.imp().preview.set(fraction);
+        if let Some(f) = self.imp().on_preview.borrow().as_ref() {
+            f(fraction);
+        }
+        self.update_grow();
+        self.queue_draw();
+    }
+
+    fn update_grow(&self) {
+        let imp = self.imp();
+        let target = if imp.hovered.get() || imp.preview.get().is_some() { 1.0 } else { 0.0 };
+        let anim = imp.grow_anim.get_or_init(|| {
+            let anim = Anim::new(self, 0.0, Motion::Quick);
+            let weak = self.downgrade();
+            anim.connect_update(move |v| {
+                if let Some(bar) = weak.upgrade() {
+                    bar.imp().grow.set(v);
+                    bar.queue_draw();
+                }
+            });
+            anim
+        });
+        anim.animate_to(target);
+    }
+}

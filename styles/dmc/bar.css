@@ -1,0 +1,320 @@
+/* DMC bar: a thin translucent strip on the screen edge. No plates: groups are
+   separated by hairlines, the text shadow keeps it legible over any wallpaper. */
+
+.bar.ii-bar {
+  margin: 0;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 0;
+  color: var(--on-layer);
+  background: alpha(var(--c-bg), 0.55);
+  backdrop-filter: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.ii-bar .bar-left,
+.ii-bar .bar-right {
+  border-spacing: 0;
+}
+
+.ii-bar .bar-center {
+  border-spacing: 0;
+}
+
+.ii-group {
+  min-height: 16px;
+  margin: 2px 0;
+  padding: 0 18px;
+  border-radius: 0;
+  background: none;
+  color: var(--on-layer);
+  box-shadow: inset 1px 0 0 alpha(var(--c-text), 0.14);
+}
+
+.ii-group.ii-ws-group {
+  padding: 0 12px;
+}
+
+/* ---- left ---- */
+
+.ii-side-button {
+  min-width: 20px;
+  margin-left: 16px;
+  padding: 0;
+  border-radius: 0;
+  color: var(--c-text);
+}
+
+.ii-side-button.hovered {
+  color: var(--c-accent);
+}
+
+.ii-side-button.toggled {
+  color: var(--c-accent);
+}
+
+.ii-window-app {
+  color: var(--c-dim);
+}
+
+.ii-window-title {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  color: var(--c-text);
+}
+
+.ii-scroll-hint {
+  color: var(--c-dim);
+}
+
+.ii-scroll-hint .icon {
+  font-size: 14px;
+  margin: -2px 0;
+}
+
+/* ---- numbers and text ---- */
+
+.ii-res-value,
+.ii-media-text,
+.ii-clock-date,
+.ii-net-text,
+.ii-weather-text,
+.ii-layout,
+.ii-bat-text {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  color: var(--c-dim);
+}
+
+.ii-res-value {
+  color: var(--c-text);
+}
+
+.ii-resources {
+  margin: 0 8px 0 0;
+}
+
+.ii-res-ring,
+.ii-media-ring,
+.ii-battery {
+  color: var(--c-dim);
+}
+
+.ii-res-ring.hot,
+.ii-battery.low {
+  color: var(--error);
+}
+
+.ii-res-ring .icon,
+.ii-media-ring .icon {
+  font-size: 15px;
+  font-variation-settings: "FILL" 0, "wght" 500, "opsz" 24;
+}
+
+/* ---- workspaces: the current one is bone-white with a crimson underline ---- */
+
+.ii-ws-bg {
+  border-radius: 0;
+  background: none;
+}
+
+.ii-ws-bg.occupied {
+  background: none;
+}
+
+.ii-ws-bg.join-left,
+.ii-ws-bg.join-right {
+  border-radius: 0;
+}
+
+.ii-ws-active {
+  border-radius: 0;
+  background: alpha(var(--c-text), 0.06);
+  box-shadow: inset 0 -2px 0 var(--c-accent);
+}
+
+.ii-ws-number {
+  font-size: 14px;
+  color: var(--c-faint);
+}
+
+.ii-ws-cell.occupied .ii-ws-number {
+  color: var(--c-dim);
+}
+
+.ii-ws-cell.active .ii-ws-number {
+  color: var(--c-text);
+}
+
+.ii-ws-icon {
+  filter: grayscale(1) opacity(0.85);
+}
+
+.ii-ws-small {
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.ii-ws-small.shown {
+  opacity: 1;
+}
+
+/* ---- clock, utilities, battery, vpn ---- */
+
+.ii-clock {
+  margin: 0 10px 0 0;
+}
+
+.ii-clock-time {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: var(--c-text);
+}
+
+.ii-utils {
+  margin: 0 6px;
+}
+
+.bar .ii-util-button {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--c-dim);
+}
+
+.bar .ii-util-button:hover {
+  background: var(--c-raised);
+  color: var(--c-text);
+}
+
+.ii-util-button .icon {
+  font-size: 17px;
+}
+
+.ii-battery {
+  margin: 0 6px;
+}
+
+.ii-bat-bolt {
+  font-size: 12px;
+}
+
+.bar .ii-vpn {
+  min-width: 26px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0 4px;
+  border-radius: 0;
+  background: none;
+  color: var(--c-dim);
+}
+
+.bar .ii-vpn.active {
+  background: none;
+  color: var(--c-ok);
+}
+
+.bar .ii-vpn.inactive,
+.ii-vpn.inactive .ii-vpn-strike {
+  background: none;
+  color: var(--c-faint);
+}
+
+.ii-vpn .icon {
+  font-size: 18px;
+}
+
+.ii-vpn-strike {
+  min-width: 19px;
+  min-height: 3px;
+  transform: rotate(45deg);
+}
+
+.ii-vpn-strike .line {
+  min-height: 1px;
+  margin: 0 1px;
+  background: currentColor;
+}
+
+.ii-vpn-profile {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 0;
+}
+
+.ii-vpn-profile:hover {
+  background: var(--c-raised);
+}
+
+.ii-vpn-profile.selected {
+  background: var(--c-accent-bg);
+  box-shadow: inset 2px 0 0 var(--c-accent);
+  color: var(--c-text);
+}
+
+.ii-net-icon,
+.ii-weather-icon {
+  font-size: 15px;
+  color: var(--c-faint);
+}
+
+/* ---- right ---- */
+
+.ii-indicators {
+  margin: 0 16px 0 0;
+  padding: 0 4px;
+  border-radius: 0;
+  background: none;
+  color: var(--c-dim);
+}
+
+.ii-indicators.hovered {
+  color: var(--c-text);
+}
+
+.ii-indicators.toggled {
+  color: var(--c-accent);
+}
+
+.ii-indicator {
+  font-size: 18px;
+}
+
+.ii-badge {
+  min-width: 12px;
+  min-height: 12px;
+  padding: 0 1px;
+  border-radius: 0;
+  background: var(--c-accent);
+  color: var(--on-primary);
+  font-size: 10px;
+}
+
+.ii-bar .ii-tray {
+  border-spacing: 14px;
+}
+
+/* ---- popups ---- */
+
+popover.ii-popup > contents {
+  padding: 12px;
+  border: 1px solid var(--c-hair);
+  border-radius: 0;
+  background: var(--c-plate);
+  color: var(--on-layer);
+}
+
+.ii-popup-header {
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.ii-error {
+  color: var(--error);
+}

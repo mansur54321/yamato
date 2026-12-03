@@ -1,0 +1,287 @@
+/* yamato base: structure shared by every style. A style's style.css is loaded
+   after this file; it normally only sets the variables below and adds accents.
+   --radius and --bar-radius come from the style's meta.toml. */
+
+* {
+  all: unset;
+}
+
+window {
+  --font: "Noto Sans CJK JP", "Noto Sans", sans-serif;
+  --font-display: "Noto Serif CJK JP", serif;
+  --font-mono: "JetBrainsMono Nerd Font", monospace;
+  --font-pixel: "PixelMplus12", monospace;
+  --font-size: 10.5pt;
+
+  --fg: #e6edf3;
+  --fg-dim: rgba(230, 237, 243, 0.6);
+  --bar-bg: rgba(14, 18, 26, 0.42);
+  --card-bg: rgba(18, 24, 34, 0.58);
+  --line: rgba(255, 255, 255, 0.09);
+  --hover: rgba(255, 255, 255, 0.07);
+  --accent: #a8cbe8;
+  --accent-fg: #0d1520;
+  --urgent: #e0596d;
+  --shadow: rgba(0, 0, 0, 0.32);
+
+  --bar-height: 28px;
+  --bar-pad: 0 10px;
+  --gap: 8px;
+  --card-pad: 14px;
+  --radius-small: 6px;
+
+  background: none;
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: var(--font-size);
+}
+
+selection {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+scrollbar slider {
+  min-width: 3px;
+  min-height: 3px;
+  border-radius: 2px;
+  background: var(--fg-dim);
+}
+
+/* `all: unset` also took the cue that a list goes on. GTK paints these bands
+   only while more content lies on that side. */
+scrolledwindow > undershoot.top {
+  background: linear-gradient(to bottom, var(--card-bg), transparent 24px);
+  box-shadow: inset 0 1px var(--line);
+}
+
+scrolledwindow > undershoot.bottom {
+  background: linear-gradient(to top, var(--card-bg), transparent 24px);
+  box-shadow: inset 0 -1px var(--line);
+}
+
+tooltip {
+  padding: 4px 8px;
+  border-radius: var(--radius-small);
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+
+/* ---- bar ---------------------------------------------------------------- */
+
+/* backdrop-filter: GTK turns a blur of 10px or more over the transparent window
+   into a compositor blur region (ext-background-effect) shaped exactly like the
+   border box; niri's blur {} settings decide how strong it looks. Styles that
+   want flat glass set `backdrop-filter: none`. */
+.bar {
+  min-height: var(--bar-height);
+  padding: var(--bar-pad);
+  background: var(--bar-bg);
+  backdrop-filter: blur(12px);
+  border-radius: var(--bar-radius);
+}
+
+.bar-left,
+.bar-center,
+.bar-right {
+  border-spacing: 14px;
+}
+
+.module {
+  padding: 0 2px;
+}
+
+.module button,
+.bar button {
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.bar button:hover {
+  background: var(--hover);
+}
+
+.dim {
+  color: var(--fg-dim);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* ---- shared vocabulary ---------------------------------------------------
+   Features build their widgets from these classes, so a style can restyle the
+   whole shell in one place. */
+
+.pixel {
+  font-family: var(--font-pixel);
+}
+
+/* PixelMplus12 is drawn on a 12 px grid; sizes off its multiples smear its strokes.
+   The element name outranks one-class sizes later in this file. Feature sheets and
+   style.css load above base.css and win regardless of specificity, so a size they
+   give a .pixel label must stay a multiple of 12 px. */
+label.pixel {
+  font-size: 12px;
+}
+
+.display {
+  font-family: var(--font-display);
+}
+
+.accent,
+.active {
+  color: var(--accent);
+}
+
+.urgent {
+  color: var(--urgent);
+}
+
+.badge {
+  padding: 0 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.chip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.panel-title {
+  font-family: var(--font-display);
+  font-size: 1.35em;
+}
+
+.panel-section {
+  border-spacing: 6px;
+}
+
+.section-title {
+  color: var(--fg-dim);
+  font-size: 0.85em;
+  letter-spacing: 0.12em;
+}
+
+.row {
+  padding: 6px 8px;
+  border-radius: var(--radius-small);
+}
+
+.row:hover,
+.row.selected {
+  background: var(--hover);
+}
+
+.row.selected {
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.icon-button {
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: var(--radius-small);
+}
+
+.icon-button:hover {
+  background: var(--hover);
+}
+
+.toggle {
+  padding: 8px 10px;
+  border-radius: var(--radius-small);
+  color: var(--fg-dim);
+}
+
+.toggle:hover {
+  background: var(--hover);
+}
+
+.toggle.on {
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+.separator {
+  min-width: 1px;
+  min-height: 1px;
+  background: var(--line);
+}
+
+/* GTK also marks every ancestor of the focused widget :focus-visible. */
+.panel-card :focus:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* A focused list ring stands clear of the text it holds. */
+.panel-card scrolledwindow:focus:focus-visible {
+  outline-offset: 3px;
+  border-radius: var(--radius-small);
+}
+
+/* ---- panels ------------------------------------------------------------- */
+
+.panel-card {
+  margin: var(--gap);
+  padding: var(--card-pad);
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px var(--shadow);
+}
+
+/* ---- osd ---------------------------------------------------------------- */
+
+.osd-card {
+  margin: 0 0 72px 0;
+  padding: 10px 16px;
+  border-spacing: 12px;
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 22px var(--shadow);
+}
+
+.osd-glyph {
+  min-width: 22px;
+  font-family: var(--font-display);
+  font-size: 15pt;
+}
+
+.osd-column {
+  border-spacing: 6px;
+}
+
+.osd-text {
+  color: var(--fg-dim);
+}
+
+meter {
+  min-width: 180px;
+  min-height: 4px;
+  color: var(--accent);
+}
+
+/* Material Symbols by ligature (util::icon), in every style; `.fill` fills them. */
+.icon {
+  font-family: "Material Symbols Rounded";
+  font-size: 20px;
+  font-variation-settings: "FILL" 0, "wght" 400, "opsz" 24;
+}
+
+.icon.fill {
+  font-variation-settings: "FILL" 1, "wght" 400, "opsz" 24;
+}
+
+/* Tabular digits: the net speed keeps one width whatever the numbers. */
+.ii-net-text {
+  font-feature-settings: "tnum";
+}

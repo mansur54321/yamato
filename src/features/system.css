@@ -1,0 +1,56 @@
+/* system: resource figures in the bar and the system panel. */
+
+.resources {
+  border-spacing: 10px;
+}
+
+.res-pair {
+  border-spacing: 4px;
+}
+
+.res-tag {
+  font-size: 0.8em;
+}
+
+.res-value {
+  min-width: 3.2em;
+}
+
+.res-pair.urgent .res-value {
+  color: var(--urgent);
+}
+
+.sys-panel {
+  min-width: 400px;
+  border-spacing: 10px;
+}
+
+.sys-head .mono {
+  font-size: 0.85em;
+}
+
+.sys-gauges,
+.sys-procs {
+  border-spacing: 8px 4px;
+}
+
+.sys-key {
+  min-width: 3em;
+}
+
+.sys-disk {
+  border-spacing: 8px;
+}
+
+.sys-disk .sys-key {
+  min-width: 6em;
+}
+
+.sys-value {
+  min-width: 8em;
+  font-size: 0.9em;
+}
+
+.sys-procs .sys-value {
+  min-width: 4em;
+}

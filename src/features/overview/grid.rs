@@ -1,0 +1,668 @@
+//! The overview's workspace grid, as in ii's OverviewWidget: 5×2 miniatures of the
+//! screen at 0.18 scale, the workspace number faint in the middle, every window
+//! where it really is with its app icon (and on Hyprland a picture taken once per
+//! opening by grim's foreign-toplevel capture). A click focuses a window or switches
+//! to the workspace, a middle click closes a window, dragging one onto another
+//! workspace moves it there; a border slides to the active workspace.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+
+use gtk::{gdk, gio, glib, prelude::*};
+use niri_ipc::{Action, WorkspaceReferenceArg};
+use serde::Deserialize;
+
+use crate::anim::{Anim, Motion};
+use crate::app::Shell;
+use crate::hypr::{self, Dispatch};
+use crate::niri::{self, Backend};
+
+const COLUMNS: i64 = 5;
+const ROWS: i64 = 2;
+const SHOWN: i64 = COLUMNS * ROWS;
+const SCALE: f64 = 0.18;
+/// Spacing between miniatures, as in ii.
+const SPACING: i32 = 5;
+/// A capture that takes longer (the screen is off) is given up.
+const CAPTURE_TIMEOUT: &str = "2";
+/// Captures running at once: each is a grim process with its own pipes, and every one
+/// makes the compositor copy a window.
+const MAX_CAPTURES: usize = 2;
+
+#[derive(Deserialize)]
+struct HMonitor {
+    name: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    scale: f64,
+    transform: i32,
+    focused: bool,
+    #[serde(rename = "activeWorkspace")]
+    active: HRef,
+    #[serde(default)]
+    reserved: [i32; 4],
+}
+
+impl HMonitor {
+    /// Size in layout coordinates, the ones window positions are given in.
+    fn logical(&self) -> (f64, f64) {
+        let (w, h) = (self.width as f64 / self.scale, self.height as f64 / self.scale);
+        if self.transform % 2 == 1 { (h, w) } else { (w, h) }
+    }
+
+    /// The usable area: the screen minus bars' reserved edges.
+    fn usable(&self) -> (f64, f64) {
+        let (w, h) = self.logical();
+        let [l, t, r, b] = self.reserved.map(f64::from);
+        ((w - l - r).max(1.0), (h - t - b).max(1.0))
+    }
+}
+
+#[derive(Deserialize)]
+struct HRef {
+    id: i64,
+}
+
+#[derive(Deserialize)]
+struct HWorkspace {
+    id: i64,
+    monitor: String,
+}
+
+#[derive(Deserialize)]
+struct HClient {
+    address: String,
+    at: [i32; 2],
+    size: [i32; 2],
+    workspace: HRef,
+    class: String,
+    title: String,
+    mapped: bool,
+    floating: bool,
+    #[serde(rename = "stableId", default)]
+    stable_id: String,
+    #[serde(rename = "focusHistoryID", default)]
+    focus_history: i64,
+}
+
+#[derive(Clone, PartialEq)]
+enum Key {
+    Hypr(String),
+    Niri(u64),
+}
+
+impl Key {
+    fn encode(&self) -> String {
+        match self {
+            Key::Hypr(a) => format!("h{a}"),
+            Key::Niri(id) => format!("n{id}"),
+        }
+    }
+
+    fn decode(s: &str) -> Option<Key> {
+        match s.split_at_checked(1)? {
+            ("h", a) => Some(Key::Hypr(a.into())),
+            ("n", id) => id.parse().ok().map(Key::Niri),
+            _ => None,
+        }
+    }
+}
+
+struct Win {
+    key: Key,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    class: String,
+    title: String,
+    stable_id: String,
+}
+
+struct Tile {
+    /// The workspace number shown and switched to.
+    number: i64,
+    w: f64,
+    h: f64,
+    windows: Vec<Win>,
+    /// On another monitor than the one the overview is on.
+    elsewhere: bool,
+}
+
+struct Layout {
+    tiles: Vec<Tile>,
+    /// Index of the active workspace's tile, if it is shown.
+    active: Option<usize>,
+}
+
+/// A window to take a picture of.
+struct Capture {
+    address: String,
+    stable_id: String,
+    factor: f64,
+}
+
+pub struct Grid {
+    shell: Shell,
+    pub root: gtk::Box,
+    grid: gtk::Grid,
+    indicator: gtk::Box,
+    ind_x: Anim,
+    ind_y: Anim,
+    /// Pictures taken during this opening, by window address.
+    shots: RefCell<HashMap<String, gdk::Texture>>,
+    /// Windows still to be captured, front first; replaced by every build.
+    queue: RefCell<VecDeque<Capture>>,
+    /// Addresses being captured now, so a rebuild does not start them twice.
+    running: RefCell<HashSet<String>>,
+    /// The picture of each window in the current build, which a finished capture fills.
+    pictures: RefCell<HashMap<String, gtk::Picture>>,
+    open: Cell<bool>,
+    on_done: Box<dyn Fn()>,
+    /// A window drag starts (true) or ends (false).
+    on_drag: Rc<dyn Fn(bool)>,
+}
+
+impl Grid {
+    /// `on_done` closes the overview after a switch or focus.
+    pub fn new(shell: &Shell, on_done: impl Fn() + 'static, on_drag: impl Fn(bool) + 'static) -> Rc<Self> {
+        let grid = gtk::Grid::builder()
+            .css_classes(["ov-grid"])
+            .row_spacing(SPACING as i32)
+            .column_spacing(SPACING as i32)
+            .build();
+        let indicator = gtk::Box::builder()
+            .css_classes(["ov-indicator"])
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .can_target(false)
+            .build();
+        let overlay = gtk::Overlay::builder().child(&grid).build();
+        overlay.add_overlay(&indicator);
+        let root = gtk::Box::builder().css_classes(["ov-card"]).halign(gtk::Align::Center).build();
+        root.append(&overlay);
+        let this = Rc::new(Self {
+            shell: shell.clone(),
+            ind_x: Anim::new(&indicator, 0.0, Motion::Quick).with_epsilon(0.05),
+            ind_y: Anim::new(&indicator, 0.0, Motion::Quick).with_epsilon(0.05),
+            root,
+            grid,
+            indicator,
+            shots: RefCell::default(),
+            queue: RefCell::default(),
+            running: RefCell::default(),
+            pictures: RefCell::default(),
+            open: Cell::new(false),
+            on_done: Box::new(on_done),
+            on_drag: Rc::new(on_drag),
+        });
+        let i = this.indicator.downgrade();
+        this.ind_x.connect_update(move |v| {
+            if let Some(i) = i.upgrade() {
+                i.set_margin_start(v.round() as i32);
+            }
+        });
+        let i = this.indicator.downgrade();
+        this.ind_y.connect_update(move |v| {
+            if let Some(i) = i.upgrade() {
+                i.set_margin_top(v.round() as i32);
+            }
+        });
+
+        let weak = Rc::downgrade(&this);
+        shell.niri().subscribe(move |changed| {
+            let Some(grid) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if grid.open.get() && (changed.windows || changed.workspaces) {
+                grid.rebuild(false);
+            }
+            glib::ControlFlow::Continue
+        });
+        this
+    }
+
+    pub fn set_open(self: &Rc<Self>, open: bool) {
+        self.open.set(open);
+        self.shots.borrow_mut().clear();
+        self.queue.borrow_mut().clear();
+        if open {
+            self.rebuild(true);
+        }
+    }
+
+    /// The previous or next workspace, like ii's Left/Right on an empty search.
+    pub fn step(&self, forward: bool) {
+        match self.shell.niri().backend() {
+            Backend::Hyprland => dispatch(Dispatch::Workspace(if forward { "r+1" } else { "r-1" })),
+            Backend::Niri => {
+                let action = if forward { Action::FocusWorkspaceDown {} } else { Action::FocusWorkspaceUp {} };
+                self.shell.niri().action(action);
+            }
+            Backend::None => {}
+        }
+    }
+
+    fn rebuild(self: &Rc<Self>, jump: bool) {
+        while let Some(child) = self.grid.first_child() {
+            self.grid.remove(&child);
+        }
+        let layout = match self.shell.niri().backend() {
+            Backend::Hyprland => hypr_layout(),
+            Backend::Niri => self.niri_layout(),
+            Backend::None => None,
+        };
+        let Some(layout) = layout else {
+            self.root.set_visible(false);
+            return;
+        };
+        self.root.set_visible(true);
+        let pixel_scale = self.grid.scale_factor().max(1) as f64;
+        let mut to_capture = Vec::new();
+        for (i, tile) in layout.tiles.iter().enumerate() {
+            let (row, col) = (i as i64 / COLUMNS, i as i64 % COLUMNS);
+            let widget = self.tile_widget(tile, row, col, pixel_scale, &mut to_capture);
+            self.grid.attach(&widget, col as i32, row as i32, 1, 1);
+        }
+        match layout.active.and_then(|a| layout.tiles.get(a).map(|t| (a, t))) {
+            Some((a, t)) => {
+                self.indicator.set_visible(true);
+                self.indicator.set_size_request(t.w.round() as i32, t.h.round() as i32);
+                let (row, col) = (a as i64 / COLUMNS, a as i64 % COLUMNS);
+                let x = col as f64 * (t.w.round() + SPACING as f64);
+                let y = row as f64 * (t.h.round() + SPACING as f64);
+                if jump {
+                    self.ind_x.jump(x);
+                    self.ind_y.jump(y);
+                    self.indicator.set_margin_start(x as i32);
+                    self.indicator.set_margin_top(y as i32);
+                } else {
+                    self.ind_x.animate_to(x);
+                    self.ind_y.animate_to(y);
+                }
+            }
+            None => self.indicator.set_visible(false),
+        }
+        let mut queue = self.queue.borrow_mut();
+        let mut pictures = self.pictures.borrow_mut();
+        queue.clear();
+        pictures.clear();
+        for (address, stable_id, factor, picture) in to_capture {
+            if !self.shots.borrow().contains_key(&address) && !self.running.borrow().contains(&address) {
+                queue.push_back(Capture { address: address.clone(), stable_id, factor });
+            }
+            pictures.insert(address, picture);
+        }
+        drop((queue, pictures));
+        self.capture_next();
+    }
+
+    fn tile_widget(
+        self: &Rc<Self>,
+        tile: &Tile,
+        row: i64,
+        col: i64,
+        pixel_scale: f64,
+        to_capture: &mut Vec<(String, String, f64, gtk::Picture)>,
+    ) -> gtk::Fixed {
+        let (tw, th) = (tile.w.round() as i32, tile.h.round() as i32);
+        let widget = gtk::Fixed::builder().css_classes(["ov-ws"]).overflow(gtk::Overflow::Hidden).build();
+        widget.set_size_request(tw, th);
+        // ii rounds the grid's outer corners large and the inner ones very small.
+        for (on, class) in [
+            (row == 0 && col == 0, "tl"),
+            (row == 0 && col == COLUMNS - 1, "tr"),
+            (row == ROWS - 1 && col == 0, "bl"),
+            (row == ROWS - 1 && col == COLUMNS - 1, "br"),
+        ] {
+            if on {
+                widget.add_css_class(class);
+            }
+        }
+        // The number first, so windows cover it.
+        let number = gtk::Label::builder().label(tile.number.to_string()).css_classes(["ov-num"]).build();
+        number.set_size_request(tw, th);
+        widget.put(&number, 0.0, 0.0);
+        for win in &tile.windows {
+            let (w, h) = (win.w.max(8.0).round() as i32, win.h.max(8.0).round() as i32);
+            let (overlay, picture) = self.window_widget(win, w, h);
+            if tile.elsewhere {
+                overlay.add_css_class("elsewhere");
+            }
+            widget.put(&overlay, win.x, win.y);
+            if let Key::Hypr(address) = &win.key
+                && !win.stable_id.is_empty()
+            {
+                to_capture.push((address.clone(), win.stable_id.clone(), SCALE * pixel_scale, picture));
+            }
+        }
+        self.wire_tile(&widget, tile.number);
+        widget
+    }
+
+    fn window_widget(&self, win: &Win, w: i32, h: i32) -> (gtk::Overlay, gtk::Picture) {
+        let overlay = gtk::Overlay::builder()
+            .css_classes(["ov-win"])
+            .tooltip_text(format!("{}\n[{}]", win.title, win.class))
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        overlay.set_widget_name(&win.key.encode());
+        overlay.set_size_request(w, h);
+        let picture = gtk::Picture::builder().content_fit(gtk::ContentFit::Fill).can_shrink(true).build();
+        if let Key::Hypr(address) = &win.key
+            && let Some(texture) = self.shots.borrow().get(address)
+        {
+            picture.set_paintable(Some(texture));
+        }
+        overlay.set_child(Some(&picture));
+        let size = ((w.min(h) as f64) * 0.35).round().max(8.0) as i32;
+        let icon = gtk::Image::builder()
+            .gicon(&app_icon(&win.class))
+            .pixel_size(size)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .css_classes(["ov-win-icon"])
+            .build();
+        overlay.add_overlay(&icon);
+
+        let drag = gtk::DragSource::new();
+        drag.set_actions(gdk::DragAction::MOVE);
+        let key = win.key.encode();
+        drag.connect_prepare(move |_, _, _| Some(gdk::ContentProvider::for_value(&key.to_value())));
+        let o = overlay.downgrade();
+        let on_drag = self.on_drag.clone();
+        drag.connect_drag_begin(move |source, _| {
+            on_drag(true);
+            if let Some(o) = o.upgrade() {
+                source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&o))), 0, 0);
+            }
+        });
+        let on_drag = self.on_drag.clone();
+        drag.connect_drag_end(move |_, _, _| on_drag(false));
+        overlay.add_controller(drag);
+        (overlay, picture)
+    }
+
+    fn wire_tile(self: &Rc<Self>, tile: &gtk::Fixed, number: i64) {
+        let click = gtk::GestureClick::builder().button(0).build();
+        let s = Rc::downgrade(self);
+        let t = tile.downgrade();
+        click.connect_released(move |gesture, _, x, y| {
+            let (Some(s), Some(tile)) = (s.upgrade(), t.upgrade()) else { return };
+            let window = tile
+                .pick(x, y, gtk::PickFlags::DEFAULT)
+                .and_then(|w| std::iter::successors(Some(w), |w| w.parent()).find(|w| w.has_css_class("ov-win")))
+                .and_then(|w| Key::decode(&w.widget_name()));
+            match (gesture.current_button(), window) {
+                (1, Some(key)) => {
+                    s.focus(&key);
+                    (s.on_done)();
+                }
+                (1, None) => {
+                    s.switch(number);
+                    (s.on_done)();
+                }
+                (2, Some(key)) => s.close_window(&key),
+                _ => {}
+            }
+        });
+        tile.add_controller(click);
+
+        let drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
+        let s = Rc::downgrade(self);
+        let t = tile.downgrade();
+        drop.connect_enter(move |_, _, _| {
+            if let Some(t) = t.upgrade() {
+                t.add_css_class("drop");
+            }
+            gdk::DragAction::MOVE
+        });
+        let t = tile.downgrade();
+        drop.connect_leave(move |_| {
+            if let Some(t) = t.upgrade() {
+                t.remove_css_class("drop");
+            }
+        });
+        drop.connect_drop(move |target, value, _, _| {
+            if let Some(w) = target.widget() {
+                w.remove_css_class("drop");
+            }
+            let (Some(s), Some(key)) = (s.upgrade(), value.get::<String>().ok().and_then(|k| Key::decode(&k))) else {
+                return false;
+            };
+            s.move_window(&key, number);
+            true
+        });
+        tile.add_controller(drop);
+    }
+
+    fn focus(&self, key: &Key) {
+        match key {
+            Key::Hypr(a) => dispatch(Dispatch::FocusWindow(a)),
+            Key::Niri(id) => self.shell.niri().action(Action::FocusWindow { id: *id }),
+        }
+    }
+
+    fn close_window(&self, key: &Key) {
+        match key {
+            Key::Hypr(a) => dispatch(Dispatch::CloseWindow(a)),
+            Key::Niri(id) => self.shell.niri().action(Action::CloseWindow { id: Some(*id) }),
+        }
+    }
+
+    fn switch(&self, number: i64) {
+        match self.shell.niri().backend() {
+            Backend::Hyprland => dispatch(Dispatch::Workspace(&number.to_string())),
+            _ => self.shell.niri().action(Action::FocusWorkspace { reference: index(number) }),
+        }
+    }
+
+    fn move_window(&self, key: &Key, number: i64) {
+        match key {
+            Key::Hypr(a) => dispatch(Dispatch::MoveSilent(&number.to_string(), a)),
+            Key::Niri(id) => self.shell.niri().action(Action::MoveWindowToWorkspace {
+                window_id: Some(*id),
+                reference: index(number),
+                focus: false,
+            }),
+        }
+    }
+
+    /// niri: the focused output's workspaces by index, columns laid side by side.
+    fn niri_layout(&self) -> Option<Layout> {
+        let niri = self.shell.niri();
+        let output = niri.focused_output()?;
+        let (sw, sh) = self
+            .shell
+            .focused_monitor()
+            .map(|m| {
+                let g = m.geometry();
+                (g.width() as f64, g.height() as f64)
+            })
+            .unwrap_or((1920.0, 1080.0));
+        let (tw, th) = (sw * SCALE, sh * SCALE);
+        let state = niri.state();
+        let spaces = niri::workspaces_on(&state, &output);
+        let active_idx = spaces.iter().find(|w| w.is_active).map(|w| w.idx as i64).unwrap_or(1);
+        let group = (active_idx - 1) / SHOWN;
+        let mut tiles = Vec::new();
+        let mut active = None;
+        for n in group * SHOWN + 1..=(group + 1) * SHOWN {
+            let ws = spaces.iter().find(|w| w.idx as i64 == n);
+            if ws.is_some_and(|w| w.is_active) {
+                active = Some(tiles.len());
+            }
+            let mut windows: Vec<&niri_ipc::Window> = match ws {
+                Some(ws) => state.windows.windows.values().filter(|w| w.workspace_id == Some(ws.id)).collect(),
+                None => Vec::new(),
+            };
+            windows.sort_by_key(|w| (w.is_floating, w.layout.pos_in_scrolling_layout));
+            // Column widths and the height taken so far in each, for tiled windows.
+            let mut col_w: HashMap<usize, f64> = HashMap::new();
+            for w in &windows {
+                if let Some((c, _)) = w.layout.pos_in_scrolling_layout {
+                    let e = col_w.entry(c).or_default();
+                    *e = e.max(w.layout.tile_size.0);
+                }
+            }
+            let mut col_y: HashMap<usize, f64> = HashMap::new();
+            let wins = windows
+                .iter()
+                .map(|w| {
+                    let (ww, wh) = w.layout.tile_size;
+                    let (x, y) = match (w.layout.pos_in_scrolling_layout, w.layout.tile_pos_in_workspace_view) {
+                        (Some((c, _)), _) => {
+                            let x: f64 = (1..c).map(|k| col_w.get(&k).copied().unwrap_or(0.0)).sum();
+                            let y = col_y.entry(c).or_default();
+                            let at = *y;
+                            *y += wh;
+                            (x, at)
+                        }
+                        (None, Some(pos)) => pos,
+                        (None, None) => (0.0, 0.0),
+                    };
+                    Win {
+                        key: Key::Niri(w.id),
+                        x: x * SCALE,
+                        y: y * SCALE,
+                        w: ww * SCALE,
+                        h: wh * SCALE,
+                        class: w.app_id.clone().unwrap_or_default(),
+                        title: w.title.clone().unwrap_or_default(),
+                        stable_id: String::new(),
+                    }
+                })
+                .collect();
+            tiles.push(Tile { number: n, w: tw, h: th, windows: wins, elsewhere: false });
+        }
+        Some(Layout { tiles, active })
+    }
+
+    /// Starts queued captures until `MAX_CAPTURES` run; each finished one starts the next.
+    fn capture_next(self: &Rc<Self>) {
+        while self.open.get() && self.running.borrow().len() < MAX_CAPTURES {
+            let Some(Capture { address, stable_id, factor }) = self.queue.borrow_mut().pop_front() else { return };
+            let factor = format!("{:.3}", factor.min(1.0));
+            let argv = ["timeout", CAPTURE_TIMEOUT, "grim", "-s", &factor, "-l", "0", "-T", &stable_id, "-"];
+            let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
+            let proc = match gio::Subprocess::newv(
+                &argv,
+                gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
+            ) {
+                Ok(p) => p,
+                Err(e) => {
+                    log::warn!("overview: grim: {e}");
+                    continue;
+                }
+            };
+            self.running.borrow_mut().insert(address.clone());
+            let weak = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let bytes = proc.communicate_future(None).await.ok().and_then(|(bytes, _)| bytes);
+                let Some(grid) = weak.upgrade() else { return };
+                grid.running.borrow_mut().remove(&address);
+                if let Some(texture) = bytes.filter(|_| grid.open.get()).and_then(|b| gdk::Texture::from_bytes(&b).ok()) {
+                    if let Some(picture) = grid.pictures.borrow().get(&address) {
+                        picture.set_paintable(Some(&texture));
+                    }
+                    grid.shots.borrow_mut().insert(address, texture);
+                }
+                grid.capture_next();
+            });
+        }
+    }
+}
+
+fn index(number: i64) -> WorkspaceReferenceArg {
+    WorkspaceReferenceArg::Index(number.clamp(1, u8::MAX as i64) as u8)
+}
+
+fn dispatch(dsp: Dispatch) {
+    if let Err(e) = hypr::dispatch(dsp) {
+        log::warn!("overview: hyprland dispatch: {e}");
+    }
+}
+
+fn fetch<T: for<'de> Deserialize<'de>>(what: &str) -> Option<T> {
+    let reply = hypr::request(&format!("j/{what}")).map_err(|e| log::warn!("overview: {what}: {e}")).ok()?;
+    serde_json::from_str(&reply).map_err(|e| log::warn!("overview: {what}: {e}")).ok()
+}
+
+/// Hyprland: workspaces of the active one's group of ten, sized like their monitor.
+fn hypr_layout() -> Option<Layout> {
+    let monitors: Vec<HMonitor> = fetch("monitors")?;
+    let spaces: Vec<HWorkspace> = fetch("workspaces")?;
+    let clients: Vec<HClient> = fetch("clients")?;
+    let home = monitors.iter().find(|m| m.focused).or(monitors.first())?;
+    let group = (home.active.id.max(1) - 1) / SHOWN;
+    let (hw, hh) = home.usable();
+    let mut tiles = Vec::new();
+    let mut active = None;
+    for n in group * SHOWN + 1..=(group + 1) * SHOWN {
+        let mon = spaces
+            .iter()
+            .find(|w| w.id == n)
+            .and_then(|w| monitors.iter().find(|m| m.name == w.monitor))
+            .unwrap_or(home);
+        if home.active.id == n {
+            active = Some(tiles.len());
+        }
+        // Tiled first, then floating, the most recently focused on top.
+        let mut here: Vec<&HClient> = clients.iter().filter(|c| c.mapped && c.workspace.id == n).collect();
+        here.sort_by_key(|c| (c.floating, -c.focus_history));
+        let (ox, oy) = (mon.x + mon.reserved[0], mon.y + mon.reserved[1]);
+        let windows = here
+            .into_iter()
+            .map(|c| Win {
+                key: Key::Hypr(c.address.clone()),
+                x: (c.at[0] - ox) as f64 * SCALE,
+                y: (c.at[1] - oy) as f64 * SCALE,
+                w: c.size[0] as f64 * SCALE,
+                h: c.size[1] as f64 * SCALE,
+                class: c.class.clone(),
+                title: c.title.clone(),
+                stable_id: c.stable_id.clone(),
+            })
+            .collect();
+        // Every miniature the size of the focused screen, as ii draws them.
+        tiles.push(Tile { number: n, w: hw * SCALE, h: hh * SCALE, windows, elsewhere: mon.name != home.name });
+    }
+    Some(Layout { tiles, active })
+}
+
+thread_local! {
+    /// Desktop entry id stem (lowercased) → its icon, read on first use.
+    static APPS: HashMap<String, gio::Icon> = gio::AppInfo::all()
+        .into_iter()
+        .filter_map(|a| {
+            let id = a.id()?.trim_end_matches(".desktop").to_lowercase();
+            Some((id, a.icon()?))
+        })
+        .collect();
+}
+
+/// The icon of the app a window class belongs to: `kitty`, `org.telegram.desktop`,
+/// `firefox` from `org.mozilla.firefox`; otherwise the class as an icon name.
+fn app_icon(class: &str) -> gio::Icon {
+    let class = class.to_lowercase();
+    let found = APPS.with(|apps| {
+        apps.get(&class)
+            .or_else(|| apps.iter().find(|(id, _)| id.rsplit('.').next() == Some(class.as_str())).map(|(_, i)| i))
+            .cloned()
+    });
+    found.unwrap_or_else(|| gio::ThemedIcon::from_names(&[class.as_str(), "application-x-executable"]).upcast())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Key;
+
+    #[test]
+    fn window_keys_round_trip() {
+        for k in [Key::Hypr("0x55d1".into()), Key::Niri(42)] {
+            assert!(Key::decode(&k.encode()) == Some(k));
+        }
+        assert!(Key::decode("x1").is_none());
+    }
+}

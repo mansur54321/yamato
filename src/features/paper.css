@@ -1,0 +1,67 @@
+/* Paper wall (features/paper): ASCII sprites in pencil over the sheets. A dark
+   style turns the whole wall over with a filter on .yamato-paper. */
+.yamato-paper {
+  background: none;
+}
+
+.yamato-paper-sprite {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 20px;
+  color: rgba(30, 30, 30, 0.42);
+}
+
+.yamato-paper-sprite.cloud {
+  color: rgba(30, 30, 30, 0.38);
+}
+
+.yamato-paper-sprite.star {
+  font-size: 22px;
+  font-weight: bold;
+  color: rgba(30, 30, 30, 0.8);
+}
+
+.yamato-paper-sprite.twinkle {
+  font-size: 20px;
+  font-weight: bold;
+  color: rgba(30, 30, 30, 0.85);
+}
+
+/* Notes pinned top right (agenda/notes.rs): paper cards, each a little askew. */
+.yamato-paper-note {
+  background: #f6f6f3;
+  border: 1px solid rgba(30, 30, 30, 0.55);
+  box-shadow: 2px 3px 0 rgba(30, 30, 30, 0.18);
+  padding: 2px 12px 10px;
+  font-family: "IBM Plex Mono", monospace;
+  color: #1a1a1a;
+  transform: rotate(-1.5deg);
+}
+
+.yamato-paper-note:nth-child(2n) {
+  transform: rotate(1.2deg);
+}
+
+.yamato-paper-note:nth-child(3n) {
+  transform: rotate(-0.4deg);
+}
+
+.yamato-paper-note .pin {
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.yamato-paper-note .head {
+  font-size: 11px;
+  color: rgba(30, 30, 30, 0.6);
+  margin-bottom: 3px;
+}
+
+/* Overdue in ink, not red: yoru's inverting filter would turn red to teal. */
+.yamato-paper-note.late .head {
+  color: #1a1a1a;
+  font-weight: bold;
+}
+
+.yamato-paper-note .text {
+  font-size: 14px;
+}

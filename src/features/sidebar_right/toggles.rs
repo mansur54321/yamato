@@ -1,0 +1,816 @@
+//! ii's Android-style quick toggles: `columns` cells per row, a toggle one or two
+//! cells wide. Outside edit mode a toggle takes the first row it fits in and a
+//! row's spare cells widen its toggles, so no row ends in a hole; in edit mode
+//! rows are packed in order, as ii does. Expanded toggles show a name and a status; one
+//! with a second action (right click) keeps its background and lights only the icon.
+//! Edit mode works as in ii: left click enables or disables, right click changes
+//! the size, the wheel swaps neighbours. The default layout is ii's own config.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::{gdk, gio, glib, pango, prelude::*};
+use serde::{Deserialize, Serialize};
+
+use super::Store;
+use crate::app::Shell;
+use crate::dbus;
+use crate::features::audio::pulse::{Audio, AudioState};
+use crate::features::network::{Link, NetState, Network};
+use crate::features::power::{Power, set_class};
+use crate::features::quick;
+use crate::niri::Backend;
+use crate::util::{self, Subscribers};
+
+const NM: &str = "org.freedesktop.NetworkManager";
+const SPACING: i32 = 6;
+const PADDING: i32 = 6;
+const HEIGHT: i32 = 56;
+/// What yamato can run; ii's other toggles (keep awake, anti-flashbang, music
+/// recognition, screen snip…) are left out of the grid and of edit mode.
+const SUPPORTED: [&str; 10] = [
+    "network",
+    "bluetooth",
+    "nightLight",
+    "gameMode",
+    "cloudflareWarp",
+    "audio",
+    "mic",
+    "darkMode",
+    "powerProfile",
+    "notifications",
+];
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Entry {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default = "one")]
+    pub size: u8,
+}
+
+fn one() -> u8 {
+    1
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Layout {
+    pub columns: u8,
+    pub toggles: Vec<Entry>,
+}
+
+impl Layout {
+    /// ii's `sidebar.quickToggles.android` from its config, else its default order.
+    fn from_ii() -> Layout {
+        let path = glib::user_config_dir().join("illogical-impulse/config.json");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| serde_json::from_value(v["sidebar"]["quickToggles"]["android"].clone()).ok())
+            .unwrap_or_else(|| Layout {
+                columns: 5,
+                toggles: [
+                    ("network", 2),
+                    ("bluetooth", 2),
+                    ("idleInhibitor", 1),
+                    ("nightLight", 2),
+                    ("gameMode", 1),
+                    ("antiFlashbang", 1),
+                    ("musicRecognition", 1),
+                    ("cloudflareWarp", 1),
+                    ("audio", 1),
+                    ("darkMode", 1),
+                    ("powerProfile", 1),
+                    ("notifications", 1),
+                ]
+                .iter()
+                .map(|&(kind, size)| Entry { kind: kind.into(), size })
+                .collect(),
+            })
+    }
+}
+
+/// One toggle button.
+struct Tile {
+    button: gtk::Button,
+    icon_box: gtk::Box,
+    icon: gtk::Label,
+    name: gtk::Label,
+    status: gtk::Label,
+    main: RefCell<Option<Rc<dyn Fn()>>>,
+    alt: RefCell<Option<Rc<dyn Fn()>>>,
+    refresh: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+impl Tile {
+    fn new(name: &str) -> Rc<Tile> {
+        let icon = util::icon("toggle_off");
+        icon.add_css_class("sbr-toggle-glyph");
+        let icon_box = gtk::Box::builder()
+            .css_classes(["sbr-toggle-icon"])
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
+        icon.set_hexpand(true);
+        icon_box.append(&icon);
+        let name = gtk::Label::builder()
+            .label(name)
+            .css_classes(["sbr-toggle-name"])
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .build();
+        let status = gtk::Label::builder()
+            .css_classes(["sbr-toggle-status"])
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .build();
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["sbr-toggle-text"])
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .build();
+        text.append(&name);
+        text.append(&status);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        row.append(&icon_box);
+        row.append(&text);
+        let button = gtk::Button::builder().child(&row).css_classes(["sbr-toggle"]).build();
+        Rc::new(Tile {
+            button,
+            icon_box,
+            icon,
+            name,
+            status,
+            main: RefCell::default(),
+            alt: RefCell::default(),
+            refresh: RefCell::default(),
+        })
+    }
+
+    fn set(&self, on: bool, icon: &str, status: &str) {
+        set_class(&self.button, "on", on);
+        set_class(&self.icon, "fill", on);
+        self.icon.set_label(icon);
+        self.status.set_label(status);
+        self.button
+            .set_tooltip_text(Some(&format!("{} | {}", self.name.label(), status)));
+    }
+
+    /// For a toggle whose service is missing: drawn, dimmed, inert.
+    fn unavailable(&self, icon: &str, why: &str) {
+        self.set(false, icon, why);
+        self.button.add_css_class("unavailable");
+    }
+
+    fn set_size(&self, size: u8, cell: i32) {
+        let expanded = size > 1;
+        set_class(&self.button, "expanded", expanded);
+        self.name.parent().inspect(|t| t.set_visible(expanded));
+        let size = i32::from(size);
+        self.button.set_size_request(size * cell + SPACING * (size - 1), HEIGHT);
+        self.icon_box.set_hexpand(!expanded);
+    }
+
+    fn on_main(&self, f: impl Fn() + 'static) {
+        self.main.replace(Some(Rc::new(f)));
+    }
+
+    fn on_alt(&self, f: impl Fn() + 'static) {
+        self.alt.replace(Some(Rc::new(f)));
+        self.button.add_css_class("alt");
+    }
+
+    fn on_refresh(&self, f: impl Fn() + 'static) -> Rc<dyn Fn()> {
+        let f: Rc<dyn Fn()> = Rc::new(f);
+        self.refresh.replace(Some(f.clone()));
+        f
+    }
+}
+
+pub struct QuickPanel {
+    root: gtk::Box,
+    grid: gtk::Grid,
+    unused: gtk::FlowBox,
+    unused_title: gtk::Label,
+    store: Rc<Store>,
+    layout: RefCell<Layout>,
+    tiles: Vec<(String, Rc<Tile>)>,
+    edit: Cell<bool>,
+    edit_changed: Subscribers<bool>,
+}
+
+impl QuickPanel {
+    pub fn new(shell: &Shell, store: &Rc<Store>) -> Rc<Self> {
+        let layout = store.0.borrow().toggles.clone().unwrap_or_else(Layout::from_ii);
+        let grid = gtk::Grid::builder()
+            .css_classes(["sbr-toggles-grid"])
+            .row_spacing(SPACING)
+            .column_spacing(SPACING)
+            .halign(gtk::Align::Start)
+            .build();
+        let unused_title = gtk::Label::builder()
+            .label("Unused")
+            .css_classes(["sbr-toggles-unused-title"])
+            .xalign(0.0)
+            .visible(false)
+            .build();
+        let unused = gtk::FlowBox::builder()
+            .css_classes(["sbr-toggles-unused"])
+            .selection_mode(gtk::SelectionMode::None)
+            .column_spacing(SPACING as u32)
+            .row_spacing(SPACING as u32)
+            .max_children_per_line(u32::from(layout.columns.max(1)))
+            .min_children_per_line(1)
+            .visible(false)
+            .build();
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["sbr-toggles"])
+            .build();
+        root.append(&grid);
+        root.append(&unused_title);
+        root.append(&unused);
+
+        let tiles = SUPPORTED.iter().filter_map(|kind| make(kind, shell).map(|t| (kind.to_string(), t))).collect();
+        let panel = Rc::new(QuickPanel {
+            root,
+            grid,
+            unused,
+            unused_title,
+            store: store.clone(),
+            layout: RefCell::new(layout),
+            tiles,
+            edit: Cell::new(false),
+            edit_changed: Subscribers::default(),
+        });
+        for (kind, tile) in &panel.tiles {
+            panel.wire(kind, tile);
+        }
+        panel.relayout();
+        panel
+    }
+
+    pub fn root(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    pub fn editing(&self) -> bool {
+        self.edit.get()
+    }
+
+    pub fn set_edit(&self, on: bool) {
+        if self.edit.replace(on) != on {
+            set_class(&self.root, "editing", on);
+            self.relayout();
+            self.edit_changed.emit(&on);
+        }
+    }
+
+    pub fn connect_edit(&self, f: impl Fn(bool) + 'static) {
+        self.edit_changed.add(move |on| {
+            f(*on);
+            glib::ControlFlow::Continue
+        });
+    }
+
+    pub fn refresh(&self) {
+        for (_, tile) in &self.tiles {
+            let f = tile.refresh.borrow().clone();
+            if let Some(f) = f {
+                f();
+            }
+        }
+    }
+
+    fn cell(&self) -> i32 {
+        let cols = i32::from(self.layout.borrow().columns.max(1));
+        (super::WIDTH - PADDING * 2 - SPACING * (cols - 1)) / cols
+    }
+
+    fn tile(&self, kind: &str) -> Option<&Rc<Tile>> {
+        self.tiles.iter().find(|(k, _)| k == kind).map(|(_, t)| t)
+    }
+
+    /// Packs the enabled toggles row by row; in edit mode the rest go below.
+    fn relayout(&self) {
+        while let Some(child) = self.grid.first_child() {
+            self.grid.remove(&child);
+        }
+        self.unused.remove_all();
+        let layout = self.layout.borrow().clone();
+        let (cols, cell, edit) = (layout.columns.max(1), self.cell(), self.edit.get());
+        let tiles: Vec<_> = layout.toggles.iter().filter_map(|e| Some((self.tile(&e.kind)?, e.size))).collect();
+        let sizes: Vec<u8> = tiles.iter().map(|t| t.1).collect();
+        for ((tile, _), (col, row, size)) in tiles.iter().zip(pack(&sizes, cols, !edit)) {
+            tile.set_size(size, cell);
+            self.grid.attach(&tile.button, i32::from(col), row, i32::from(size), 1);
+        }
+        let mut any_unused = false;
+        for (kind, tile) in &self.tiles {
+            if edit && !layout.toggles.iter().any(|e| &e.kind == kind) {
+                tile.set_size(1, cell);
+                self.unused.append(&tile.button);
+                any_unused = true;
+            }
+        }
+        self.unused.set_visible(any_unused);
+        self.unused_title.set_visible(any_unused);
+    }
+
+    fn change(&self, f: impl FnOnce(&mut Layout)) {
+        f(&mut self.layout.borrow_mut());
+        let layout = self.layout.borrow().clone();
+        self.store.update(|s| s.toggles = Some(layout));
+        self.relayout();
+    }
+
+    fn wire(self: &Rc<Self>, kind: &str, tile: &Rc<Tile>) {
+        let weak = Rc::downgrade(self);
+        let (k, t) = (kind.to_owned(), Rc::downgrade(tile));
+        tile.button.connect_clicked(move |_| {
+            let (Some(panel), Some(tile)) = (weak.upgrade(), t.upgrade()) else { return };
+            if panel.edit.get() {
+                panel.change(|l| match l.toggles.iter().position(|e| e.kind == k) {
+                    Some(i) => {
+                        l.toggles.remove(i);
+                    }
+                    None => l.toggles.push(Entry { kind: k.clone(), size: 1 }),
+                });
+            } else if !tile.button.has_css_class("unavailable") {
+                let f = tile.main.borrow().clone();
+                if let Some(f) = f {
+                    f();
+                }
+            }
+        });
+
+        let right = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        let weak = Rc::downgrade(self);
+        let (k, t) = (kind.to_owned(), Rc::downgrade(tile));
+        right.connect_released(move |_, _, _, _| {
+            let (Some(panel), Some(tile)) = (weak.upgrade(), t.upgrade()) else { return };
+            if panel.edit.get() {
+                panel.change(|l| {
+                    if let Some(e) = l.toggles.iter_mut().find(|e| e.kind == k) {
+                        e.size = if e.size > 1 { 1 } else { 2 };
+                    }
+                });
+            } else {
+                let f = tile.alt.borrow().clone();
+                if let Some(f) = f {
+                    f();
+                }
+            }
+        });
+        tile.button.add_controller(right);
+
+        let scroll = gtk::EventControllerScroll::new(
+            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
+        );
+        let weak = Rc::downgrade(self);
+        let k = kind.to_owned();
+        scroll.connect_scroll(move |_, _, dy| {
+            let Some(panel) = weak.upgrade().filter(|p| p.edit.get()) else {
+                return glib::Propagation::Proceed;
+            };
+            panel.change(|l| {
+                let Some(i) = l.toggles.iter().position(|e| e.kind == k) else { return };
+                let j = if dy > 0.0 { i + 1 } else { i.wrapping_sub(1) };
+                if j < l.toggles.len() {
+                    l.toggles.swap(i, j);
+                }
+            });
+            glib::Propagation::Stop
+        });
+        tile.button.add_controller(scroll);
+    }
+}
+
+/// Where each toggle goes: (column, row, size), in the order given. In order, a
+/// toggle that does not fit starts a new row; `fill` puts it in the first row it
+/// fits in and hands each row's spare cells out over its toggles, one each in turn.
+fn pack(sizes: &[u8], cols: u8, fill: bool) -> Vec<(u8, i32, u8)> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut out: Vec<u8> = sizes.iter().map(|s| (*s).clamp(1, cols)).collect();
+    for (i, &size) in out.iter().enumerate() {
+        let used = |row: &Vec<usize>| row.iter().map(|&j| out[j]).sum::<u8>();
+        let fits = |row: &Vec<usize>| used(row) + size <= cols;
+        let at = if fill { rows.iter().position(fits) } else { rows.last().filter(|r| fits(r)).map(|_| rows.len() - 1) };
+        match at {
+            Some(r) => rows[r].push(i),
+            None => rows.push(vec![i]),
+        }
+    }
+    if fill {
+        for row in &rows {
+            let mut spare = cols - row.iter().map(|&j| out[j]).sum::<u8>();
+            for &j in row.iter().cycle().take(usize::from(spare)) {
+                out[j] += 1;
+                spare -= 1;
+            }
+            debug_assert_eq!(spare, 0);
+        }
+    }
+    let mut placed = vec![(0, 0, 0); sizes.len()];
+    for (r, row) in rows.iter().enumerate() {
+        let mut col = 0;
+        for &j in row {
+            placed[j] = (col, r as i32, out[j]);
+            col += out[j];
+        }
+    }
+    placed
+}
+
+fn make(kind: &str, shell: &Shell) -> Option<Rc<Tile>> {
+    let tile = match kind {
+        "network" => network(shell),
+        "bluetooth" => bluetooth(),
+        "nightLight" => night_light(shell),
+        "gameMode" => game_mode(shell),
+        "cloudflareWarp" => warp()?,
+        "audio" => audio(shell),
+        "mic" => mic(shell),
+        "darkMode" => dark_mode(),
+        "powerProfile" => power_profile(shell),
+        "notifications" => notifications(shell),
+        _ => return None,
+    };
+    Some(tile)
+}
+
+fn network(shell: &Shell) -> Rc<Tile> {
+    let t = Tile::new("Internet");
+    let nm = Rc::new(RefCell::new(None::<gio::DBusProxy>));
+    let net = shell.get::<Network>();
+    let render = {
+        let (weak, nm, net) = (Rc::downgrade(&t), nm.clone(), net.clone());
+        Rc::new(move || {
+            let Some(t) = weak.upgrade() else { return };
+            let wifi = nm.borrow().as_ref().is_some_and(|p| dbus::bool_prop(p, "WirelessEnabled"));
+            let state = net.as_ref().map(|n| n.state()).unwrap_or_default();
+            let (on, icon, status) = net_look(&state, wifi);
+            t.set(on, icon, &status);
+        })
+    };
+    let r = render.clone();
+    dbus::watch(gio::BusType::System, NM, "/org/freedesktop/NetworkManager", NM, {
+        let nm = nm.clone();
+        move |p| {
+            nm.replace(Some(p.clone()));
+            r();
+        }
+    });
+    if let Some(net) = &net {
+        let weak = Rc::downgrade(&render);
+        net.subscribe(move |_| match weak.upgrade() {
+            Some(r) => {
+                r();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+    }
+    render();
+    t.on_main(move || {
+        if let Some(p) = nm.borrow().as_ref() {
+            dbus::set_prop(p, "WirelessEnabled", (!dbus::bool_prop(p, "WirelessEnabled")).to_variant());
+        }
+    });
+    let s = shell.clone();
+    t.on_alt(move || open(&s, "network"));
+    let keep = render.clone();
+    t.on_refresh(move || keep());
+    t
+}
+
+/// ii's Network.materialSymbol and network name.
+fn net_look(state: &NetState, wifi: bool) -> (bool, &'static str, String) {
+    let Some(primary) = &state.primary else {
+        let icon = if wifi { "signal_wifi_statusbar_not_connected" } else { "signal_wifi_off" };
+        return (wifi, icon, "Not connected".into());
+    };
+    let name = primary.conn.name.clone();
+    match &primary.link {
+        Link::Wired { .. } => (true, "lan", name),
+        Link::Wifi { strength, .. } => {
+            let icon = match strength {
+                81.. => "signal_wifi_4_bar",
+                61..=80 => "network_wifi_3_bar",
+                41..=60 => "network_wifi_2_bar",
+                21..=40 => "network_wifi_1_bar",
+                _ => "signal_wifi_0_bar",
+            };
+            (true, icon, name)
+        }
+        Link::None => (wifi, if wifi { "wifi" } else { "signal_wifi_off" }, name),
+    }
+}
+
+fn bluetooth() -> Rc<Tile> {
+    let t = Tile::new("Bluetooth");
+    t.unavailable("bluetooth_disabled", "No adapter");
+    let adapter = Rc::new(RefCell::new(None::<gio::DBusProxy>));
+    let render = {
+        let (weak, adapter) = (Rc::downgrade(&t), adapter.clone());
+        Rc::new(move || {
+            let Some(t) = weak.upgrade() else { return };
+            let Some(on) = adapter.borrow().as_ref().map(|a| dbus::bool_prop(a, "Powered")) else { return };
+            t.button.remove_css_class("unavailable");
+            if !on {
+                return t.set(false, "bluetooth_disabled", "Off");
+            }
+            t.set(true, "bluetooth", "Not connected");
+            if glib::find_program_in_path("bluetoothctl").is_none() {
+                return;
+            }
+            let weak = Rc::downgrade(&t);
+            quick::run(&["bluetoothctl", "devices", "Connected"], move |ok, out| {
+                let Some(t) = weak.upgrade() else { return };
+                // "Device AA:BB:… Name"
+                let device = out
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Device ").and_then(|r| r.split_once(' ')).map(|(_, n)| n.to_owned()));
+                if let (true, Some(name)) = (ok, device) {
+                    t.set(true, "bluetooth_connected", &name);
+                }
+            });
+        })
+    };
+    let r = render.clone();
+    let a = adapter.clone();
+    dbus::watch(gio::BusType::System, "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", move |p| {
+        a.replace(Some(p.clone()));
+        r();
+    });
+    t.on_main(move || {
+        if let Some(a) = adapter.borrow().as_ref() {
+            dbus::set_prop(a, "Powered", (!dbus::bool_prop(a, "Powered")).to_variant());
+        }
+    });
+    if glib::find_program_in_path("blueman-manager").is_some() {
+        t.on_alt(|| util::spawn("blueman-manager"));
+    }
+    t.on_refresh(move || render());
+    t
+}
+
+fn night_light(shell: &Shell) -> Rc<Tile> {
+    let t = Tile::new("Night Light");
+    if glib::find_program_in_path("hyprsunset").is_none() {
+        t.unavailable("night_sight_auto", "No hyprsunset");
+        return t;
+    }
+    let weak = Rc::downgrade(&t);
+    let refresh = t.on_refresh(move || {
+        if let Some(t) = weak.upgrade() {
+            let on = quick::night_running();
+            t.set(on, "night_sight_auto", if on { "Auto, Active" } else { "Auto, Inactive" });
+        }
+    });
+    refresh();
+    let s = shell.clone();
+    t.on_main(move || {
+        quick::set_night_light(&s, !quick::night_running());
+        // hyprsunset needs a moment to start or exit.
+        let r = refresh.clone();
+        glib::timeout_add_local_once(Duration::from_millis(300), move || r());
+    });
+    t
+}
+
+fn game_mode(shell: &Shell) -> Rc<Tile> {
+    let t = Tile::new("Game mode");
+    if shell.niri().backend() != Backend::Hyprland {
+        t.unavailable("gamepad", "Needs Hyprland");
+        return t;
+    }
+    let weak = Rc::downgrade(&t);
+    let refresh = t.on_refresh(move || {
+        if let Some(t) = weak.upgrade() {
+            let on = quick::game_mode();
+            t.set(on, "gamepad", if on { "Active" } else { "Inactive" });
+        }
+    });
+    refresh();
+    let s = shell.clone();
+    t.on_main(move || {
+        if let Err(e) = quick::set_game_mode(&s, !quick::game_mode()) {
+            log::warn!("game mode: {e}");
+        }
+        refresh();
+    });
+    t
+}
+
+fn warp() -> Option<Rc<Tile>> {
+    glib::find_program_in_path("warp-cli")?;
+    let t = Tile::new("Cloudflare WARP");
+    let weak = Rc::downgrade(&t);
+    let refresh = t.on_refresh(move || {
+        let weak = weak.clone();
+        quick::run(&["warp-cli", "--accept-tos", "status"], move |ok, out| {
+            let Some(t) = weak.upgrade() else { return };
+            if !ok || out.contains("daemon") {
+                t.set(false, "cloud_lock", "Service off");
+            } else {
+                let on = out.contains("Connected");
+                t.set(on, "cloud_lock", if on { "Connected" } else { "Disconnected" });
+            }
+        });
+    });
+    refresh();
+    let weak = Rc::downgrade(&t);
+    t.on_main(move || {
+        let Some(t) = weak.upgrade() else { return };
+        let verb = if t.button.has_css_class("on") { "disconnect" } else { "connect" };
+        let r = refresh.clone();
+        quick::run(&["warp-cli", "--accept-tos", verb], move |_, _| r());
+    });
+    Some(t)
+}
+
+fn audio(shell: &Shell) -> Rc<Tile> {
+    let t = Tile::new("Audio output");
+    let Some(audio) = shell.get::<Audio>() else {
+        t.unavailable("volume_off", "No audio");
+        return t;
+    };
+    let weak = Rc::downgrade(&t);
+    let render = move |state: &AudioState| {
+        let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let muted = state.sink().is_none_or(|s| s.mute);
+        t.set(!muted, if muted { "volume_off" } else { "volume_up" }, if muted { "Muted" } else { "Unmuted" });
+        glib::ControlFlow::Continue
+    };
+    render(&audio.state());
+    audio.connect_changed(render);
+    t.on_main(move || {
+        if let Some(sink) = audio.state().sink() {
+            audio.set_sink_mute(&sink.name, !sink.mute);
+        }
+    });
+    let s = shell.clone();
+    t.on_alt(move || open(&s, "audio"));
+    t
+}
+
+fn mic(shell: &Shell) -> Rc<Tile> {
+    let t = Tile::new("Microphone");
+    let Some(audio) = shell.get::<Audio>() else {
+        t.unavailable("mic_off", "No audio");
+        return t;
+    };
+    let weak = Rc::downgrade(&t);
+    let render = move |state: &AudioState| {
+        let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let muted = state.source.as_ref().is_none_or(|s| s.mute);
+        t.set(!muted, if muted { "mic_off" } else { "mic" }, if muted { "Muted" } else { "Unmuted" });
+        glib::ControlFlow::Continue
+    };
+    render(&audio.state());
+    audio.connect_changed(render);
+    t.on_main(move || {
+        if let Some(src) = audio.state().source {
+            audio.set_source_mute(!src.mute);
+        }
+    });
+    let s = shell.clone();
+    t.on_alt(move || open(&s, "audio"));
+    t
+}
+
+/// ii's dark mode: its wallpaper switcher regenerates the Material colours in the
+/// other mode; dark is read back from the background's lightness, as ii does.
+fn dark_mode() -> Rc<Tile> {
+    let t = Tile::new("Dark Mode");
+    let script = glib::user_config_dir().join("quickshell/ii/scripts/colors/switchwall.sh");
+    let colors = util::state_dir().with_file_name("quickshell/user/generated/colors.json");
+    if !script.is_file() {
+        t.unavailable("contrast", "No ii switchwall.sh");
+        return t;
+    }
+    let weak = Rc::downgrade(&t);
+    let c = colors.clone();
+    let refresh = t.on_refresh(move || {
+        if let Some(t) = weak.upgrade() {
+            let dark = is_dark(&c);
+            t.set(dark, "contrast", if dark { "Dark" } else { "Light" });
+        }
+    });
+    refresh();
+    let file = gio::File::for_path(&colors);
+    if let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+        let r = refresh.clone();
+        monitor.connect_changed(move |_, _, _, _| r());
+        // The monitor lives as long as the tile.
+        unsafe { t.button.set_data("sbr-monitor", monitor) };
+    }
+    t.on_main(move || {
+        let mode = if is_dark(&colors) { "light" } else { "dark" };
+        if util::is_test() {
+            return log::info!("dark mode: test mode, not switching to {mode}");
+        }
+        util::spawn_argv(&[&script.to_string_lossy(), "--mode", mode, "--noswitch"]);
+    });
+    t
+}
+
+pub(crate) fn is_dark(colors: &std::path::Path) -> bool {
+    let background = std::fs::read_to_string(colors)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["background"].as_str().and_then(|c| gdk::RGBA::parse(c).ok()));
+    let Some(c) = background else { return true };
+    let (max, min) = (c.red().max(c.green()).max(c.blue()), c.red().min(c.green()).min(c.blue()));
+    (max + min) / 2.0 < 0.5
+}
+
+fn power_profile(shell: &Shell) -> Rc<Tile> {
+    let t = Tile::new("Power Profile");
+    let Some(power) = shell.get::<Power>() else {
+        t.unavailable("settings_slow_motion", "Unavailable");
+        return t;
+    };
+    let weak = Rc::downgrade(&t);
+    let p = power.clone();
+    let render = move |profile: &str| {
+        let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if !p.has_profiles() {
+            t.unavailable("settings_slow_motion", "No power-profiles-daemon");
+            return glib::ControlFlow::Continue;
+        }
+        t.button.remove_css_class("unavailable");
+        let (icon, name) = match profile {
+            "power-saver" => ("energy_savings_leaf", "Power Saver"),
+            "performance" => ("local_fire_department", "Performance"),
+            _ => ("settings_slow_motion", "Balanced"),
+        };
+        t.set(profile != "balanced", icon, name);
+        glib::ControlFlow::Continue
+    };
+    render(&power.profile());
+    let render = Rc::new(render);
+    let r = render.clone();
+    power.connect_profile(move |p| r(p));
+    let p = power.clone();
+    t.on_refresh(move || {
+        render(&p.profile());
+    });
+    t.on_main(move || {
+        if let Err(e) = power.cycle_profile() {
+            log::warn!("power profile: {e}");
+        }
+    });
+    t
+}
+
+fn notifications(shell: &Shell) -> Rc<Tile> {
+    let t = Tile::new("Notifications");
+    let render = |t: &Tile, dnd: bool| {
+        t.set(!dnd, if dnd { "notifications_paused" } else { "notifications_active" }, if dnd { "Silent" } else { "Show" });
+    };
+    render(&t, shell.dnd());
+    let weak = Rc::downgrade(&t);
+    shell.connect_dnd(move |dnd| match weak.upgrade() {
+        Some(t) => {
+            render(&t, *dnd);
+            glib::ControlFlow::Continue
+        }
+        None => glib::ControlFlow::Break,
+    });
+    let s = shell.clone();
+    t.on_main(move || s.set_dnd(!s.dnd()));
+    t
+}
+
+fn open(shell: &Shell, panel: &str) {
+    if let Err(e) = shell.open_panel(panel) {
+        log::warn!("sidebar_right: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pack;
+
+    #[test]
+    fn rows_fill_without_holes() {
+        // The laptop's: network, bluetooth, night light, then seven small ones.
+        let sizes = [2, 2, 2, 1, 1, 1, 1, 1, 1, 1];
+        let placed = pack(&sizes, 5, true);
+        assert_eq!(&placed[..4], &[(0, 0, 2), (2, 0, 2), (0, 1, 2), (4, 0, 1)]);
+        for row in 0..3 {
+            let cells: u8 = placed.iter().filter(|p| p.1 == row).map(|p| p.2).sum();
+            assert_eq!(cells, 5, "row {row}: {placed:?}");
+        }
+        assert_eq!(&placed[7..], &[(0, 2, 2), (2, 2, 2), (4, 2, 1)]);
+    }
+
+    #[test]
+    fn edit_mode_packs_in_order() {
+        assert_eq!(pack(&[2, 2, 2, 1], 5, false), [(0, 0, 2), (2, 0, 2), (0, 1, 2), (2, 1, 1)]);
+    }
+}

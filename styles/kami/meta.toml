@@ -1,0 +1,22 @@
+# 紙 Kami: ink on paper. Flat paper surfaces, one ink, IBM Plex Mono, square
+# corners and dashed rules; a small ASCII cat sits in the bar. The wallpaper is
+# yamato's paper wall: ASCII landscapes from gen_wall.py in sheets/, panned by
+# workspace. On the laptop Hyprland takes hyprland.lua and apps.sh dresses GTK
+# and Qt apps (gtk.css, Kami.colors).
+title = "紙 Kami"
+emblem = "紙"
+radius = 0.0
+bar_radius = 0.0
+cat = true
+sheets = "sheets"
+# The badge in the bar turns the page over.
+pair = "yoru"
+
+# Paper does not bounce: every spring is critically damped or nearly so, and a
+# little slower than the default, like a sheet sliding over a desk.
+[motion]
+enabled = true
+quick = { stiffness = 900.0, damping = 1.0 }
+panel = { stiffness = 420.0, damping = 1.0 }
+pop = { stiffness = 560.0, damping = 0.9 }
+calm = { stiffness = 120.0, damping = 1.0 }

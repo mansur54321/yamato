@@ -1,0 +1,32 @@
+# yamato, the niri shell. install.sh links this file to ~/.config/systemd/user/
+# and runs `systemctl --user add-wants niri.service yamato.service`.
+#
+# Pulled in by niri.service rather than graphical-session.target: Hyprland also
+# reaches graphical-session.target (hyprland-session.target requires it), and
+# yamato must not start there. `niri --session` imports WAYLAND_DISPLAY, DISPLAY,
+# XDG_CURRENT_DESKTOP and NIRI_SOCKET into the user manager before it reports
+# ready, and After=niri.service makes the service wait for that. Ordering after
+# graphical-session.target alone is not enough: if a crashed session left the
+# target active, its start job is dropped and orders nothing. PartOf stops
+# yamato at logout; Requisite keeps it from starting with no session at all.
+
+[Unit]
+Description=yamato shell for niri
+PartOf=graphical-session.target
+After=graphical-session.target
+After=niri.service
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/yamato
+Restart=on-failure
+RestartSec=1
+# The shell is latency-sensitive session infrastructure (systemd.special(7)),
+# like niri itself.
+Slice=session.slice
+# GTK renders through Vulkan, and the implicit lsfg-vk layer (frame generation
+# for games) would load into the shell too.
+Environment=DISABLE_LSFGVK=1
+
+[Install]
+WantedBy=niri.service

@@ -1,0 +1,183 @@
+/* wallpaper: ii's wallpaper selector (WallpaperSelectorContent.qml). Sizes are
+   Appearance.qml's; styles/ii/wallpaper.css gives it ii's colours. */
+
+.panel-card.wallpaper {
+  margin: 15px 10px 10px;
+  padding: 0;
+  border-radius: 19px;
+}
+
+.wps-side {
+  margin: 4px 0 4px 4px;
+  border-radius: 15px;
+  background: var(--hover);
+}
+
+.wps-title {
+  margin: 12px;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.wps-places {
+  margin: 4px;
+  min-width: 140px;
+}
+
+.wps-place {
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 19px;
+}
+
+.wps-place:hover {
+  background: var(--hover);
+}
+
+.wps-place:disabled {
+  opacity: 0.4;
+}
+
+.wps-place .icon {
+  font-size: 19px;
+}
+
+.wps-address {
+  margin: 4px;
+  padding: 6px;
+  border-spacing: 8px;
+  border-radius: 15px;
+  background: var(--hover);
+}
+
+.wps-address-button {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 12px;
+}
+
+.wps-address-button .icon {
+  font-size: 19px;
+}
+
+.wps-address-button:hover {
+  background: var(--hover);
+}
+
+.wps-address-button.toggled {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.wps-crumbs {
+  border-spacing: 2px;
+}
+
+.wps-crumb {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--hover);
+}
+
+.wps-crumb.leftmost {
+  border-top-left-radius: 9999px;
+  border-bottom-left-radius: 9999px;
+}
+
+.wps-crumb.rightmost {
+  border-top-right-radius: 9999px;
+  border-bottom-right-radius: 9999px;
+}
+
+.wps-crumb.toggled {
+  border-radius: 9999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.wps-address-entry {
+  padding: 0 10px;
+  border-radius: 9999px;
+  background: var(--hover);
+}
+
+.wps-scroll {
+  border-radius: 19px;
+}
+
+/* The floating toolbar covers the last row otherwise (ii's bottomMargin). */
+.wps-grid {
+  padding-bottom: 56px;
+}
+
+.wps-item {
+  margin: 8px;
+  padding: 6px;
+  border-spacing: 4px;
+  border-radius: 17px;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.wps-item.current {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.wps-thumb {
+  border-radius: 12px;
+  box-shadow: 0 1px 4px var(--shadow);
+}
+
+.wps-name {
+  margin: 0 10px;
+  font-size: 12px;
+}
+
+.wps-progress {
+  margin: 0 4px;
+}
+
+.wps-progress trough {
+  min-height: 3px;
+  border-radius: 2px;
+  background: var(--hover);
+}
+
+.wps-progress progress {
+  min-height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.wps-toolbar {
+  margin-bottom: 8px;
+  min-height: 40px;
+  padding: 8px;
+  border-spacing: 4px;
+  border-radius: 9999px;
+  background: var(--card-bg);
+  box-shadow: 0 1px 6px var(--shadow);
+}
+
+.wps-tool {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 9999px;
+  color: var(--fg-dim);
+}
+
+.wps-tool .icon {
+  font-size: 22px;
+}
+
+.wps-tool:hover {
+  background: var(--hover);
+}
+
+.wps-search {
+  min-width: 180px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  background: var(--hover);
+  font-size: 15px;
+}

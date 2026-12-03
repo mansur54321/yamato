@@ -1,0 +1,36 @@
+/* ii cheatsheet (Cheatsheet.qml): a colLayer0 card with windowRounding 18, a
+   Toolbar with the tab bar, keycaps on surfaceContainerLow (KeyboardKey.qml) and
+   colLayer2 element tiles (ElementTile.qml). */
+
+.panel-card.keys {
+  border-radius: 18px;
+}
+
+.keys-close {
+  background: transparent;
+  color: var(--on-layer);
+}
+
+.keys-close:hover {
+  background: alpha(var(--on-layer), 0.08);
+}
+
+.keys-title {
+  font-family: "Google Sans Flex", sans-serif;
+  color: var(--on-layer);
+}
+
+.keys-cap {
+  border-color: var(--on-layer);
+  background: var(--m3-surface-container-low);
+  color: var(--on-layer);
+}
+
+.keys-element {
+  background: var(--layer2);
+  color: var(--on-layer);
+}
+
+.keys-element-symbol {
+  color: var(--m3-secondary, var(--primary));
+}

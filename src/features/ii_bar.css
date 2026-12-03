@@ -1,0 +1,3 @@
+/* ii_bar: everything lives in styles/ii/bar.css. It has to load after the ii
+   style's `.icon` rule (a later provider wins over a more specific selector),
+   and the layout is only meant for that style. */

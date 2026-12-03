@@ -1,0 +1,145 @@
+/* 夜 Yoru: kami at night, chalk on slate. Same sheets, rules and cat; only the
+   colours below differ. The rest of the files are kami's, linked.
+   Kami: ink on paper. The --m3-* names are what the ii layout files read, so
+   they pick the paper up unchanged; zz-kami.css squares the corners and turns
+   rules into dashes. One ink: "on" is inked solid, everything else is outline. */
+
+window {
+  --c-paper: #161615;
+  --c-sheet: #1c1c1b;
+  --c-shade: #262624;
+  --c-ink: #e6e4df;
+  --c-pencil: #a3a19c;
+  --c-faint: #6e6c68;
+  --c-rule: #3a3937;
+  --c-cast: #4a4946; /* the hard offset shadow under sheets */
+
+  --m3-background: #161615;
+  --m3-surface-container-low: #1c1c1b;
+  --m3-surface-container: #212120;
+  --m3-surface-container-high: #262624;
+  --m3-surface-container-highest: #2e2e2c;
+  --m3-on-surface: #e6e4df;
+  --m3-on-surface-variant: #a3a19c;
+  --m3-primary: #e6e4df;
+  --m3-on-primary: #161615;
+  --m3-primary-container: #2e2e2c;
+  --m3-on-primary-container: #e6e4df;
+  --m3-secondary: #c4c2bc;
+  --m3-secondary-container: #262624;
+  --m3-on-secondary-container: #e6e4df;
+  --m3-outline: #8a8883;
+  --m3-outline-variant: #3a3937;
+  --m3-error: #e6e4df;
+  --m3-on-error: #161615;
+  --m3-error-container: #2e2e2c;
+  --m3-on-error-container: #e6e4df;
+  --m3-inverse-surface: #e6e4df;
+  --m3-inverse-on-surface: #161615;
+
+  --font: "IBM Plex Mono", monospace;
+  --font-display: "IBM Plex Mono", monospace;
+  --font-mono: "IBM Plex Mono", monospace;
+  --font-pixel: "IBM Plex Mono", monospace;
+  --font-icon: "Material Symbols Sharp";
+  --font-size: 10.5pt;
+
+  --layer0: var(--m3-background);
+  --layer0-border: var(--c-ink);
+  --layer1: var(--m3-surface-container-low);
+  --layer1-hover: var(--m3-surface-container);
+  --layer2: var(--m3-surface-container);
+  --layer2-hover: var(--m3-surface-container-high);
+  --layer3: var(--m3-surface-container-high);
+  --layer4: var(--m3-surface-container-highest);
+  --on-layer: var(--m3-on-surface);
+  --subtext: var(--m3-on-surface-variant);
+  --primary: var(--m3-primary);
+  --on-primary: var(--m3-on-primary);
+  --primary-container: var(--m3-primary-container);
+  --secondary-container: var(--m3-secondary-container);
+  --on-secondary-container: var(--m3-on-secondary-container);
+  --outline: var(--m3-outline);
+  --error: var(--m3-error);
+
+  --fg: var(--on-layer);
+  --fg-dim: var(--subtext);
+  --bar-bg: var(--layer0);
+  --card-bg: var(--layer0);
+  --line: var(--c-rule);
+  --hover: alpha(var(--c-ink), 0.06);
+  --accent: var(--primary);
+  --accent-fg: var(--on-primary);
+  --urgent: var(--c-ink);
+  --shadow: transparent;
+
+  --r-small: 0px;
+  --r-normal: 0px;
+  --r-large: 0px;
+  --r-full: 0px;
+  --radius-small: 0px;
+
+  --bar-height: 40px;
+  --bar-pad: 0;
+  --gap: 10px;
+  --card-pad: 14px;
+}
+
+.icon {
+  font-family: var(--font-icon);
+  font-size: 19px;
+  font-variation-settings: "FILL" 0, "wght" 300, "opsz" 20;
+}
+
+.icon.fill {
+  font-variation-settings: "FILL" 1, "wght" 300, "opsz" 20;
+}
+
+/* A sheet laid on the paper: ink outline, hard offset shadow, no blur. */
+.panel-card {
+  margin: var(--gap);
+  padding: var(--card-pad);
+  background: var(--c-paper);
+  backdrop-filter: none;
+  border: 1px solid var(--c-ink);
+  border-radius: 0;
+  box-shadow: 4px 4px 0 var(--c-cast);
+}
+
+tooltip {
+  padding: 4px 10px;
+  border-radius: 0;
+  background: var(--c-paper);
+  backdrop-filter: none;
+  border: 1px solid var(--c-ink);
+  color: var(--c-ink);
+}
+
+.osd-card {
+  backdrop-filter: none;
+  background: var(--c-paper);
+  border: 1px solid var(--c-ink);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 var(--c-cast);
+}
+
+meter {
+  min-height: 3px;
+  color: var(--c-ink);
+}
+
+.toggle.on {
+  color: var(--c-paper);
+  background: var(--c-ink);
+  box-shadow: none;
+}
+
+.row.selected {
+  box-shadow: none;
+}
+
+/* The paper wall is kami's sheets turned over: pencil on paper becomes chalk on
+   slate, close to --c-paper. */
+.yamato-paper {
+  filter: invert(0.94);
+}

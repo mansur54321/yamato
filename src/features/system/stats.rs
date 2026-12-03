@@ -1,0 +1,307 @@
+//! Readings from /proc and /sys. Each function reads a few small files; the
+//! callers decide how often.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+/// Jiffies from the aggregate `cpu` line of /proc/stat: (busy, total).
+pub fn cpu_times() -> Option<(u64, u64)> {
+    let stat = fs::read_to_string("/proc/stat").ok()?;
+    parse_cpu(stat.lines().next()?)
+}
+
+fn parse_cpu(line: &str) -> Option<(u64, u64)> {
+    let mut fields = line.split_whitespace();
+    if fields.next()? != "cpu" {
+        return None;
+    }
+    let v: Vec<u64> = fields.filter_map(|f| f.parse().ok()).collect();
+    if v.len() < 5 {
+        return None;
+    }
+    // user nice system idle iowait irq softirq steal; guest is already in user.
+    let total: u64 = v.iter().take(8).sum();
+    let idle = v[3] + v[4];
+    Some((total - idle, total))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Memory {
+    /// KiB.
+    pub total: u64,
+    pub used: u64,
+    pub swap_total: u64,
+    pub swap_used: u64,
+}
+
+pub fn memory() -> Option<Memory> {
+    parse_meminfo(&fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+fn parse_meminfo(text: &str) -> Option<Memory> {
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        if let Some((key, rest)) = line.split_once(':') {
+            let kib = rest.split_whitespace().next().and_then(|n| n.parse::<u64>().ok());
+            map.insert(key, kib.unwrap_or(0));
+        }
+    }
+    let total = *map.get("MemTotal")?;
+    let available = *map.get("MemAvailable")?;
+    let swap_total = map.get("SwapTotal").copied().unwrap_or(0);
+    let swap_free = map.get("SwapFree").copied().unwrap_or(0);
+    Some(Memory {
+        total,
+        used: total.saturating_sub(available),
+        swap_total,
+        swap_used: swap_total.saturating_sub(swap_free),
+    })
+}
+
+/// "5.1G", "830M" from KiB.
+pub fn size(kib: u64) -> String {
+    let mib = kib as f64 / 1024.0;
+    if mib >= 1000.0 {
+        format!("{:.1}G", mib / 1024.0)
+    } else {
+        format!("{mib:.0}M")
+    }
+}
+
+/// "1.2 MB/s" from bytes per second.
+pub fn rate(bps: f64) -> String {
+    match bps {
+        b if b >= 1e6 => format!("{:.1} MB/s", b / 1e6),
+        b if b >= 1e3 => format!("{:.0} KB/s", b / 1e3),
+        b => format!("{b:.0} B/s"),
+    }
+}
+
+pub fn uptime_secs() -> Option<u64> {
+    let text = fs::read_to_string("/proc/uptime").ok()?;
+    text.split('.').next()?.parse().ok()
+}
+
+pub fn loadavg() -> String {
+    fs::read_to_string("/proc/loadavg")
+        .map(|t| t.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
+}
+
+pub fn kernel() -> String {
+    fs::read_to_string("/proc/sys/kernel/osrelease").map(|t| t.trim().to_owned()).unwrap_or_default()
+}
+
+pub fn hostname() -> String {
+    fs::read_to_string("/proc/sys/kernel/hostname").map(|t| t.trim().to_owned()).unwrap_or_default()
+}
+
+/// Average current CPU frequency in MHz, from cpufreq.
+pub fn cpu_mhz() -> Option<u64> {
+    let mut sum = 0;
+    let mut n = 0;
+    for entry in fs::read_dir("/sys/devices/system/cpu/cpufreq").ok()?.flatten() {
+        if let Some(khz) = read_u64(&entry.path().join("scaling_cur_freq")) {
+            sum += khz;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| sum / n / 1000)
+}
+
+/// One reading per hwmon chip that matters: (label, °C).
+pub fn temperatures() -> Vec<(String, f64)> {
+    let mut out = Vec::new();
+    let Ok(dir) = fs::read_dir("/sys/class/hwmon") else { return out };
+    let mut chips: Vec<_> = dir.flatten().map(|e| e.path()).collect();
+    chips.sort();
+    for chip in chips {
+        let name = fs::read_to_string(chip.join("name")).unwrap_or_default().trim().to_owned();
+        let label = match name.as_str() {
+            "coretemp" | "k10temp" | "zenpower" => "CPU",
+            "nvme" => "NVMe",
+            "acpitz" => "ACPI",
+            "iwlwifi_1" | "iwlwifi" => "Wi-Fi",
+            "amdgpu" | "nouveau" => "GPU",
+            "pch_cannonlake" | "pch_tigerlake" | "pch_alderlake" => "PCH",
+            "BAT0" | "BAT1" => "Battery",
+            _ => continue,
+        };
+        // temp1 is the package / composite sensor on every chip listed above.
+        if let Some(milli) = read_u64(&chip.join("temp1_input")) {
+            out.push((label.to_owned(), milli as f64 / 1000.0));
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BatteryHealth {
+    pub health: Option<f64>,
+    pub cycles: Option<u64>,
+    pub design_wh: Option<f64>,
+    pub full_wh: Option<f64>,
+}
+
+pub fn battery_health() -> Option<BatteryHealth> {
+    let dir = fs::read_dir("/sys/class/power_supply")
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| fs::read_to_string(p.join("type")).is_ok_and(|t| t.trim() == "Battery"))?;
+    // energy_* in µWh, or charge_* in µAh on some batteries (then no Wh figures).
+    let (full, design) = match (read_u64(&dir.join("energy_full")), read_u64(&dir.join("energy_full_design"))) {
+        (Some(f), Some(d)) => (Some(f as f64 / 1e6), Some(d as f64 / 1e6)),
+        _ => (None, None),
+    };
+    let health = match (full, design) {
+        (Some(f), Some(d)) if d > 0.0 => Some(f / d * 100.0),
+        _ => match (read_u64(&dir.join("charge_full")), read_u64(&dir.join("charge_full_design"))) {
+            (Some(f), Some(d)) if d > 0 => Some(f as f64 / d as f64 * 100.0),
+            _ => None,
+        },
+    };
+    let cycles = read_u64(&dir.join("cycle_count")).filter(|&c| c > 0);
+    Some(BatteryHealth { health, cycles, design_wh: design, full_wh: full })
+}
+
+/// (mount point, used bytes, size bytes) for real filesystems, one line per device.
+pub fn disks() -> Vec<(String, u64, u64)> {
+    use gtk::{gio, prelude::*};
+    let Ok(mounts) = fs::read_to_string("/proc/self/mounts") else { return Vec::new() };
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for line in mounts.lines() {
+        let mut f = line.split_whitespace();
+        let (Some(dev), Some(point), Some(kind)) = (f.next(), f.next(), f.next()) else { continue };
+        if !dev.starts_with("/dev/") || !matches!(kind, "btrfs" | "ext4" | "xfs" | "f2fs" | "vfat" | "exfat" | "ntfs3")
+        {
+            continue;
+        }
+        // btrfs subvolumes share the device: count it once, under its first mount.
+        if seen.contains(&dev) || point.starts_with("/boot") && kind != "vfat" {
+            continue;
+        }
+        seen.push(dev);
+        let point = point.replace("\\040", " ");
+        let info = gio::File::for_path(&point).query_filesystem_info(
+            "filesystem::size,filesystem::free",
+            gio::Cancellable::NONE,
+        );
+        if let Ok(info) = info {
+            let size = info.attribute_uint64("filesystem::size");
+            let free = info.attribute_uint64("filesystem::free");
+            if size > 0 {
+                out.push((point, size.saturating_sub(free), size));
+            }
+        }
+    }
+    out
+}
+
+/// Received and sent bytes over every interface but loopback and tunnels.
+pub fn net_bytes() -> (u64, u64) {
+    let Ok(text) = fs::read_to_string("/proc/net/dev") else { return (0, 0) };
+    parse_net_dev(&text)
+}
+
+fn parse_net_dev(text: &str) -> (u64, u64) {
+    let mut rx = 0;
+    let mut tx = 0;
+    for line in text.lines().skip(2) {
+        let Some((iface, rest)) = line.split_once(':') else { continue };
+        let iface = iface.trim();
+        // Tunnel traffic is already counted on the link it rides.
+        if iface == "lo" || iface.starts_with("wg") || iface.starts_with("tun") || iface.starts_with("CloudflareWARP")
+        {
+            continue;
+        }
+        let v: Vec<u64> = rest.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        if v.len() >= 9 {
+            rx += v[0];
+            tx += v[8];
+        }
+    }
+    (rx, tx)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proc {
+    pub pid: u32,
+    pub name: String,
+    /// utime + stime, jiffies.
+    pub ticks: u64,
+    /// Resident set, KiB.
+    pub rss: u64,
+}
+
+/// Every process with its CPU ticks and resident memory.
+pub fn processes() -> Vec<Proc> {
+    let page_kib = 4;
+    let mut out = Vec::new();
+    let Ok(dir) = fs::read_dir("/proc") else { return out };
+    for entry in dir.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else { continue };
+        if let Some(mut p) = parse_stat(pid, &stat) {
+            p.rss *= page_kib;
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn parse_stat(pid: u32, stat: &str) -> Option<Proc> {
+    // The name is in parentheses and may itself contain spaces and parentheses.
+    let open = stat.find('(')?;
+    let close = stat.rfind(')')?;
+    let name = stat[open + 1..close].to_owned();
+    let rest: Vec<&str> = stat[close + 2..].split_whitespace().collect();
+    // After the name: state(0) … utime(11) stime(12) … rss(21), in pages.
+    let utime: u64 = rest.get(11)?.parse().ok()?;
+    let stime: u64 = rest.get(12)?.parse().ok()?;
+    let rss: u64 = rest.get(21)?.parse().ok()?;
+    Some(Proc { pid, name, ticks: utime + stime, rss })
+}
+
+fn read_u64(path: &Path) -> Option<u64> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_line() {
+        assert_eq!(parse_cpu("cpu  100 0 50 800 50 0 0 0 0 0"), Some((150, 1000)));
+        assert_eq!(parse_cpu("cpu0 1 2 3 4 5"), None);
+    }
+
+    #[test]
+    fn meminfo() {
+        let m = parse_meminfo("MemTotal: 1000 kB\nMemFree: 10 kB\nMemAvailable: 400 kB\nSwapTotal: 200 kB\nSwapFree: 150 kB\n");
+        assert_eq!(m, Some(Memory { total: 1000, used: 600, swap_total: 200, swap_used: 50 }));
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(size(512 * 1024), "512M");
+        assert_eq!(size(5 * 1024 * 1024 + 100 * 1024), "5.1G");
+        assert_eq!(rate(1_500_000.0), "1.5 MB/s");
+    }
+
+    #[test]
+    fn stat_with_odd_name() {
+        let line = "42 (Web (Content)) S 1 42 42 0 -1 4194560 0 0 0 0 30 12 0 0 20 0 9 0 100 2000000 512 18446744073709551615";
+        let p = parse_stat(42, line).unwrap();
+        assert_eq!((p.name.as_str(), p.ticks, p.rss), ("Web (Content)", 42, 512));
+    }
+
+    #[test]
+    fn net_dev_skips_loopback_and_tunnels() {
+        let text = "h1\nh2\n    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n  wlan0: 2000 9 0 0 0 0 0 0 300 4 0 0 0 0 0 0\n   wg0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0\n";
+        assert_eq!(parse_net_dev(text), (2000, 300));
+    }
+}

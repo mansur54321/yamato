@@ -1,0 +1,42 @@
+[package]
+name = "yamato"
+version = "0.1.0"
+edition = "2024"
+default-run = "yamato"
+description = "Native niri shell: thin bar, panels, styles"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_24"] }
+gtk4-layer-shell = "0.8.1"
+gdk4-wayland = { version = "0.11.5", features = ["wayland_crate"] }
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+# dlopen: linking libwayland directly would put it before gtk4-layer-shell.
+wayland-sys = { version = "0.31", features = ["dlopen"] }
+niri-ipc = "26.4.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.1"
+async-channel = "2.5"
+libpulse-binding = "2.30"
+libpulse-glib-binding = "2.29"
+ureq = { version = "3.4", features = ["json"] }
+ring = "0.17"
+chrono = { version = "0.4.45", features = ["serde"] }
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+glib-unix = "0.22"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

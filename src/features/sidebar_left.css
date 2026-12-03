@@ -1,0 +1,128 @@
+/* sidebar_left: quickshell ii's left sidebar with a system monitor tab. Layout
+   only, in base.css variables; styles/ii/sidebar-left.css gives it ii's look. */
+
+.panel-card.sidebar_left {
+  min-width: 420px;
+}
+
+.panel-card.sidebar_left .icon {
+  font-family: "Material Symbols Rounded";
+  font-size: 20px;
+}
+
+.sbl-root {
+  border-spacing: 10px;
+}
+
+.ii-toolbar {
+  padding: 8px;
+  border-radius: 9999px;
+  background: var(--hover);
+}
+
+.ii-tab {
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border-spacing: 6px;
+}
+
+.ii-tab .icon {
+  font-size: 22px;
+}
+
+.ii-tab.current {
+  background: var(--hover);
+}
+
+.sbl-page {
+  border-radius: var(--radius-small);
+}
+
+.sbl-body {
+  padding: 10px;
+  border-spacing: 14px;
+}
+
+.sbl-host {
+  font-size: 1.45em;
+}
+
+.sbl-sub,
+.sbl-dim,
+.sbl-ring-detail,
+.sbl-ring-caption {
+  color: var(--fg-dim);
+}
+
+.sbl-sub,
+.sbl-ring-detail {
+  font-size: 0.85em;
+}
+
+.sbl-rings {
+  border-spacing: 6px;
+}
+
+.sbl-ring-box {
+  border-spacing: 2px;
+}
+
+.sbl-ring {
+  color: var(--accent);
+}
+
+.sbl-ring.urgent {
+  color: var(--urgent);
+}
+
+.sbl-ring-value {
+  font-weight: bold;
+}
+
+.sbl-section {
+  border-spacing: 8px;
+}
+
+.sbl-section-title {
+  border-spacing: 6px;
+  font-weight: bold;
+}
+
+.sbl-mono {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.sbl-temp {
+  padding: 6px 4px;
+  border-radius: var(--radius-small);
+  background: var(--hover);
+}
+
+.sbl-temp-value {
+  font-size: 1.2em;
+}
+
+.sbl-temp-value.urgent {
+  color: var(--urgent);
+}
+
+.sbl-disks {
+  border-spacing: 10px;
+}
+
+.sbl-disk {
+  border-spacing: 4px;
+}
+
+.sbl-net {
+  border-spacing: 6px;
+}
+
+.sbl-chip {
+  padding: 8px 12px;
+  border-spacing: 8px;
+  border-radius: var(--radius-small);
+  background: var(--hover);
+}

@@ -1,0 +1,186 @@
+/* ii right sidebar (SidebarRight.qml / SidebarRightContent.qml): a colLayer0 card
+   460 px wide with 10 px padding, glued to the right edge; quick toggles and the
+   bottom group on colLayer1, notification groups on colLayer2. */
+
+.panel-card.sidebar_right {
+  margin: 5px;
+  padding: 10px;
+  border-radius: 19px;
+  background: var(--layer0);
+}
+
+.sbr-uptime {
+  background: var(--layer1);
+}
+
+.sbr-logo {
+  color: var(--on-layer);
+}
+
+.sbr-header-button:hover,
+.sbr-notif-footer-button:hover,
+.sbr-rail-collapse:hover,
+.sbr-cal-title:hover,
+.sbr-cal-nav:hover,
+.sbr-todo-button:hover {
+  background: var(--layer1-hover);
+}
+
+.sbr-header-button.on,
+.sbr-notif-footer-button.on {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.sbr-toggles,
+.sbr-bottom {
+  background: var(--layer1);
+}
+
+.sbr-toggle {
+  background: var(--layer2);
+  color: var(--on-layer);
+}
+
+.sbr-toggle:hover {
+  background: var(--layer2-hover);
+}
+
+.sbr-toggle.on,
+.sbr-toggle.on:hover {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.sbr-toggle.expanded.alt.on,
+.sbr-toggle.expanded.alt.on:hover {
+  background: var(--layer2);
+  color: var(--on-layer);
+}
+
+.sbr-toggle.expanded.alt.on .sbr-toggle-icon {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.sbr-toggle.expanded:not(.on) .sbr-toggle-icon {
+  background: var(--layer3);
+}
+
+.sbr-toggle-status {
+  color: var(--subtext);
+  opacity: 1;
+}
+
+.sbr-toggle.on:not(.alt) .sbr-toggle-status,
+.sbr-toggle.on:not(.expanded) .sbr-toggle-status {
+  color: var(--on-primary);
+}
+
+.sbr-notif-group {
+  background: var(--layer2);
+}
+
+.sbr-notif-group:hover {
+  background: var(--layer2-hover);
+}
+
+.sbr-notif-group.critical {
+  background: mix(var(--layer2), var(--m3-error-container, #93000a), 0.35);
+}
+
+.sbr-notif-icon {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.sbr-notif-expand,
+.sbr-notif-action {
+  background: var(--layer3);
+  color: var(--on-layer);
+}
+
+.sbr-notif-expand:hover,
+.sbr-notif-action:hover {
+  background: var(--layer4);
+}
+
+.sbr-notif-body,
+.sbr-notif-empty,
+.sbr-todo-empty {
+  color: var(--subtext);
+}
+
+.sbr-rail-item {
+  color: var(--on-layer);
+}
+
+.sbr-rail-item:hover .sbr-rail-pill {
+  background: var(--layer1-hover);
+}
+
+.sbr-rail-item.on .sbr-rail-pill {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.sbr-cal-cell.other {
+  opacity: 1;
+  color: var(--m3-outline-variant, #4a4645);
+}
+
+.sbr-cal-cell.today {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.sbr-subtab {
+  color: var(--subtext);
+}
+
+.sbr-subtab.on {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+.sbr-todo-item,
+.sbr-lap,
+.sbr-timer-cycle {
+  background: var(--layer2);
+}
+
+.sbr-fab {
+  background: var(--primary-container);
+  color: var(--m3-on-primary-container, #ffdad3);
+}
+
+.sbr-dialog {
+  background: var(--layer3);
+}
+
+.sbr-dialog-button {
+  color: var(--primary);
+}
+
+.sbr-ring {
+  color: var(--primary);
+}
+
+.sbr-timer-button {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.sbr-timer-button.running {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.sbr-timer-button.reset {
+  background: var(--m3-error-container, #93000a);
+  color: var(--m3-on-error-container, #ffdad6);
+}
+
+.sbr-lap-diff {
+  color: var(--primary);
+}

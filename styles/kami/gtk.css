@@ -1,0 +1,30 @@
+/* 紙 Kami for GTK 3 (adw-gtk3) and GTK 4 / libadwaita apps: paper ground, one
+   ink. styles/kami/apps.sh puts this in ~/.config/gtk-{3,4}.0 while the style is on. */
+
+@define-color accent_color #111111;
+@define-color accent_fg_color #f2f2f0;
+@define-color accent_bg_color #111111;
+@define-color window_bg_color #f2f2f0;
+@define-color window_fg_color #111111;
+@define-color headerbar_bg_color #e4e4e1;
+@define-color headerbar_fg_color #111111;
+@define-color headerbar_backdrop_color #f2f2f0;
+@define-color headerbar_border_color #111111;
+@define-color popover_bg_color #f7f7f5;
+@define-color popover_fg_color #111111;
+@define-color dialog_bg_color #f7f7f5;
+@define-color dialog_fg_color #111111;
+@define-color view_bg_color #f7f7f5;
+@define-color view_fg_color #111111;
+@define-color card_bg_color #f7f7f5;
+@define-color card_fg_color #111111;
+@define-color sidebar_bg_color #e4e4e1;
+@define-color sidebar_fg_color #111111;
+@define-color sidebar_border_color #c4c4c0;
+@define-color sidebar_backdrop_color #ebebe8;
+@define-color destructive_color #8c2a22;
+@define-color destructive_bg_color #8c2a22;
+@define-color destructive_fg_color #f2f2f0;
+@define-color success_color #3d5a3a;
+@define-color warning_color #7a5a1e;
+@define-color error_color #8c2a22;

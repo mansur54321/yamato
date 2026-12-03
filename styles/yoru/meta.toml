@@ -1,0 +1,20 @@
+# 夜 Yoru: kami at night, chalk on slate. Everything but the colours is kami's
+# (its layout CSS, apps.sh, opencode theme and wallpaper sheets are linked from
+# there; style.css turns the sheets over into slate), the cat stays up late.
+title = "夜 Yoru"
+emblem = "夜"
+radius = 0.0
+bar_radius = 0.0
+cat = true
+sheets = "sheets"
+# The badge in the bar turns the page over.
+pair = "kami"
+
+# Paper does not bounce: every spring is critically damped or nearly so, and a
+# little slower than the default, like a sheet sliding over a desk.
+[motion]
+enabled = true
+quick = { stiffness = 900.0, damping = 1.0 }
+panel = { stiffness = 420.0, damping = 1.0 }
+pop = { stiffness = 560.0, damping = 0.9 }
+calm = { stiffness = 120.0, damping = 1.0 }

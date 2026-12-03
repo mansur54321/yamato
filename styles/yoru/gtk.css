@@ -1,0 +1,31 @@
+/* 夜 Yoru for GTK 3 (adw-gtk3-dark) and GTK 4 / libadwaita apps: kami at night,
+   chalk on slate. styles/kami/apps.sh puts this in ~/.config/gtk-{3,4}.0 while
+   the style is on. */
+
+@define-color accent_color #e6e4df;
+@define-color accent_fg_color #161615;
+@define-color accent_bg_color #e6e4df;
+@define-color window_bg_color #161615;
+@define-color window_fg_color #e6e4df;
+@define-color headerbar_bg_color #262624;
+@define-color headerbar_fg_color #e6e4df;
+@define-color headerbar_backdrop_color #161615;
+@define-color headerbar_border_color #e6e4df;
+@define-color popover_bg_color #1c1c1b;
+@define-color popover_fg_color #e6e4df;
+@define-color dialog_bg_color #1c1c1b;
+@define-color dialog_fg_color #e6e4df;
+@define-color view_bg_color #1c1c1b;
+@define-color view_fg_color #e6e4df;
+@define-color card_bg_color #1c1c1b;
+@define-color card_fg_color #e6e4df;
+@define-color sidebar_bg_color #262624;
+@define-color sidebar_fg_color #e6e4df;
+@define-color sidebar_border_color #3a3937;
+@define-color sidebar_backdrop_color #1f1f1e;
+@define-color destructive_color #c97a6f;
+@define-color destructive_bg_color #c97a6f;
+@define-color destructive_fg_color #161615;
+@define-color success_color #93ab8b;
+@define-color warning_color #c9ab6e;
+@define-color error_color #c97a6f;

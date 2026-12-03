@@ -1,0 +1,456 @@
+//! Styles. A style is a directory `styles/<name>/` with `style.css` (GTK CSS on top
+//! of `base.css` and the features' stylesheets), an optional `meta.toml`, and
+//! optional files for the rest of the desktop. Switching swaps CSS providers in
+//! place (no widget is rebuilt), rewrites `~/.config/yamato/current/` (niri reloads
+//! it by itself), recolours open kitty windows and fades the wallpaper. After a
+//! switch `~/.config/yamato/on-style <name>` runs if it exists, for what yamato
+//! does not drive itself (a Hyprland reload, another wallpaper daemon).
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::{gdk, gio, glib, prelude::*};
+use serde::Deserialize;
+
+use crate::anim::{self, MotionSet};
+use crate::features;
+use crate::util::{self, Subscribers};
+
+const BASE_CSS: &str = include_str!("../styles/base.css");
+const DEFAULT_STYLE: &str = "yuki";
+
+/// Files a style may ship and their names in `current/`. `@STYLE_DIR@` in them is
+/// replaced with the style's absolute path.
+const EXPORTS: [(&str, &str); 5] = [
+    ("niri.kdl", "niri.kdl"),
+    ("kitty.conf", "kitty-colors.conf"),
+    ("fuzzel.ini", "fuzzel.ini"),
+    ("hyprlock.conf", "hyprlock.conf"),
+    ("hyprland.lua", "hyprland.lua"),
+];
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Meta {
+    pub title: String,
+    /// Glyph for the bar's style badge (雪, 魔…).
+    pub emblem: String,
+    /// Relative to the style directory, or absolute, or `~/…`.
+    pub wallpaper: Option<PathBuf>,
+    /// awww transition type (fade, wipe, grow, wave…).
+    pub transition: String,
+    /// Seconds.
+    pub transition_duration: f32,
+    /// Corner radius of panels and the OSD, px; also exported as `--radius`.
+    pub radius: f32,
+    /// Corner radius of the bar, px; also exported as `--bar-radius`.
+    pub bar_radius: f32,
+    /// matugen colours (quickshell ii's `generated/colors.json`), exported as
+    /// `--m3-<key>` (`surface_container` → `--m3-surface-container`) and reloaded
+    /// whenever the file changes, e.g. on a new wallpaper.
+    pub material: Option<PathBuf>,
+    pub motion: MotionSet,
+    /// A small ASCII cat in the ii bar.
+    pub cat: bool,
+    /// A directory of parallax sheets (`<scene>.far.png` + `<scene>.near.png`)
+    /// that the paper feature draws as a live wallpaper; resolved like `wallpaper`.
+    pub sheets: Option<PathBuf>,
+    /// The style's day or night twin; a click on the style badge switches to it
+    /// (without one the click opens the picker, which right click always does).
+    pub pair: Option<String>,
+}
+
+impl Default for Meta {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            emblem: String::new(),
+            wallpaper: None,
+            transition: "fade".into(),
+            transition_duration: 0.8,
+            radius: 12.0,
+            bar_radius: 0.0,
+            material: None,
+            motion: MotionSet::default(),
+            cat: false,
+            sheets: None,
+            pair: None,
+        }
+    }
+}
+
+pub struct StyleManager {
+    display: gdk::Display,
+    base: gtk::CssProvider,
+    vars: gtk::CssProvider,
+    style: gtk::CssProvider,
+    current: RefCell<String>,
+    meta: RefCell<Rc<Meta>>,
+    material_monitor: RefCell<Option<gio::FileMonitor>>,
+    changed: Subscribers<str>,
+}
+
+thread_local! {
+    /// Bumped by every wallpaper request so a stale retry never wins.
+    static WALLPAPER_REQUEST: Cell<u64> = const { Cell::new(0) };
+}
+
+impl StyleManager {
+    pub fn new(display: &gdk::Display) -> Self {
+        let manager = Self {
+            display: display.clone(),
+            base: gtk::CssProvider::new(),
+            vars: gtk::CssProvider::new(),
+            style: gtk::CssProvider::new(),
+            current: RefCell::new(String::new()),
+            meta: RefCell::new(Rc::new(Meta::default())),
+            material_monitor: RefCell::default(),
+            changed: Subscribers::default(),
+        };
+        for (provider, what, priority) in [
+            (&manager.base, "base.css", 100),
+            (&manager.vars, "meta", 102),
+            (&manager.style, "style.css", 103),
+        ] {
+            provider.connect_parsing_error(move |_, section, error| {
+                log::warn!("{what}: {}: {error}", section.to_str());
+            });
+            gtk::style_context_add_provider_for_display(
+                display,
+                provider,
+                gtk::STYLE_PROVIDER_PRIORITY_USER + priority,
+            );
+        }
+        manager.base.load_from_string(BASE_CSS);
+        // Feature stylesheets never change; the display keeps their providers alive.
+        for (name, css) in features::CSS {
+            let provider = gtk::CssProvider::new();
+            provider.connect_parsing_error(move |_, section, error| {
+                log::warn!("{name}.css: {}: {error}", section.to_str());
+            });
+            provider.load_from_string(css);
+            gtk::style_context_add_provider_for_display(
+                display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_USER + 101,
+            );
+        }
+        manager
+    }
+
+    /// Applies the saved style, else the default one, else any that loads.
+    pub fn apply_startup(&self) {
+        let saved = std::fs::read_to_string(state_file())
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let mut candidates: Vec<String> = saved.into_iter().collect();
+        candidates.push(DEFAULT_STYLE.into());
+        candidates.extend(self.list());
+        for name in candidates {
+            match self.load(&name, true) {
+                Ok(()) => return,
+                Err(e) => log::warn!("{e}"),
+            }
+        }
+        log::error!("no usable style in {}", styles_dir().display());
+    }
+
+    pub fn apply(&self, name: &str) -> Result<(), String> {
+        self.load(name, false)
+    }
+
+    /// Steps `step` places through `list()` from the current style. A style that fails
+    /// to load is skipped for the next one in the same direction, up to the current
+    /// style again. Returns the new style's name.
+    pub fn cycle(&self, step: i32) -> Result<String, String> {
+        let list = self.list();
+        if list.is_empty() {
+            return Err(format!("no styles in {}", styles_dir().display()));
+        }
+        let current = self.current();
+        let n = list.len() as i32;
+        let from = list.iter().position(|s| *s == current);
+        let mut error = None;
+        for k in 0..n {
+            let i = match from {
+                Some(i) => (i as i32 + step + k * step.signum()).rem_euclid(n) as usize,
+                None => k as usize,
+            };
+            if Some(i) == from {
+                break;
+            }
+            match self.apply(&list[i]) {
+                Ok(()) => return Ok(list[i].clone()),
+                Err(e) => {
+                    log::warn!("{e}");
+                    error = Some(e);
+                }
+            }
+        }
+        match error {
+            Some(e) => Err(e),
+            None => Ok(current),
+        }
+    }
+
+    pub fn current(&self) -> String {
+        self.current.borrow().clone()
+    }
+
+    /// Styles available on disk (directories with a `style.css`, except hidden ones,
+    /// which `load` refuses), sorted.
+    pub fn list(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(styles_dir()) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.path().join("style.css").is_file())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub fn meta(&self) -> Rc<Meta> {
+        self.meta.borrow().clone()
+    }
+
+    /// Called after every switch with the new style's name.
+    pub fn connect_changed(&self, f: impl Fn(&str) -> glib::ControlFlow + 'static) {
+        self.changed.add(f);
+    }
+
+    fn load(&self, name: &str, startup: bool) -> Result<(), String> {
+        if name.is_empty() || name.contains('/') || name.starts_with('.') {
+            return Err(format!("bad style name `{name}`"));
+        }
+        let dir = styles_dir().join(name);
+        let mut css = std::fs::read_to_string(dir.join("style.css"))
+            .map_err(|e| format!("style `{name}`: {}: {e}", dir.join("style.css").display()))?;
+        // Further *.css files of the style follow style.css in name order.
+        let mut extra: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "css") && !p.ends_with("style.css"))
+            .collect();
+        extra.sort();
+        for path in extra {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    css.push('\n');
+                    css.push_str(&text);
+                }
+                Err(e) => log::warn!("style `{name}`: {}: {e}", path.display()),
+            }
+        }
+        let mut meta = match std::fs::read_to_string(dir.join("meta.toml")) {
+            Ok(text) => toml::from_str::<Meta>(&text)
+                .map_err(|e| format!("style `{name}`: meta.toml: {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Meta::default(),
+            Err(e) => return Err(format!("style `{name}`: meta.toml: {e}")),
+        };
+        meta.sheets = meta.sheets.map(|p| resolve(&dir, &p));
+        // base.css next to the styles wins over the built-in copy, for live editing.
+        let base = std::fs::read_to_string(styles_dir().join("base.css"))
+            .unwrap_or_else(|_| BASE_CSS.to_owned());
+
+        self.base.load_from_string(&base);
+        let material = meta.material.as_deref().map(|p| resolve(&dir, p));
+        let shape = format!("--radius: {}px; --bar-radius: {}px;", meta.radius, meta.bar_radius);
+        load_vars(&self.vars, &shape, material.as_deref());
+        self.material_monitor.replace(material.and_then(|path| {
+            let monitor = gio::File::for_path(&path)
+                .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+                .map_err(|e| log::warn!("watch {}: {e}", path.display()))
+                .ok()?;
+            let vars = self.vars.clone();
+            monitor.connect_changed(move |_, _, _, event| {
+                if matches!(
+                    event,
+                    gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created | gio::FileMonitorEvent::MovedIn
+                ) {
+                    load_vars(&vars, &shape, Some(&path));
+                }
+            });
+            Some(monitor)
+        }));
+        self.style.load_from_string(&css);
+        anim::set_motion(meta.motion);
+
+        if !util::is_test() {
+            let current = util::config_dir().join("current");
+            export(&dir, &current);
+            recolor_kitty(&current.join("kitty-colors.conf"));
+            if let Err(e) = util::write_atomic(&state_file(), name.as_bytes()) {
+                log::warn!("cannot save the style name: {e}");
+            }
+        } else if let Some(current) = std::env::var_os("YAMATO_TEST_CURRENT") {
+            // The nested test niri includes this copy, so a style's niri.kdl shows there.
+            export(&dir, Path::new(&current));
+        }
+        if let Some(wallpaper) = meta.wallpaper.as_deref() {
+            let path = resolve(&dir, wallpaper);
+            let (kind, secs) = if startup {
+                ("none", 0.0)
+            } else {
+                (meta.transition.as_str(), meta.transition_duration)
+            };
+            set_wallpaper(&path, kind, secs, refresh_hz(&self.display));
+        }
+
+        if !startup && !util::is_test() {
+            let hook = util::config_dir().join("on-style");
+            if hook.is_file() {
+                util::spawn_argv(&[&hook.to_string_lossy(), name]);
+            }
+        }
+
+        *self.current.borrow_mut() = name.to_owned();
+        *self.meta.borrow_mut() = Rc::new(meta);
+        log::info!("style: {name}");
+        self.changed.emit(name);
+        Ok(())
+    }
+}
+
+fn load_vars(vars: &gtk::CssProvider, shape: &str, material: Option<&Path>) {
+    let colors = material.map(material_vars).unwrap_or_default();
+    vars.load_from_string(&format!("window {{ {shape}{colors} }}\n"));
+}
+
+/// `{"surface_container": "#221f1e", …}` → ` --m3-surface-container: #221f1e;…`.
+fn material_vars(path: &Path) -> String {
+    let map: std::collections::BTreeMap<String, String> = match std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+    {
+        Ok(map) => map,
+        Err(e) => {
+            log::warn!("material colours {}: {e}", path.display());
+            return String::new();
+        }
+    };
+    map.iter()
+        .filter(|(k, v)| k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.starts_with('#'))
+        .map(|(k, v)| format!(" --m3-{}: {v};", k.replace('_', "-")))
+        .collect()
+}
+
+pub fn styles_dir() -> PathBuf {
+    std::env::var_os("YAMATO_STYLES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| util::config_dir().join("styles"))
+}
+
+fn state_file() -> PathBuf {
+    util::state_dir().join("style")
+}
+
+fn resolve(dir: &Path, path: &Path) -> PathBuf {
+    if let Ok(rest) = path.strip_prefix("~") {
+        return glib::home_dir().join(rest);
+    }
+    dir.join(path)
+}
+
+/// Rewrites `current` from the style; files the style lacks become empty so
+/// nothing of the previous style lingers.
+fn export(dir: &Path, current: &Path) {
+    let dir_str = dir.to_string_lossy();
+    for (src, dst) in EXPORTS {
+        let text = std::fs::read_to_string(dir.join(src)).unwrap_or_default();
+        let text = text.replace("@STYLE_DIR@", &dir_str);
+        if let Err(e) = util::write_atomic(&current.join(dst), text.as_bytes()) {
+            log::warn!("export {dst}: {e}");
+        }
+    }
+}
+
+/// Recolours running kitty instances started with yamato's kitty config, which
+/// listens on `$XDG_RUNTIME_DIR/yamato-kitty-<pid>`.
+fn recolor_kitty(colors: &Path) {
+    // A style without kitty colours sends kitty back to its own config.
+    let reload = std::fs::metadata(colors).map_or(true, |m| m.len() == 0);
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(runtime) else {
+        return;
+    };
+    let colors = colors.to_string_lossy();
+    for entry in entries.filter_map(Result::ok) {
+        if !entry.file_name().to_string_lossy().starts_with("yamato-kitty-") {
+            continue;
+        }
+        let to = format!("unix:{}", entry.path().display());
+        if reload {
+            util::spawn_argv(&["kitten", "@", "--to", &to, "load-config"]);
+        } else {
+            util::spawn_argv(&["kitten", "@", "--to", &to, "set-colors", "--all", "--configured", &colors]);
+        }
+    }
+}
+
+fn refresh_hz(display: &gdk::Display) -> u32 {
+    let max_mhz = display
+        .monitors()
+        .iter::<gdk::Monitor>()
+        .filter_map(Result::ok)
+        .map(|m| m.refresh_rate())
+        .max()
+        .unwrap_or(60_000);
+    ((max_mhz + 500) / 1000).clamp(30, 360) as u32
+}
+
+/// `awww img`; while awww-daemon is still starting (login) the call fails, so it is
+/// retried for a few seconds unless a newer request came in.
+fn set_wallpaper(path: &Path, transition: &str, secs: f32, fps: u32) {
+    let request = WALLPAPER_REQUEST.with(|r| {
+        r.set(r.get() + 1);
+        r.get()
+    });
+    let argv: Vec<String> = vec![
+        "awww".into(),
+        "img".into(),
+        path.to_string_lossy().into_owned(),
+        "--transition-type".into(),
+        transition.into(),
+        "--transition-duration".into(),
+        format!("{secs}"),
+        "--transition-fps".into(),
+        fps.to_string(),
+    ];
+    run_awww(argv, request, 40);
+}
+
+fn run_awww(argv: Vec<String>, request: u64, attempts: u32) {
+    if WALLPAPER_REQUEST.with(Cell::get) != request {
+        return;
+    }
+    let args: Vec<&std::ffi::OsStr> = argv.iter().map(|a| a.as_ref()).collect();
+    let flags = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_PIPE;
+    let process = match gio::Subprocess::newv(&args, flags) {
+        Ok(p) => p,
+        Err(e) => return log::warn!("wallpaper: {e}"),
+    };
+    process.clone().communicate_utf8_async(None, gio::Cancellable::NONE, move |result| {
+        if process.is_successful() {
+            return;
+        }
+        if attempts > 0 {
+            glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                run_awww(argv, request, attempts - 1)
+            });
+        } else {
+            let err = result.ok().and_then(|(_, e)| e).unwrap_or_default();
+            log::warn!("wallpaper: awww failed: {}", err.trim());
+        }
+    });
+}

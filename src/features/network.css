@@ -1,0 +1,85 @@
+/* network: network module and panel. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+window {
+  --net-tunnel: var(--fg-dim);
+}
+
+.net-content {
+  border-spacing: 5px;
+}
+
+.net-glyph,
+.net-wg,
+.net-head-glyph,
+.net-conn-glyph,
+.net-rate-glyph,
+.net-settings-glyph {
+  font-family: var(--font-display);
+}
+
+/* The tunnel mark stays quiet, also while the module is .urgent. */
+.net-wg {
+  color: var(--net-tunnel);
+}
+
+signalbars {
+  min-width: 15px;
+  min-height: 11px;
+}
+
+.net-panel {
+  min-width: 340px;
+  border-spacing: 16px;
+}
+
+.net-head {
+  border-spacing: 12px;
+}
+
+.net-head-glyph {
+  min-width: 40px;
+  color: var(--accent);
+  font-size: 26pt;
+}
+
+.net-head-glyph.urgent {
+  color: var(--urgent);
+}
+
+.net-details {
+  border-spacing: 14px 4px;
+}
+
+.net-traffic {
+  border-spacing: 12px;
+}
+
+.net-rate-pair {
+  border-spacing: 8px;
+}
+
+.net-rate {
+  font-size: 1.1em;
+}
+
+.net-conns {
+  border-spacing: 8px;
+}
+
+.net-conn {
+  border-spacing: 10px;
+}
+
+.net-conn-glyph {
+  min-width: 18px;
+  color: var(--fg-dim);
+}
+
+.net-conn-detail {
+  font-size: 0.9em;
+}
+
+.net-settings-content {
+  border-spacing: 10px;
+}

@@ -1,0 +1,116 @@
+/* ii's MediaControls / PlayerControl.qml: a 440×160 card (420×140 inside the
+   elevation margin), popup rounding 14, art | info with margins 13 and spacing 15,
+   the blurred art under colLayer0 at 70%. */
+
+.panel-card.media {
+  margin: 10px;
+  padding: 0;
+  border-radius: 0;
+}
+
+.ii-media .media-body {
+  border-spacing: 6px;
+}
+
+.ii-media-card {
+  min-width: 420px;
+  min-height: 140px;
+  border-radius: 0;
+}
+
+.ii-media-backdrop {
+  filter: blur(24px);
+}
+
+.ii-media-shade {
+  background: alpha(var(--m3-background, #161312), 0.7);
+}
+
+.ii-media .media-head {
+  margin: 13px;
+  border-spacing: 15px;
+}
+
+.ii-media .media-art {
+  min-width: 114px;
+  min-height: 114px;
+  border: none;
+  border-radius: 0;
+  background: alpha(var(--layer1), 0.5);
+}
+
+.ii-media .media-info {
+  border-spacing: 2px;
+}
+
+.ii-media .media-title {
+  font-family: var(--font);
+  font-size: 17px;
+  color: var(--on-layer);
+}
+
+.ii-media .media-artist {
+  font-size: 12px;
+  color: var(--subtext);
+}
+
+.ii-media .media-time {
+  font-size: 15px;
+  color: var(--subtext);
+}
+
+.ii-media-line {
+  margin-bottom: 5px;
+}
+
+.ii-media-slider {
+  border-spacing: 6px;
+}
+
+.ii-media media-seek {
+  min-width: 0;
+  color: var(--c-text);
+}
+
+.ii-media .media-prev,
+.ii-media .media-next {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 0;
+  color: var(--on-secondary-container);
+}
+
+.ii-media .media-prev .icon,
+.ii-media .media-next .icon,
+.ii-media .media-play .icon {
+  font-size: 22px;
+}
+
+.ii-media .media-prev:hover,
+.ii-media .media-next:hover {
+  background: alpha(var(--secondary-container), 0.6);
+}
+
+/* Play/pause: a circle on secondaryContainer when paused, a rounded square on
+   primary while playing. */
+.ii-media .media-play {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 0;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  transition: border-radius 200ms, background-color 200ms;
+}
+
+.ii-media .media-play.playing {
+  border-radius: 0;
+  background: var(--c-accent-bg);
+  color: var(--c-text);
+}
+
+.ii-media .media-empty {
+  padding: 16px 24px;
+  color: var(--subtext);
+}

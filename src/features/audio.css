@@ -1,0 +1,59 @@
+/* audio: volume module and mixer panel. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+.module.volume {
+  border-spacing: 5px;
+}
+
+.module.volume.muted {
+  color: var(--fg-dim);
+}
+
+.audio-panel {
+  min-width: 340px;
+  border-spacing: 14px;
+}
+
+.audio-level {
+  border-spacing: 8px;
+}
+
+audio-slider {
+  min-width: 160px;
+  min-height: 18px;
+  color: var(--accent);
+}
+
+audio-slider:disabled,
+.audio-level.muted audio-slider {
+  color: var(--fg-dim);
+}
+
+.audio-level.muted .audio-mute,
+.audio-level.muted .audio-level-percent {
+  color: var(--fg-dim);
+}
+
+.audio-level-percent {
+  min-width: 36px;
+}
+
+.audio-sinks {
+  border-spacing: 2px;
+}
+
+.audio-apps {
+  border-spacing: 10px;
+}
+
+.audio-app {
+  border-spacing: 4px;
+}
+
+.audio-app-head {
+  border-spacing: 6px;
+}
+
+.audio-empty {
+  padding: 4px 0;
+}

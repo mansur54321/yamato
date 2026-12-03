@@ -1,0 +1,94 @@
+/* session: style badge, styles picker, session menu. Uses the variables and shared classes of base.css;
+   styles restyle it from their style.css. */
+
+.style_badge .style-emblem {
+  font-size: 1.15em;
+}
+
+.style_badge:hover .style-emblem {
+  color: var(--accent);
+}
+
+/* Focus is shown as .selected. GTK also marks every ancestor of the focused
+   widget :focus-visible, which would outline the whole list. */
+.panel-card.styles :focus-visible,
+.panel-card.session :focus-visible {
+  outline: none;
+}
+
+.styles-list {
+  min-width: 260px;
+  border-spacing: 2px;
+}
+
+.style-row-box {
+  border-spacing: 10px;
+}
+
+.style-row-emblem {
+  min-width: 30px;
+  font-size: 1.6em;
+}
+
+.style-row-name {
+  font-size: 0.85em;
+}
+
+.style-row-mark {
+  font-size: 0.7em;
+  opacity: 0;
+}
+
+.style-row.active .style-row-mark {
+  opacity: 1;
+}
+
+/* Material Symbols for the ii look; the other styles show the kanji instead. */
+.session-icon {
+  font-family: "Material Symbols Rounded";
+}
+
+.session-main {
+  border-spacing: 15px;
+}
+
+.session-action {
+  min-width: 92px;
+  padding: 14px 10px 12px;
+  border-radius: var(--radius-small);
+}
+
+.session-column {
+  border-spacing: 6px;
+}
+
+.session-glyph {
+  font-size: 30px;
+}
+
+.session-label {
+  color: var(--fg-dim);
+  font-size: 0.9em;
+}
+
+.session-action:hover,
+.session-action.selected {
+  background: var(--hover);
+}
+
+.session-action.selected {
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+.session-action.selected .session-glyph {
+  color: var(--accent);
+}
+
+.session-action.armed {
+  box-shadow: inset 0 -2px var(--urgent);
+}
+
+.session-action.armed .session-glyph,
+.session-action.armed .session-label {
+  color: var(--urgent);
+}

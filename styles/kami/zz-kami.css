@@ -1,0 +1,248 @@
+/* 紙 Kami finishing, loaded after the ii layout files: square corners, dashed
+   pencil rules between things, solid ink only for what is on or active. */
+
+/* The bar: a strip of paper laid on the sheet, ink outline and hard shadow. */
+.bar.ii-bar {
+  background: var(--c-paper);
+  box-shadow: inset 0 0 0 1px var(--c-ink), 3px 3px 0 var(--c-cast);
+}
+
+.ii-group {
+  background: transparent;
+  border: 1px dashed var(--c-rule);
+}
+
+.ii-ws-bg.occupied {
+  background: var(--c-shade);
+}
+
+.ii-ws-active {
+  background: var(--c-ink);
+}
+
+.ii-ws-icon,
+.sbr-logo {
+  filter: grayscale(1) contrast(1.15);
+}
+
+.bar .ii-util-button {
+  background: transparent;
+  border: 1px solid var(--c-rule);
+}
+
+.bar .ii-util-button:hover {
+  background: var(--c-shade);
+}
+
+.bar .ii-vpn,
+.bar .ii-vpn.active,
+.bar .ii-vpn.inactive,
+.ii-vpn.inactive .ii-vpn-strike,
+.bar .ii-afk,
+.bar .ii-afk.failed,
+.ii-afk.updating .ii-afk-icon {
+  background: transparent;
+  color: var(--c-ink);
+}
+
+/* The update island: a pencil rule while it runs, solid ink once it failed. */
+.bar .ii-afk {
+  border: 1px dashed var(--c-rule);
+}
+
+.bar .ii-afk.failed {
+  border: 1px solid var(--c-ink);
+}
+
+/* The cat: two lines of small mono, no box of its own. */
+.ii-group.ii-g-cat {
+  border: none;
+  padding: 0 2px;
+}
+
+.ii-cat {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 7.5pt;
+  line-height: 0.95;
+  color: var(--c-ink);
+}
+
+/* The cat's neighbours: bird, weather sprite, in the cat's mono. */
+.ii-toy {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 7.5pt;
+  line-height: 0.95;
+  color: var(--c-ink);
+}
+
+.ii-bird {
+  margin: 0 8px 0 4px;
+}
+
+/* The style badge: the sheet's own glyph, a click turns the page over. */
+.ii-group.ii-g-style {
+  padding: 0 7px;
+}
+
+.ii-g-style .style-emblem {
+  color: var(--c-ink);
+}
+
+.ii-g-style:hover {
+  border-color: var(--c-ink);
+}
+
+/* The DMC rank in the agenda: plain ink on paper, no stage colours. */
+.agenda-rank .agenda-rank-letter,
+.agenda-rank .agenda-rank-word {
+  color: var(--c-ink);
+}
+
+popover > contents,
+tooltip {
+  border: 1px solid var(--c-ink);
+  border-radius: 0;
+  background: var(--c-paper);
+}
+
+scale trough,
+progressbar trough {
+  background: var(--c-shade);
+}
+
+scale highlight,
+progressbar progress,
+scale slider {
+  background: var(--c-ink);
+}
+
+selection {
+  background: var(--c-ink);
+  color: var(--c-paper);
+}
+
+.section-title {
+  border-bottom: 1px dashed var(--c-rule);
+}
+
+entry,
+.overlay-panel entry,
+.ov-search {
+  border: 1px solid var(--c-ink);
+  background: var(--c-paper);
+}
+
+/* "On" is inked solid; no tinted containers. */
+.sbr-toggle.on,
+.sbr-header-button.on,
+.sbr-notif-footer-button.on {
+  background: var(--c-ink);
+  color: var(--c-paper);
+  box-shadow: none;
+}
+
+.notif-card {
+  border: 1px solid var(--c-ink);
+  box-shadow: 3px 3px 0 var(--c-cast);
+}
+
+/* Every feature hardcodes its own radii; Kami has none. Generated from the feature CSS. */
+.agenda-today-button,
+calday,
+.agenda-prio,
+.agenda-add-task,
+.keys-tabs,
+.keys-tabs .ii-tab,
+.keys-close,
+.keys-cap,
+.keys-element,
+.media-art,
+.notif-card,
+.overlay-panel entry,
+.ov-search,
+.ov-search-icon,
+.ov-bar-button,
+.ov-item,
+.ov-action,
+.ov-clip-image,
+.ov-card,
+.ov-ws,
+.ov-ws.tl,
+.ov-ws.tr,
+.ov-ws.bl,
+.ov-ws.br,
+.ov-win,
+.ov-indicator,
+.session-action,
+.ii-toolbar,
+.ii-tab,
+.sbl-page,
+.sbl-temp,
+.sbl-chip,
+.sbr-uptime,
+.sbr-header-button,
+.sbr-toggles,
+.sbr-toggle,
+.sbr-toggle.on,
+.sbr-toggle-icon,
+.sbr-toggle.expanded.alt.on .sbr-toggle-icon,
+.sbr-notif-group,
+.sbr-notif-icon,
+.sbr-notif-expand,
+.sbr-notif-action,
+.sbr-notif-footer-button,
+.sbr-bottom,
+.sbr-rail-collapse,
+.sbr-rail-pill,
+.sbr-cal-title,
+.sbr-cal-nav,
+.sbr-cal-cell,
+.sbr-subtab,
+.sbr-todo-item,
+.sbr-todo-button,
+.sbr-fab,
+.sbr-dialog-scrim,
+.sbr-dialog,
+.sbr-dialog-button,
+.sbr-timer-cycle,
+.sbr-timer-button,
+.sbr-lap,
+.tray-item,
+popover.tray-menu > contents,
+popover.tray-menu modelbutton,
+popover.tray-menu check,
+popover.tray-menu radio,
+.panel-card.wallpaper,
+.wps-side,
+.wps-place,
+.wps-address,
+.wps-address-button,
+.wps-crumb,
+.wps-crumb.leftmost,
+.wps-crumb.rightmost,
+.wps-crumb.toggled,
+.wps-address-entry,
+.wps-scroll,
+.wps-item,
+.wps-thumb,
+.wps-progress trough,
+.wps-progress progress,
+.wps-toolbar,
+.wps-tool,
+.wps-search,
+.ws-indicator,
+scrollbar slider,
+tooltip,
+.bar,
+.module button,
+.bar button,
+.badge,
+.chip,
+.row,
+.icon-button,
+.toggle,
+.panel-card scrolledwindow:focus:focus-visible,
+.panel-card,
+.osd-card {
+  border-radius: 0;
+}

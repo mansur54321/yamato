@@ -1,0 +1,90 @@
+//! A minute ticker shared by everything that shows the time, and the bar clock.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use chrono::{DateTime, Datelike, Local, Timelike};
+use gtk::{glib, prelude::*};
+
+use super::dates;
+use crate::app::Shell;
+use crate::util::{self, Subscribers};
+
+/// Fires just after every minute boundary. The delay is recomputed each time, so it
+/// never drifts.
+pub struct Ticker {
+    subscribers: Subscribers<DateTime<Local>>,
+}
+
+impl Ticker {
+    pub fn new() -> Rc<Self> {
+        let ticker = Rc::new(Self { subscribers: Subscribers::default() });
+        ticker.arm();
+        ticker
+    }
+
+    fn arm(self: &Rc<Self>) {
+        let now = Local::now();
+        let into_minute =
+            Duration::from_secs(u64::from(now.second())) + Duration::from_nanos(u64::from(now.nanosecond() % 1_000_000_000));
+        // A few milliseconds late rather than early: GLib rounds the delay down to ms.
+        let delay = Duration::from_secs(60).saturating_sub(into_minute) + Duration::from_millis(5);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(delay, move || {
+            if let Some(ticker) = weak.upgrade() {
+                ticker.subscribers.emit(&Local::now());
+                ticker.arm();
+            }
+        });
+    }
+
+    pub fn connect(&self, f: impl Fn(&DateTime<Local>) -> glib::ControlFlow + 'static) {
+        self.subscribers.add(f);
+    }
+}
+
+pub fn module(shell: &Shell, ticker: &Ticker) -> gtk::Widget {
+    let kanji = gtk::Label::builder().css_classes(["clock-kanji"]).build();
+    let date = gtk::Label::builder().css_classes(["clock-date", "dim"]).build();
+    let time = gtk::Label::builder().css_classes(["clock-time", "pixel"]).build();
+    let row = gtk::Box::builder().css_classes(["clock-row"]).build();
+    row.append(&kanji);
+    row.append(&date);
+    row.append(&time);
+    let button = gtk::Button::builder().css_classes(["module", "clock"]).child(&row).build();
+    let shell = shell.clone();
+    util::on_press(&button, move || {
+        if let Err(e) = shell.toggle_panel("agenda") {
+            log::warn!("clock: {e}");
+        }
+    });
+
+    let render = glib::clone!(
+        #[weak]
+        button,
+        #[weak]
+        kanji,
+        #[weak]
+        date,
+        #[weak]
+        time,
+        #[upgrade_or]
+        glib::ControlFlow::Break,
+        move |now: &DateTime<Local>| {
+            let day = now.date_naive();
+            kanji.set_label(util::kanji_weekday(day.weekday()));
+            date.set_label(&dates::short_date(day));
+            time.set_label(&dates::clock(*now));
+            button.set_tooltip_text(Some(&format!(
+                "{}, {} {}",
+                dates::weekday(day),
+                dates::long_date(day),
+                day.year()
+            )));
+            glib::ControlFlow::Continue
+        }
+    );
+    render(&Local::now());
+    ticker.connect(render);
+    button.upcast()
+}

@@ -1,0 +1,10 @@
+# 魔 DMC: strict black, blood red and bone. Hard corners, thin crimson rules,
+# condensed capitals. Original artwork only; no wallpaper, so whatever sets it
+# (live-wallpaper on the laptop) keeps doing so. Layout files are ii's, linked.
+title = "DMC"
+emblem = "魔"
+radius = 0.0
+bar_radius = 0.0
+
+[motion]
+enabled = false

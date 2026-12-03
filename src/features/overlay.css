@@ -1,0 +1,302 @@
+/* overlay (Super+G): the full-screen layer, its taskbar and the widget frames.
+   Closed, only pinned widgets stay: no title bar and no card behind them. */
+
+.overlay-scrim {
+  transition: background-color 160ms ease-out;
+}
+
+.overlay-root.dark.open .overlay-scrim {
+  background-color: rgba(0, 0, 0, 0.35);
+}
+
+/* ---- taskbar ------------------------------------------------------------- */
+
+.overlay-taskbar {
+  padding: 6px;
+  border-spacing: 4px;
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px var(--shadow);
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.overlay-root.open .overlay-taskbar {
+  opacity: 1;
+}
+
+.overlay-toggle {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: var(--radius-small);
+  color: var(--fg-dim);
+}
+
+.overlay-toggle:hover {
+  background: var(--hover);
+}
+
+.overlay-toggle.on {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.overlay-taskbar-separator {
+  margin: 8px 6px;
+}
+
+.overlay-clock {
+  padding: 0 8px;
+  font-size: 22px;
+  font-feature-settings: "tnum";
+}
+
+.overlay-battery {
+  padding: 0 8px;
+  border-spacing: 4px;
+}
+
+.overlay-battery.low {
+  color: var(--urgent);
+}
+
+/* ---- frames -------------------------------------------------------------- */
+
+.overlay-frame {
+  padding: 8px; /* frame::MARGIN, the resize grip */
+  transition: opacity 160ms ease-out;
+}
+
+.overlay-root:not(.open) .overlay-frame:not(.pinned) {
+  opacity: 0;
+}
+
+.overlay-card {
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px var(--shadow);
+  transition: background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.overlay-frame.bare .overlay-card,
+.overlay-root:not(.open) .overlay-card {
+  background: transparent;
+  backdrop-filter: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.overlay-titlebar {
+  padding: 4px 4px 4px 12px;
+  border-spacing: 6px;
+  transition: opacity 160ms ease-out;
+}
+
+.overlay-frame.bare .overlay-titlebar {
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.overlay-root:not(.open) .overlay-titlebar {
+  opacity: 0;
+}
+
+.overlay-title {
+  font-weight: bold;
+}
+
+.overlay-title-button {
+  color: var(--fg-dim);
+}
+
+.overlay-title-button.on {
+  color: var(--accent);
+}
+
+.overlay-content {
+  padding: 0 var(--card-pad) var(--card-pad) var(--card-pad);
+}
+
+.overlay-frame.bare .overlay-content,
+.overlay-frame.floatingImage .overlay-content {
+  padding: 0;
+}
+
+.overlay-root:not(.open) .overlay-frame.bare .overlay-titlebar {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* ---- tabs ---------------------------------------------------------------- */
+
+.overlay-tabbed {
+  border-spacing: 10px;
+}
+
+.overlay-tabs {
+  border-spacing: 4px;
+}
+
+.overlay-tab {
+  padding: 6px 10px;
+  border-radius: var(--radius-small);
+  color: var(--fg-dim);
+}
+
+.overlay-tab > box {
+  border-spacing: 6px;
+}
+
+.overlay-tab:hover {
+  background: var(--hover);
+}
+
+.overlay-tab.on {
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+/* ---- widgets ------------------------------------------------------------- */
+
+.overlay-frame entry,
+.overlay-fps entry {
+  min-height: 36px;
+  padding: 0 12px;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.overlay-frame entry:focus-within {
+  border-color: var(--accent);
+}
+
+.overlay-apply {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: var(--radius-small);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.overlay-apply:disabled {
+  background: var(--hover);
+  color: var(--fg-dim);
+}
+
+.overlay-round {
+  min-width: 66px;
+  min-height: 66px;
+  border-radius: 33px;
+  background: var(--hover);
+}
+
+.overlay-round:hover {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.overlay-round .icon {
+  font-size: 28px;
+}
+
+.overlay-pill {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border-spacing: 8px;
+  border: 1px solid var(--line);
+}
+
+.overlay-pill:hover {
+  background: var(--hover);
+}
+
+.overlay-resource {
+  border-spacing: 8px;
+}
+
+.overlay-resource-head {
+  border-spacing: 8px;
+}
+
+.overlay-resource-value {
+  font-size: 26px;
+  font-feature-settings: "tnum";
+}
+
+.overlay-resource-total {
+  padding-bottom: 4px;
+}
+
+.overlay-graph-frame {
+  background: var(--hover);
+  border-radius: var(--radius-small);
+}
+
+.overlay-graph {
+  min-height: 60px;
+  color: var(--accent);
+}
+
+.overlay-notes-box {
+  border-spacing: 4px;
+}
+
+.overlay-notes {
+  background: var(--hover);
+  border-radius: var(--radius-small);
+}
+
+.overlay-notes text {
+  background: transparent;
+}
+
+.overlay-copy {
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: var(--radius-small);
+  color: var(--fg-dim);
+}
+
+.overlay-copy .icon {
+  font-size: 16px;
+}
+
+.overlay-copy:hover {
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.overlay-mixer-page {
+  border-spacing: 10px;
+}
+
+.overlay-devices {
+  border-spacing: 2px;
+}
+
+.overlay-device {
+  padding: 6px 8px;
+  border-spacing: 8px;
+}
+
+.overlay-fps {
+  border-spacing: 8px;
+}
+
+.overlay-recorder {
+  border-spacing: 12px;
+}
+
+.overlay-recorder-buttons {
+  border-spacing: 12px;
+}
+
+.overlay-pill > box {
+  border-spacing: 8px;
+}

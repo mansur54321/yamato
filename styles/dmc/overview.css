@@ -1,0 +1,99 @@
+/* ii overview (Overview.qml, SearchWidget.qml, OverviewWidget.qml): the search
+   pill and the grid card on colLayer0, result items on primary-container. */
+
+/* The ii style's .panel-card sits above the feature CSS, so undo it here too. */
+.panel-card.overview {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+
+.ov-search {
+  background: var(--layer0);
+  border: 1px solid var(--layer0-border);
+  box-shadow: 0 1px 6px alpha(black, 0.4);
+}
+
+.ov-search-icon {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.ov-entry {
+  color: var(--on-layer);
+}
+
+.ov-bar-button {
+  color: var(--subtext);
+}
+
+.ov-bar-button.toggled {
+  color: var(--c-text);
+}
+
+.ov-sep {
+  background: var(--m3-outline-variant, #4a4645);
+}
+
+.ov-item {
+  border-radius: var(--r-normal);
+}
+
+.ov-item:hover,
+.ov-item:selected {
+  background: var(--primary-container);
+}
+
+.ov-item-type {
+  color: var(--subtext);
+}
+
+.ov-item-name {
+  color: var(--on-layer);
+}
+
+.ov-verb {
+  color: var(--m3-on-primary-container, #ffdad3);
+}
+
+.ov-action:hover {
+  background: alpha(var(--on-layer), 0.08);
+}
+
+.ov-highlight {
+  color: var(--c-text);
+}
+
+.ov-card {
+  background: alpha(var(--m3-surface-container, #221f1e), 0.89);
+  border: 1px solid var(--layer0-border);
+  box-shadow: 0 1px 6px alpha(black, 0.4);
+}
+
+/* colSurfaceContainerLow solved as a 10% overlay: barely lifts the card. */
+.ov-ws {
+  background: alpha(var(--on-layer), 0.035);
+}
+
+.ov-num {
+  font-family: "Space Grotesk", var(--font-display);
+  color: alpha(var(--subtext), 0.2);
+}
+
+.ov-win {
+  background: none;
+  border-color: alpha(var(--outline), 0.12);
+}
+
+.ov-win:hover {
+  background: alpha(var(--layer2-hover), 0.3);
+}
+
+.ov-indicator {
+  border-color: var(--m3-secondary, #e7bdb6);
+}
+
+.ov-ws.drop {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
