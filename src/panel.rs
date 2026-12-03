@@ -145,18 +145,23 @@ impl Panel {
         });
         panel.0.window.add_controller(closing);
 
-        // Keyboard focus moving elsewhere (a click on a window) closes the panel.
+        // Keyboard focus moving elsewhere (a click on a window) closes the panel, unless
+        // a focus grab is up: then only a click outside does. With Hyprland's
+        // follow_mouse the focus leaves as soon as the pointer moves onto a window.
         let weak = Rc::downgrade(&panel.0);
         panel.0.window.connect_is_active_notify(move |window| {
             if window.is_active() {
                 return;
             }
             let Some(inner) = weak.upgrade() else { return };
-            if inner.held.get() {
+            if inner.grab.borrow().is_some() {
+                log::debug!("panel: focus-out under a focus grab, kept open");
+            } else if inner.held.get() {
                 log::debug!("panel: focus-out during a drag, kept open");
             } else if inner.stale_focus_out.replace(false) {
                 log::debug!("panel: focus-out from before the reopen, kept open");
             } else {
+                log::debug!("panel: focus-out, closing");
                 Panel(inner).close();
             }
         });
@@ -186,6 +191,38 @@ impl Panel {
                 glib::timeout_add_local_once(Duration::from_millis(250), move || {
                     window.set_keyboard_mode(KeyboardMode::OnDemand)
                 });
+            }
+        });
+    }
+
+    /// Holds this panel open while `other` finishes closing. On Hyprland the unmap of
+    /// a surface under the pointer hands the keyboard to the window below, and the
+    /// grab taken while `other` was still mapped lists it; once it is gone the hold
+    /// ends, which takes a fresh grab and the focus back. Bounded, in case `other`
+    /// opens again and never hides.
+    pub fn hold_while_closing(&self, other: &Panel) {
+        let window = other.window().clone();
+        if !window.is_visible() {
+            return;
+        }
+        self.hold(true);
+        let handler = Rc::new(RefCell::new(None::<glib::SignalHandlerId>));
+        let (this, slot) = (self.clone(), handler.clone());
+        let id = window.connect_visible_notify(move |w| {
+            if w.is_visible() {
+                return;
+            }
+            if let Some(id) = slot.borrow_mut().take() {
+                w.disconnect(id);
+                this.hold(false);
+            }
+        });
+        handler.replace(Some(id));
+        let this = self.clone();
+        glib::timeout_add_local_once(Duration::from_secs(2), move || {
+            if let Some(id) = handler.borrow_mut().take() {
+                window.disconnect(id);
+                this.hold(false);
             }
         });
     }

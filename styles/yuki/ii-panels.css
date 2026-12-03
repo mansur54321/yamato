@@ -1,0 +1,177 @@
+/* 雪 Yuki: the panels that come from quickshell ii (right sidebar, wallpaper
+   picker, overview) keep ii's layout and take Yuki's glass: lit tiles with an
+   ice rim where ii fills a pill with the accent colour. */
+
+/* ---- right sidebar ------------------------------------------------------ */
+
+.sbr-toggles {
+  padding: 0;
+}
+
+.sbr-toggle {
+  border-radius: 13px;
+  background: rgba(168, 210, 242, 0.05);
+}
+
+.sbr-toggle:hover {
+  background: var(--hover);
+}
+
+.sbr-toggle.on,
+.sbr-toggle.expanded.alt.on {
+  border-radius: 13px;
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.sbr-toggle.expanded.alt.on {
+  color: var(--fg);
+}
+
+.sbr-toggle.expanded.alt.on .sbr-toggle-icon {
+  border-radius: 10px;
+  background: rgba(168, 210, 242, 0.16);
+  color: var(--accent);
+}
+
+.sbr-header-button.on,
+.sbr-notif-footer-button.on,
+.sbr-rail-item.on .sbr-rail-pill,
+.sbr-cal-cell.today,
+.sbr-subtab.on {
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.sbr-empty-icon {
+  color: var(--fg-dim);
+}
+
+/* ---- wallpaper picker --------------------------------------------------- */
+
+.panel-card.wallpaper {
+  border-radius: var(--radius);
+}
+
+.wps-side,
+.wps-address {
+  border-radius: 10px;
+  background: rgba(168, 210, 242, 0.05);
+}
+
+.wps-place {
+  border-radius: var(--radius-small);
+}
+
+/* ii's "---" row between the folders: a hairline. */
+.wps-place:disabled {
+  min-height: 1px;
+  margin: 6px 10px;
+  padding: 0;
+  background: var(--line);
+  font-size: 0;
+  opacity: 1;
+}
+
+.wps-crumb,
+.wps-crumb.leftmost,
+.wps-crumb.rightmost {
+  border-radius: var(--radius-small);
+  background: none;
+}
+
+.wps-crumb:hover {
+  background: var(--hover);
+}
+
+.wps-crumb.toggled,
+.wps-address-button.toggled {
+  border-radius: var(--radius-small);
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.wps-scroll {
+  border-radius: 10px;
+}
+
+.wps-item {
+  border-radius: 12px;
+}
+
+.wps-item:hover {
+  background: var(--hover);
+}
+
+.wps-item.current {
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.wps-thumb {
+  border-radius: 8px;
+}
+
+/* The toolbar floats over thumbnails and their names: dense glass. */
+.wps-toolbar {
+  background: rgba(8, 13, 25, 0.92);
+  box-shadow: var(--glass);
+}
+
+.wps-search,
+.wps-address-entry {
+  background: rgba(2, 6, 16, 0.4);
+}
+
+/* ---- overview ----------------------------------------------------------- */
+
+.ov-search {
+  border-radius: 22px;
+}
+
+.ov-search-icon {
+  background: none;
+  color: var(--fg-dim);
+}
+
+.ov-card {
+  border-radius: 20px;
+  padding: 8px;
+}
+
+.ov-ws {
+  border-radius: 6px;
+  background: rgba(168, 210, 242, 0.05);
+}
+
+.ov-ws.tl { border-top-left-radius: 13px; }
+.ov-ws.tr { border-top-right-radius: 13px; }
+.ov-ws.bl { border-bottom-left-radius: 13px; }
+.ov-ws.br { border-bottom-right-radius: 13px; }
+
+.ov-num {
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+
+.ov-indicator {
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+
+.ov-item:selected {
+  background-color: var(--glow);
+}
+
+.ov-item-type {
+  letter-spacing: 0.04em;
+}
+
+.ov-verb {
+  color: var(--accent);
+  font-size: 13px;
+}

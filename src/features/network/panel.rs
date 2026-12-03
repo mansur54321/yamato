@@ -305,6 +305,8 @@ impl Dns {
             .max_children_per_line(4)
             .min_children_per_line(4)
             .homogeneous(true)
+            .row_spacing(6)
+            .column_spacing(6)
             .css_classes(["net-dns-chips"])
             .build();
         for (button, _) in &chips {

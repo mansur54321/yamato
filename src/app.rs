@@ -243,11 +243,13 @@ impl Shell {
             .panels
             .borrow()
             .iter()
-            .filter(|(n, p)| n.as_str() != name && p.is_open())
+            .filter(|(n, p)| n.as_str() != name && p.window().is_visible())
             .map(|(_, p)| p.clone())
             .collect();
+        // Still closing counts too: a button in a panel may close it first.
         for other in others {
             other.close();
+            panel.hold_while_closing(&other);
         }
         panel.open(self.focused_monitor().as_ref());
         Ok(())

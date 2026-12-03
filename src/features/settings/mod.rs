@@ -498,6 +498,9 @@ fn chips_box() -> gtk::FlowBox {
     gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .max_children_per_line(5)
+        // A FlowBox takes its gaps from properties, not from CSS border-spacing.
+        .row_spacing(6)
+        .column_spacing(6)
         .css_classes(["set-chips"])
         .build()
 }

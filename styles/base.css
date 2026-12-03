@@ -219,6 +219,15 @@ label.pixel {
   outline-offset: -1px;
 }
 
+/* An entry shows focus on its own frame, not as a square around its text. */
+.panel-card text:focus:focus-visible {
+  outline: none;
+}
+
+.panel-card entry:focus-within {
+  border-color: var(--accent);
+}
+
 /* A focused list ring stands clear of the text it holds. */
 .panel-card scrolledwindow:focus:focus-visible {
   outline-offset: 3px;

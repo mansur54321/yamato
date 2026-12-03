@@ -13,9 +13,14 @@ window {
   --urgent: #ec6a5e;
   --shadow: rgba(2, 6, 16, 0.45);
 
-  /* Yuki's own: the lantern amber and the frost line on the top edge of glass. */
+  /* Yuki's own: the lantern amber, the frost line on the top edge of glass, the
+     dark hairline outside it, and lit glass for what is on or selected. */
   --accent-warm: #f2b46a;
   --frost: rgba(200, 228, 252, 0.2);
+  --edge: rgba(2, 6, 16, 0.5);
+  --glow: rgba(168, 210, 242, 0.12);
+  --glow-line: rgba(168, 210, 242, 0.3);
+  --glass: inset 0 1px var(--frost), 0 0 0 1px var(--edge), 0 2px 7px var(--shadow);
 
   /* The OSD floats over anything, snow included: a denser night glass. */
   --osd-bg: rgba(8, 13, 25, 0.8);
@@ -25,26 +30,42 @@ window {
   --rank-red: #ec6a5e;
 }
 
-/* Light catches the top edge of every glass card. */
+/* Light catches the top edge of every glass card. The shadow stays inside the
+   8px the window leaves around a card: a longer one is cut off at the window's
+   edge and shows as a second, square outline. */
 .panel-card {
-  box-shadow: inset 0 1px var(--frost), 0 10px 28px var(--shadow);
+  box-shadow: var(--glass);
 }
 
 .osd-card {
   background: var(--osd-bg);
-  box-shadow: inset 0 1px var(--frost), 0 8px 22px var(--shadow);
+  box-shadow: var(--glass);
 }
 
 .notif-card {
-  box-shadow: inset 0 1px var(--frost), 0 6px 18px var(--shadow);
+  box-shadow: var(--glass);
 }
 
 popover.tray-menu > contents {
-  box-shadow: inset 0 1px var(--frost), 0 8px 22px var(--shadow);
+  box-shadow: var(--glass);
 }
 
 tooltip {
   box-shadow: inset 0 1px var(--frost);
+}
+
+/* The overview's card is only a frame: its search pill and its grid are the
+   glass, so the frame takes no edge, shadow or blur of its own. */
+.panel-card.overview {
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.ov-search,
+.ov-card {
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--glass);
 }
 
 /* A hairline of frost under the bar. */
@@ -68,3 +89,58 @@ text {
 .bar button {
   transition: background-color 140ms ease-out, color 140ms ease-out;
 }
+
+/* ---- lit glass: what is selected or on ---------------------------------- */
+
+/* A short ice bar on the left instead of an inset line, which follows the
+   rounded corners and reads as a bracket. */
+.row.selected,
+.style-row.active {
+  background-color: var(--glow);
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 2px 50%;
+  background-position: left center;
+  background-repeat: no-repeat;
+  box-shadow: none;
+}
+
+.toggle.on,
+.session-action.selected {
+  background: var(--glow);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.session-action.armed {
+  background: rgba(236, 106, 94, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(236, 106, 94, 0.45);
+}
+
+.chip {
+  background: rgba(168, 210, 242, 0.04);
+}
+
+.set-chip:checked,
+.net-dns-chip.active {
+  background: var(--glow);
+  border-color: var(--glow-line);
+  color: var(--accent);
+}
+
+/* An entry is a well in the glass; focus lights its rim. */
+.set-entry,
+.net-dns-entry,
+.notif-entry,
+.agenda-add-task {
+  background: rgba(2, 6, 16, 0.28);
+}
+
+.panel-card entry:focus-within {
+  border-color: var(--glow-line);
+}
+
+/* Tiles that are off still read as tiles. */
+.qt,
+.qs-profile {
+  background: rgba(168, 210, 242, 0.04);
+}
+
