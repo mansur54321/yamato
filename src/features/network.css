@@ -83,3 +83,33 @@ signalbars {
 .net-settings-content {
   border-spacing: 10px;
 }
+
+.net-dns {
+  border-spacing: 8px;
+}
+
+.net-dns-chips {
+  border-spacing: 6px;
+}
+
+.net-dns-chip {
+  padding: 3px 6px;
+  background: none;
+  box-shadow: none;
+}
+
+.net-dns-chip:hover {
+  background: var(--hover);
+}
+
+.net-dns-chip.active {
+  border-color: var(--accent);
+}
+
+.net-dns-entry {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: none;
+  box-shadow: none;
+}

@@ -13,11 +13,22 @@ ii_config=${XDG_CONFIG_HOME:-$HOME/.config}/illogical-impulse/config.json
 apply() {
     local image=$1
     shift
-    if [[ -n $image ]] && command -v awww >/dev/null; then
-        exec awww img "$image" --transition-type fade --transition-fps 200
-    fi
     # ii's own switcher also regenerates the Material colours the ii style reads.
     local switchwall=${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/ii/scripts/colors/switchwall.sh
+    if [[ -n $image ]] && command -v awww >/dev/null; then
+        awww img "$image" --transition-type fade --transition-fps 200
+        # The path in ii's config is the wallpaper yamato puts back for styles
+        # without their own; under ii the switcher also recolours the style.
+        local style
+        style=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/yamato/style" 2>/dev/null) || true
+        if [[ $style == ii && -x $switchwall ]]; then
+            "$switchwall" --image "$image" "$@" >/dev/null 2>&1 || true
+        else
+            json=$(jq --arg p "$image" '.background.wallpaperPath = $p' "$ii_config")
+            printf '%s\n' "$json" >"$ii_config"
+        fi
+        exit 0
+    fi
     if [[ -x $switchwall ]]; then
         "$switchwall" ${image:+--image "$image"} "$@" >/dev/null 2>&1 || true
     elif [[ -n $image ]]; then

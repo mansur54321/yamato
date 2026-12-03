@@ -5,13 +5,22 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gtk::{glib, pango, prelude::*};
+use gtk::{gio, glib, pango, prelude::*};
 
 use super::nm::{Conn, Link, NetState, Network};
 use super::{headline, is_urgent, kind_glyph, kind_label, set_class};
 use crate::app::Shell;
 use crate::panel::{Panel, Placement};
 use crate::widgets::Reveal;
+
+/// Ready servers for the main connection, besides Auto (DHCP) and the router.
+const DNS_PRESETS: [(&str, &str); 5] = [
+    ("Cloudflare", "1.1.1.1 1.0.0.1"),
+    ("Google", "8.8.8.8 8.8.4.4"),
+    ("Quad9", "9.9.9.9 149.112.112.112"),
+    ("AdGuard", "94.140.14.14 94.140.15.15"),
+    ("Yandex", "77.88.8.8 77.88.8.1"),
+];
 
 const FIELDS: [&str; 8] = ["Interface", "IPv4", "IPv6", "Gateway", "DNS", "Network", "Signal", "Speed"];
 
@@ -35,6 +44,7 @@ struct View {
     others_section: gtk::Box,
     others: gtk::Box,
     settings: gtk::Button,
+    dns: Rc<Dns>,
     open: Cell<bool>,
     iface: RefCell<String>,
     sample: RefCell<Option<Sample>>,
@@ -51,6 +61,7 @@ pub fn build(shell: &Shell) -> Panel {
         opened.open.set(true);
         opened.render(&service.as_ref().map(|n| n.state()).unwrap_or_default());
         opened.settings.grab_focus();
+        opened.dns.refresh();
         opened.sample.replace(None);
         sample(&opened);
         schedule(&opened);
@@ -152,6 +163,9 @@ impl View {
         root.append(&head);
         root.append(&details);
         root.append(&traffic);
+        // DNS above the other connections, which run long with docker's bridges.
+        let dns = Dns::new();
+        root.append(&dns.root);
         root.append(&others_section);
         root.append(&settings);
 
@@ -168,6 +182,7 @@ impl View {
             others_section,
             others,
             settings,
+            dns,
             open: Cell::new(false),
             iface: RefCell::default(),
             sample: RefCell::new(None),
@@ -209,6 +224,9 @@ impl View {
             value.set_label(&text);
         }
 
+        let gateway = state.primary.as_ref().map(|p| p.gateway.clone()).unwrap_or_default();
+        self.dns.set_router(&gateway);
+
         let iface = state.primary.as_ref().map(|p| p.conn.iface.clone()).unwrap_or_default();
         self.traffic.set_visible(!iface.is_empty());
         *self.iface.borrow_mut() = iface;
@@ -221,6 +239,206 @@ impl View {
         }
         self.others_section.set_visible(!state.others.is_empty());
     }
+}
+
+/// DNS of the main connection through `yamato-dns`: what resolv.conf has now, ready
+/// servers, and an entry for any. A VPN or a strange network often leaves the
+/// system without DNS; one click puts working servers back.
+struct Dns {
+    root: gtk::Box,
+    now: gtk::Label,
+    note: gtk::Label,
+    /// (button, servers); the router's servers follow the gateway.
+    chips: Vec<(gtk::Button, RefCell<String>)>,
+    entry: gtk::Entry,
+    /// The last status, to mark the chip in use once the router is known.
+    status: RefCell<DnsStatus>,
+}
+
+#[derive(Default, Debug, PartialEq)]
+struct DnsStatus {
+    auto: bool,
+    servers: String,
+    resolv: String,
+    owner: String,
+}
+
+impl Dns {
+    fn new() -> Rc<Self> {
+        let now = label("—", &["net-value", "mono"]);
+        now.set_wrap(true);
+        let note = label("", &["net-conn-detail", "dim"]);
+        note.set_wrap(true);
+        note.set_visible(false);
+        let chips: Vec<_> = [("Auto", "auto"), ("Router", "")]
+            .into_iter()
+            .chain(DNS_PRESETS)
+            .map(|(name, servers)| {
+                let button = gtk::Button::builder().label(name).css_classes(["chip", "net-dns-chip"]).build();
+                if servers != "auto" && !servers.is_empty() {
+                    button.set_tooltip_text(Some(servers));
+                }
+                (button, RefCell::new(servers.to_owned()))
+            })
+            .collect();
+        let flow = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .max_children_per_line(4)
+            .min_children_per_line(4)
+            .homogeneous(true)
+            .css_classes(["net-dns-chips"])
+            .build();
+        for (button, _) in &chips {
+            flow.append(button);
+        }
+        let entry = gtk::Entry::builder()
+            .placeholder_text("Custom: IP addresses, space-separated")
+            .css_classes(["net-dns-entry"])
+            .build();
+        let body = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["net-dns"])
+            .build();
+        body.append(&now);
+        body.append(&note);
+        body.append(&flow);
+        body.append(&entry);
+        let dns = Rc::new(Self {
+            root: section("名 · DNS", &body),
+            now,
+            note,
+            chips,
+            entry,
+            status: RefCell::default(),
+        });
+        for (button, servers) in &dns.chips {
+            let weak = Rc::downgrade(&dns);
+            let servers = servers.clone();
+            button.connect_clicked(move |_| {
+                if let Some(dns) = weak.upgrade() {
+                    let list = servers.borrow().clone();
+                    if !list.is_empty() {
+                        dns.set(list.split_whitespace().map(str::to_owned).collect());
+                    }
+                }
+            });
+        }
+        let weak = Rc::downgrade(&dns);
+        dns.entry.connect_activate(move |entry| {
+            let list: Vec<String> = entry.text().split([' ', ',', ';']).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+            if let (Some(dns), false) = (weak.upgrade(), list.is_empty()) {
+                dns.set(list);
+            }
+        });
+        dns
+    }
+
+    fn set_router(&self, gateway: &str) {
+        let (button, servers) = &self.chips[1];
+        if *servers.borrow() != gateway {
+            servers.replace(gateway.to_owned());
+            button.set_sensitive(!gateway.is_empty());
+            button.set_tooltip_text(Some(gateway).filter(|g| !g.is_empty()));
+            self.mark();
+        }
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        run_dns(&["status"], move |ok, out, err| {
+            let Some(dns) = weak.upgrade() else { return };
+            if !ok {
+                dns.show_note(err.trim(), true);
+                return;
+            }
+            let status = parse_dns_status(&out);
+            let resolv = status.resolv.split_whitespace().collect::<Vec<_>>().join(" · ");
+            dns.now.set_label(if resolv.is_empty() { "no servers in resolv.conf" } else { &resolv });
+            set_class(&dns.now, "urgent", resolv.is_empty());
+            if status.owner == "nm" {
+                dns.note.set_visible(false);
+            } else {
+                dns.show_note(&format!("resolv.conf is not NetworkManager's: {}", status.owner), true);
+            }
+            dns.status.replace(status);
+            dns.mark();
+        });
+    }
+
+    /// Marks the chip in use; own servers go into the entry.
+    fn mark(&self) {
+        let status = self.status.borrow();
+        let mut found = false;
+        for (i, (button, servers)) in self.chips.iter().enumerate() {
+            let on = if i == 0 {
+                status.auto
+            } else {
+                !status.auto && !status.servers.is_empty() && *servers.borrow() == status.servers
+            };
+            found |= on;
+            set_class(button, "active", on);
+        }
+        if !found && !status.auto && !self.entry.has_focus() {
+            self.entry.set_text(&status.servers);
+        }
+    }
+
+    fn set(self: &Rc<Self>, servers: Vec<String>) {
+        let mut args = vec!["set".to_owned()];
+        args.extend(servers);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let weak = Rc::downgrade(self);
+        self.show_note("applying…", false);
+        run_dns(&args, move |ok, _, err| {
+            let Some(dns) = weak.upgrade() else { return };
+            if ok {
+                dns.note.set_visible(false);
+                dns.refresh();
+            } else {
+                dns.show_note(err.trim(), true);
+            }
+        });
+    }
+
+    fn show_note(&self, text: &str, urgent: bool) {
+        self.note.set_label(text);
+        set_class(&self.note, "urgent", urgent);
+        self.note.set_visible(!text.is_empty());
+    }
+}
+
+/// `yamato-dns ARGS`; `done(success, stdout, stderr)` on the main loop.
+fn run_dns(args: &[&str], done: impl FnOnce(bool, String, String) + 'static) {
+    let script = glib::home_dir().join(".local/bin/yamato-dns");
+    let mut argv: Vec<&std::ffi::OsStr> = vec![script.as_os_str()];
+    argv.extend(args.iter().map(std::ffi::OsStr::new));
+    let flags = gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE;
+    let process = match gio::Subprocess::newv(&argv, flags) {
+        Ok(p) => p,
+        Err(e) => return done(false, String::new(), format!("yamato-dns: {e}")),
+    };
+    process.clone().communicate_utf8_async(None, gio::Cancellable::NONE, move |result| {
+        let (out, err) = result
+            .map(|(o, e)| (o.map(Into::into).unwrap_or_default(), e.map(Into::into).unwrap_or_default()))
+            .unwrap_or_else(|e| (String::new(), e.to_string()));
+        done(process.is_successful(), out, err);
+    });
+}
+
+fn parse_dns_status(text: &str) -> DnsStatus {
+    let mut status = DnsStatus::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let value = value.trim().to_owned();
+        match key {
+            "mode" => status.auto = value == "auto",
+            "servers" => status.servers = value,
+            "resolv" => status.resolv = value,
+            "owner" => status.owner = value,
+            _ => {}
+        }
+    }
+    status
 }
 
 fn conn_row(conn: &Conn) -> gtk::Box {
@@ -376,6 +594,21 @@ enp5s0: 123456789 1000    0    0    0     0          0        12 987654321  900 
         assert_eq!(rate(200.0 * 1024.0), "200 KB/s");
         assert_eq!(rate(1000.0 * 1024.0), "1.0 MB/s");
         assert_eq!(rate(12.0 * 1024.0 * 1024.0), "12 MB/s");
+    }
+
+    #[test]
+    fn dns_status() {
+        let status = parse_dns_status("mode=manual\nservers=1.1.1.1 1.0.0.1\nresolv=1.1.1.1 1.0.0.1\nowner=nm\n");
+        assert_eq!(
+            status,
+            DnsStatus {
+                auto: false,
+                servers: "1.1.1.1 1.0.0.1".into(),
+                resolv: "1.1.1.1 1.0.0.1".into(),
+                owner: "nm".into(),
+            }
+        );
+        assert!(parse_dns_status("mode=auto\nservers=\n").auto);
     }
 
     #[test]

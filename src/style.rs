@@ -295,8 +295,14 @@ impl StyleManager {
             // The nested test niri includes this copy, so a style's niri.kdl shows there.
             export(&dir, Path::new(&current));
         }
-        if let Some(wallpaper) = meta.wallpaper.as_deref() {
-            let path = resolve(&dir, wallpaper);
+        // A style without a wallpaper or sheets of its own shows the user's one, so
+        // the previous style's picture does not stay.
+        let wallpaper = match meta.wallpaper.as_deref() {
+            Some(w) => Some(resolve(&dir, w)),
+            None if meta.sheets.is_none() => user_wallpaper(),
+            None => None,
+        };
+        if let Some(path) = wallpaper.filter(|_| glib::find_program_in_path("awww").is_some()) {
             let (kind, secs) = if startup {
                 ("none", 0.0)
             } else {
@@ -396,6 +402,15 @@ fn recolor_kitty(colors: &Path) {
             util::spawn_argv(&["kitten", "@", "--to", &to, "set-colors", "--all", "--configured", &colors]);
         }
     }
+}
+
+/// The wallpaper picked in the wallpaper panel; `yamato-wallpaper` keeps it in
+/// ii's config, as ii does.
+fn user_wallpaper() -> Option<PathBuf> {
+    let path = glib::user_config_dir().join("illogical-impulse/config.json");
+    let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let wallpaper = PathBuf::from(config["background"]["wallpaperPath"].as_str()?);
+    wallpaper.is_file().then_some(wallpaper)
 }
 
 fn refresh_hz(display: &gdk::Display) -> u32 {
