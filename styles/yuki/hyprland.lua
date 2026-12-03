@@ -38,7 +38,3 @@ hl.config({
         },
     },
 })
-
--- The shell moves its own panels on springs; Hyprland's pop-in on top of that
--- makes every panel arrive twice.
-hl.layer_rule({ match = { namespace = "^yamato-.*" }, no_anim = true })
