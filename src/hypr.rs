@@ -180,7 +180,7 @@ struct HRef {
 
 /// Hyprland 0.57 gives a special workspace `"id": null`, and windows on it no id at
 /// all; as 0 they fall out with the other non-positive (special) ids.
-fn id_or_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+pub fn id_or_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     Ok(Option::<i64>::deserialize(d)?.unwrap_or(0))
 }
 

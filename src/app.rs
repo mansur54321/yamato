@@ -234,6 +234,17 @@ impl Shell {
         let build = self.0.panel_builders.borrow().get(name).cloned();
         let build = build.ok_or_else(|| format!("unknown panel `{name}`"))?;
         let panel = build(self);
+        // The tooltip of the module that opened it would stay between the bar and
+        // the panel.
+        for (open, shell, name) in [(true, self.clone(), name.to_owned()), (false, self.clone(), name.to_owned())] {
+            let tooltips = move || {
+                let anchors = shell.0.panel_anchors.borrow();
+                for module in anchors.get(&name).into_iter().flatten().filter_map(|w| w.upgrade()) {
+                    module.set_has_tooltip(!open && module.tooltip_text().is_some());
+                }
+            };
+            if open { panel.connect_opened(tooltips) } else { panel.connect_closed(tooltips) }
+        }
         self.0.panels.borrow_mut().insert(name.to_owned(), panel.clone());
         Ok(panel)
     }

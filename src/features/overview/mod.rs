@@ -37,10 +37,16 @@ const WIDTH_TYPING: f64 = 360.0;
 const MATH_DELAY: Duration = Duration::from_millis(30);
 /// Rows built per query; ii shows them all, which with a long clipboard history is slow in GTK.
 const MAX_ROWS: usize = 100;
+/// App icons in the results, px.
+const ICON_SIZE: i32 = 35;
+/// The `kind` of the calculator's row (search::query).
+const MATH_KIND: &str = "Math result";
 /// Rows built before the first paint; the rest follow, a batch per frame, so a long
 /// clipboard history opens and filters without waiting for all of them.
 const FIRST_ROWS: usize = 12;
-const ROWS_PER_FRAME: usize = 16;
+const ROWS_PER_FRAME: usize = 8;
+/// The rows past the first screen wait for this long a pause in the typing.
+const APPEND_DELAY: Duration = Duration::from_millis(350);
 const IMAGE_MAX_HEIGHT: f64 = 140.0;
 const IMAGE_MAX_WIDTH: f64 = 420.0;
 
@@ -71,6 +77,9 @@ struct State {
     /// What is on the clipboard now, for the check mark on its history entry.
     clipboard: RefCell<String>,
     images: RefCell<HashMap<String, gdk::Texture>>,
+    /// App icons by name and scale, decoded once: a GtkImage given a GIcon looks
+    /// the icon up and decodes it again for every row of every search.
+    icons: RefCell<HashMap<String, gtk::IconPaintable>>,
     math: RefCell<String>,
     math_timer: RefCell<Option<glib::SourceId>>,
     math_gen: Cell<u64>,
@@ -228,6 +237,7 @@ fn build(shell: &Shell) -> Panel {
         clips_loaded: Cell::new(false),
         clipboard: RefCell::default(),
         images: RefCell::default(),
+        icons: RefCell::default(),
         math: RefCell::default(),
         math_timer: RefCell::default(),
         math_gen: Cell::new(0),
@@ -235,6 +245,13 @@ fn build(shell: &Shell) -> Panel {
         scripts: RefCell::default(),
         songrec: RefCell::default(),
         keep_query: Cell::new(false),
+    });
+    // Another icon theme: the cached icons are the old one's.
+    let weak = Rc::downgrade(&state);
+    gtk::IconTheme::for_display(&state.list.display()).connect_changed(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.icons.borrow_mut().clear();
+        }
     });
     CURRENT.with(|c| c.replace(Rc::downgrade(&state)));
 
@@ -342,16 +359,38 @@ impl State {
         self.render(0);
     }
 
+    fn query(&self, text: &str) -> Vec<Item> {
+        let apps = self.apps.borrow();
+        let clips = self.clips.borrow();
+        let math = self.math.borrow();
+        let scripts = self.scripts.borrow();
+        let src = search::Sources { apps: &apps, clips: &clips, emojis: &self.emojis, math: &math, scripts: &scripts };
+        search::query(text, &src)
+    }
+
+    /// A new math result is one row: the list around it, and its icons, stay.
+    fn render_math(self: &Rc<Self>) {
+        let text = self.text();
+        let items = self.query(&text);
+        let math = |items: &[Item]| items.iter().position(|i| i.kind == MATH_KIND);
+        let at = math(&items).filter(|at| *at < MAX_ROWS);
+        let same = at.is_some() && at == math(&self.items.borrow()) && items.len() == self.items.borrow().len();
+        let Some(at) = at.filter(|_| same) else { return self.render(self.selected()) };
+        let selected = self.selected();
+        // A row not built yet is built from the new items when its turn comes.
+        if let Some(old) = self.list.row_at_index(at as i32) {
+            let highlight = search::clean_any_prefix(&text).to_owned();
+            let row = self.row(&items[at], &highlight, &hex(&self.probe.color()));
+            self.list.remove(&old);
+            self.list.insert(&row, at as i32);
+        }
+        self.items.replace(items);
+        self.select(selected);
+    }
+
     fn render(self: &Rc<Self>, select: usize) {
         let text = self.text();
-        let items = {
-            let apps = self.apps.borrow();
-            let clips = self.clips.borrow();
-            let math = self.math.borrow();
-            let scripts = self.scripts.borrow();
-            let src = search::Sources { apps: &apps, clips: &clips, emojis: &self.emojis, math: &math, scripts: &scripts };
-            search::query(&text, &src)
-        };
+        let items = self.query(&text);
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
@@ -374,18 +413,25 @@ impl State {
         self.select(select);
     }
 
-    /// Appends the rows from `next` on, a batch per frame, starting after the frame
-    /// that shows the first ones.
+    /// Appends the rows from `next` on, a batch per frame, once typing has paused:
+    /// a hundred rows cost tens of milliseconds to style and lay out, which while
+    /// the pill is still growing, or the next letter is on its way, shows as a
+    /// stutter. Another render in the meantime drops them.
     fn append_later(self: &Rc<Self>, generation: u64, next: usize, highlight: String, color: String) {
         let weak = Rc::downgrade(self);
-        let (next, first_frame) = (Cell::new(next), Cell::new(true));
+        glib::timeout_add_local_once(APPEND_DELAY, move || {
+            let Some(s) = weak.upgrade().filter(|s| s.render_gen.get() == generation) else { return };
+            s.append_rows(generation, next, highlight, color);
+        });
+    }
+
+    fn append_rows(self: &Rc<Self>, generation: u64, next: usize, highlight: String, color: String) {
+        let weak = Rc::downgrade(self);
+        let next = Cell::new(next);
         self.list.add_tick_callback(move |_, _| {
             let Some(s) = weak.upgrade() else { return glib::ControlFlow::Break };
             if s.render_gen.get() != generation {
                 return glib::ControlFlow::Break;
-            }
-            if first_frame.replace(false) {
-                return glib::ControlFlow::Continue;
             }
             let items = s.items.borrow();
             let total = items.len().min(MAX_ROWS);
@@ -404,7 +450,12 @@ impl State {
         match &item.icon {
             Icon::None => {}
             Icon::System(gicon) => {
-                body.append(&gtk::Image::builder().gicon(gicon).pixel_size(35).css_classes(["ov-item-icon"]).build())
+                let image = gtk::Image::builder().pixel_size(ICON_SIZE).css_classes(["ov-item-icon"]).build();
+                match self.app_icon(gicon) {
+                    Some(paintable) => image.set_paintable(Some(&paintable)),
+                    None => image.set_from_gicon(gicon),
+                }
+                body.append(&image)
             }
             Icon::Material(name) => {
                 let l = util::icon(name);
@@ -469,6 +520,21 @@ impl State {
             body.append(&actions);
         }
         gtk::ListBoxRow::builder().css_classes(["ov-item"]).focusable(false).child(&body).build()
+    }
+
+    fn app_icon(&self, gicon: &gio::Icon) -> Option<gtk::IconPaintable> {
+        let scale = self.list.scale_factor();
+        let key = format!("{}@{scale}", IconExt::to_string(gicon)?);
+        let mut icons = self.icons.borrow_mut();
+        if let Some(icon) = icons.get(&key) {
+            return Some(icon.clone());
+        }
+        let theme = gtk::IconTheme::for_display(&self.list.display());
+        // Preload: decoded on a thread, not in the frame that first shows the row.
+        let icon =
+            theme.lookup_by_gicon(gicon, ICON_SIZE, scale, gtk::TextDirection::None, gtk::IconLookupFlags::PRELOAD);
+        icons.insert(key, icon.clone());
+        Some(icon)
     }
 
     fn clip_image(self: &Rc<Self>, line: &str) -> gtk::Picture {
@@ -723,7 +789,7 @@ impl State {
                 let result = out.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
                 if *s.math.borrow() != result {
                     s.math.replace(result);
-                    s.render(s.selected());
+                    s.render_math();
                 }
             });
         });

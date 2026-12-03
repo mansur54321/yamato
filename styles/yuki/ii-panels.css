@@ -4,10 +4,6 @@
 
 /* ---- right sidebar ------------------------------------------------------ */
 
-.sbr-toggles {
-  padding: 0;
-}
-
 .sbr-toggle {
   border-radius: 13px;
   background: rgba(168, 210, 242, 0.05);
@@ -27,6 +23,65 @@
 
 .sbr-toggle.expanded.alt.on {
   color: var(--fg);
+}
+
+.sbr-toggle.on:hover {
+  background: rgba(168, 210, 242, 0.19);
+}
+
+.sbr-header-button {
+  border-radius: var(--radius-small);
+}
+
+/* Timer: tabs and buttons as lit tiles, not an underline and filled pills. */
+.sbr-subtab {
+  border-radius: var(--radius-small);
+  border-bottom: none;
+}
+
+.sbr-timer-button {
+  border-radius: 13px;
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.sbr-timer-button.running {
+  background: rgba(168, 210, 242, 0.05);
+  color: var(--fg);
+  box-shadow: none;
+}
+
+.sbr-timer-button.reset {
+  background: rgba(236, 106, 94, 0.14);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px rgba(236, 106, 94, 0.4);
+}
+
+/* ---- tab bars (cheatsheet, left sidebar) -------------------------------- */
+
+.ii-toolbar {
+  border-radius: 13px;
+  background: rgba(168, 210, 242, 0.05);
+}
+
+.ii-tab,
+.keys-tabs .ii-tab {
+  border-radius: 9px;
+}
+
+.ii-tab.current {
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.keys-tabs {
+  border-radius: 13px;
+}
+
+.keys-close {
+  border-radius: var(--radius-small);
 }
 
 .sbr-toggle.expanded.alt.on .sbr-toggle-icon {
@@ -116,14 +171,20 @@
   border-radius: 8px;
 }
 
-/* The toolbar floats over thumbnails and their names: dense glass. */
+/* The toolbar floats over thumbnails and their names: nothing shows through. */
 .wps-toolbar {
-  background: rgba(8, 13, 25, 0.92);
+  border-radius: 13px;
+  background: rgb(10, 16, 30);
   box-shadow: var(--glass);
+}
+
+.wps-tool {
+  border-radius: 9px;
 }
 
 .wps-search,
 .wps-address-entry {
+  border-radius: var(--radius-small);
   background: rgba(2, 6, 16, 0.4);
 }
 
@@ -153,10 +214,15 @@
 .ov-ws.bl { border-bottom-left-radius: 13px; }
 .ov-ws.br { border-bottom-right-radius: 13px; }
 
-/* The workspace the arrows picked: lit glass; the ring stays on the active one. */
+/* The workspace the arrows picked, where Enter goes: lit glass and a lit number;
+   the thin ring stays on the active one. */
 .ov-ws.selected {
-  background: var(--glow);
-  box-shadow: inset 0 0 0 1px var(--glow-line);
+  background: rgba(168, 210, 242, 0.2);
+  box-shadow: none;
+}
+
+.ov-ws.selected .ov-num {
+  color: var(--accent);
 }
 
 .ov-num {

@@ -294,8 +294,8 @@ colormark {
   background: var(--hover);
 }
 
-.agenda-events.stale,
-.agenda-tasks.stale {
+.agenda-events.stale > *:not(.section-title),
+.agenda-tasks.stale > *:not(.section-title) {
   opacity: 0.55;
 }
 

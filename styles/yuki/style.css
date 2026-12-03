@@ -3,9 +3,9 @@
 
 window {
   --fg: #eaf1f8;
-  --fg-dim: rgba(220, 231, 243, 0.7);
-  --bar-bg: rgba(8, 13, 25, 0.46);
-  --card-bg: rgba(10, 16, 30, 0.64);
+  --fg-dim: rgba(220, 231, 243, 0.76);
+  --bar-bg: rgba(8, 13, 25, 0.6);
+  --card-bg: rgba(10, 16, 30, 0.74);
   --line: rgba(186, 216, 246, 0.12);
   --hover: rgba(168, 210, 242, 0.09);
   --accent: #a8d2f2;
@@ -90,6 +90,28 @@ text {
   transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 
+/* "More this way" in a list: a soft shade. base.css paints it in the card's own
+   colour, which over the card doubles the dark into a band with hard ends. */
+scrolledwindow > undershoot.top {
+  background: linear-gradient(to bottom, rgba(2, 6, 16, 0.34), transparent 18px);
+  box-shadow: none;
+}
+
+scrolledwindow > undershoot.bottom {
+  background: linear-gradient(to top, rgba(2, 6, 16, 0.34), transparent 18px);
+  box-shadow: none;
+}
+
+/* The slider is not the brightest thing in a list until it is used. */
+scrollbar slider {
+  background: rgba(220, 231, 243, 0.26);
+}
+
+scrollbar slider:hover,
+scrollbar slider:active {
+  background: var(--fg-dim);
+}
+
 /* ---- lit glass: what is selected or on ---------------------------------- */
 
 /* A short ice bar on the left instead of an inset line, which follows the
@@ -108,6 +130,36 @@ text {
 .session-action.selected {
   background: var(--glow);
   box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.toggle.on:hover {
+  background: rgba(168, 210, 242, 0.19);
+}
+
+/* The calendar: today is lit, the picked day is ringed. */
+calday.agenda-today {
+  background: var(--glow);
+  box-shadow: none;
+  color: var(--accent);
+}
+
+calday.selected,
+.agenda-grid:focus-within calday.selected {
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+/* Lines that follow rounded corners read as brackets: straight bars instead. */
+.tray-item.urgent {
+  background-image: linear-gradient(var(--urgent), var(--urgent));
+  background-size: 60% 2px;
+  background-position: bottom center;
+  background-repeat: no-repeat;
+  box-shadow: none;
+}
+
+popover.tray-menu modelbutton:selected {
+  background-color: var(--glow);
+  box-shadow: none;
 }
 
 .session-action.armed {
@@ -186,7 +238,8 @@ text {
 
 /* Tiles that are off still read as tiles. */
 .qt,
-.qs-profile {
+.qs-profile,
+.session-action {
   background: rgba(168, 210, 242, 0.04);
 }
 

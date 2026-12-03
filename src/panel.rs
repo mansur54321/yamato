@@ -310,18 +310,29 @@ impl Panel {
             inner.window.set_monitor(Some(monitor));
         }
         let top = matches!(inner.placement, Placement::TopLeft | Placement::TopCenter | Placement::TopRight);
-        let left = inner.under.get().zip(monitor).filter(|_| top).map(|(x, monitor)| {
-            let width = inner.window.measure(gtk::Orientation::Horizontal, -1).1;
-            let left = (x - f64::from(width) / 2.0).round() as i32;
-            left.clamp(0, (monitor.geometry().width() - width).max(0))
+        // Centred under the point, and anchored to the screen edge on the point's
+        // side: a panel that turns out wider than it measures now (its content is
+        // filled on open) grows towards the middle, not off the screen.
+        let place = inner.under.get().zip(monitor).filter(|_| top).map(|(x, monitor)| {
+            let screen = monitor.geometry().width();
+            let half = f64::from(inner.window.measure(gtk::Orientation::Horizontal, -1).1) / 2.0;
+            let left = x <= f64::from(screen) / 2.0;
+            let gap = if left { x - half } else { f64::from(screen) - x - half };
+            (left, (gap.round() as i32).max(0))
         });
         // Only a panel this has moved goes back to its corner: some place themselves.
-        if left.is_some() || inner.moved.get() {
+        if place.is_some() || inner.moved.get() {
             let anchors = inner.placement.anchors();
-            inner.window.set_anchor(Edge::Left, left.is_some() || anchors.contains(&Edge::Left));
-            inner.window.set_anchor(Edge::Right, left.is_none() && anchors.contains(&Edge::Right));
-            inner.window.set_margin(Edge::Left, left.unwrap_or(0));
-            inner.moved.set(left.is_some());
+            let (left, right) = match place {
+                Some((left, _)) => (left, !left),
+                None => (anchors.contains(&Edge::Left), anchors.contains(&Edge::Right)),
+            };
+            inner.window.set_anchor(Edge::Left, left);
+            inner.window.set_anchor(Edge::Right, right);
+            let gap = place.map_or(0, |(_, gap)| gap);
+            inner.window.set_margin(Edge::Left, if left { gap } else { 0 });
+            inner.window.set_margin(Edge::Right, if right { gap } else { 0 });
+            inner.moved.set(place.is_some());
         }
         inner.window.present();
         inner.opened.emit(&());

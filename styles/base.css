@@ -41,6 +41,11 @@ selection {
   color: var(--accent-fg);
 }
 
+/* `all: unset` left a placeholder in the colour of typed text. */
+placeholder {
+  color: var(--fg-dim);
+}
+
 scrollbar slider {
   min-width: 3px;
   min-height: 3px;
@@ -101,6 +106,16 @@ tooltip {
 
 .bar button:hover {
   background: var(--hover);
+}
+
+/* Modules that are not buttons and still open a panel. */
+.bar .module.resources:hover,
+.bar .module.volume:hover,
+.bar .module.media:hover,
+.bar .module.battery:hover,
+.bar .module.style_badge:hover {
+  background: var(--hover);
+  border-radius: 4px;
 }
 
 .dim {

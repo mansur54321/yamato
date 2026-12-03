@@ -19,6 +19,7 @@ use gtk::{gdk, glib, prelude::*};
 use crate::app::Shell;
 use crate::util;
 pub use icon::{Icon, IconState};
+pub use markup::plain as plain_text;
 pub use service::{Body, Event, Notification, Notifications};
 
 pub fn init(shell: &Shell) {

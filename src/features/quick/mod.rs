@@ -298,11 +298,13 @@ impl View {
         if !b.present {
             self.battery.set_label("On AC power");
             self.battery_sub.set_label("");
+            self.battery_sub.set_visible(false);
             return;
         }
         self.battery.set_label(&format!("{} {:.0}%", power::BATTERY_GLYPH, b.percent));
         let rate = if b.rate > 0.1 { format!(" · {:.1} W", b.rate) } else { String::new() };
         self.battery_sub.set_label(&format!("{}{rate}", b.eta()));
+        self.battery_sub.set_visible(true);
     }
 }
 

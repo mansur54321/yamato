@@ -104,7 +104,7 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     for tag in ["CPU", "RAM", "SWP"] {
         let pair = gtk::Box::builder().css_classes(["res-pair"]).build();
         pair.append(&gtk::Label::builder().label(tag).css_classes(["res-tag", "dim"]).build());
-        let value = gtk::Label::builder().css_classes(["res-value", "pixel"]).build();
+        let value = gtk::Label::builder().css_classes(["res-value", "pixel"]).xalign(0.0).build();
         pair.append(&value);
         root.append(&pair);
         values.push((pair, value));

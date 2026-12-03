@@ -320,7 +320,10 @@ fn brief_item(n: &Notification, multiple: bool) -> gtk::Label {
 fn plain(body: &Body) -> String {
     match body {
         Body::Plain(t) => t.clone(),
-        Body::Markup(m) => pango::parse_markup(m, '\0').map(|(_, t, _)| t.to_string()).unwrap_or_else(|_| m.clone()),
+        // Markup Pango refuses (an <a> with attributes it does not know) still loses its tags.
+        Body::Markup(m) => pango::parse_markup(m, '\0')
+            .map(|(_, t, _)| t.to_string())
+            .unwrap_or_else(|_| crate::features::notifications::plain_text(m)),
     }
 }
 

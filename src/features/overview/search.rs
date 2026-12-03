@@ -163,9 +163,14 @@ pub fn math_expression(query: &str) -> &str {
     clean_prefix(query, MATH)
 }
 
-/// Whether the query is answered from sources that need the math result.
+/// Whether the query is answered from sources that need the math result: one that
+/// asks for it (`=`) or has a number in it. ii calculates every query, and qalc
+/// answers plain words with nonsense ("kitt" is "0 t²").
 pub fn wants_math(query: &str) -> bool {
-    !query.is_empty() && !query.starts_with(CLIPBOARD) && !query.starts_with(EMOJIS)
+    !query.is_empty()
+        && !query.starts_with(CLIPBOARD)
+        && !query.starts_with(EMOJIS)
+        && (query.starts_with(MATH) || query.bytes().any(|b| b.is_ascii_digit()))
 }
 
 pub fn is_image(line: &str) -> bool {
@@ -282,7 +287,7 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     if !starts_shell {
         out.push(command);
     }
-    if !starts_number && !starts_math {
+    if !starts_number && !starts_math && wants_math(query) {
         out.push(math);
     }
     if !starts_web {
@@ -376,9 +381,10 @@ mod tests {
         let s = src(&[], &[]);
         assert_eq!(kinds(&query("2+2", &s)), ["Math result", "Command", "Web search"]);
         assert_eq!(kinds(&query("=2+2", &s)), ["Math result", "Command", "Web search"]);
-        assert_eq!(kinds(&query("$ls", &s)), ["Command", "Math result", "Web search"]);
-        assert_eq!(kinds(&query("?rust", &s)), ["Web search", "Command", "Math result"]);
-        assert_eq!(kinds(&query("hello", &s)), ["Command", "Math result", "Web search"]);
+        assert_eq!(kinds(&query("$ls", &s)), ["Command", "Web search"]);
+        assert_eq!(kinds(&query("?rust", &s)), ["Web search", "Command"]);
+        assert_eq!(kinds(&query("hello", &s)), ["Command", "Web search"]);
+        assert_eq!(kinds(&query("tax 15%", &s)), ["Command", "Math result", "Web search"]);
         assert!(query("", &s).is_empty());
     }
 

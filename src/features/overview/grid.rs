@@ -61,13 +61,17 @@ impl HMonitor {
     }
 }
 
+/// A special workspace has no id in Hyprland 0.57 (see `hypr::id_or_zero`); as 0 it
+/// is none of the numbered ones the grid shows.
 #[derive(Deserialize)]
 struct HRef {
+    #[serde(default, deserialize_with = "hypr::id_or_zero")]
     id: i64,
 }
 
 #[derive(Deserialize)]
 struct HWorkspace {
+    #[serde(default, deserialize_with = "hypr::id_or_zero")]
     id: i64,
     monitor: String,
 }
@@ -690,7 +694,21 @@ fn app_icon(class: &str) -> gio::Icon {
 
 #[cfg(test)]
 mod tests {
-    use super::Key;
+    use super::{HRef, HWorkspace, Key};
+
+    #[test]
+    fn special_workspaces_parse() {
+        // As Hyprland 0.57 lists a special workspace and a window on it.
+        let spaces: Vec<HWorkspace> = serde_json::from_str(
+            r#"[{"address":"1","id":1,"type":"normal","name":"1","monitor":"DP-1"},
+                {"address":"special:yamato","type":"special","name":"special:yamato","monitor":"DP-1"},
+                {"address":"special:x","id":null,"type":"special","name":"special:x","monitor":"DP-1"}]"#,
+        )
+        .unwrap();
+        assert_eq!(spaces.iter().map(|w| w.id).collect::<Vec<_>>(), [1, 0, 0]);
+        let on_special: HRef = serde_json::from_str(r#"{"address":"special:yamato","type":"special","name":"special:yamato"}"#).unwrap();
+        assert_eq!(on_special.id, 0);
+    }
 
     #[test]
     fn window_keys_round_trip() {

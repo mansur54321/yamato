@@ -476,7 +476,10 @@ fn conn_row(conn: &Conn) -> gtk::Box {
     name.set_max_width_chars(36);
     let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     text.append(&name);
-    text.append(&label(&detail.join(" · "), &["net-conn-detail", "dim"]));
+    let detail = label(&detail.join(" · "), &["net-conn-detail", "dim"]);
+    detail.set_ellipsize(pango::EllipsizeMode::End);
+    detail.set_max_width_chars(36);
+    text.append(&detail);
     let row = gtk::Box::builder().css_classes(["net-conn"]).build();
     row.append(&label(kind_glyph(&conn.kind), &["net-conn-glyph"]));
     row.append(&text);

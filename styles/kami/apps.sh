@@ -31,6 +31,12 @@ jdel() {
     rm -f "$tmp"
 }
 
+# One at a time: styles switched in quick succession start `on` and `off` together,
+# and an `off` that reads a half-written save puts back nothing.
+mkdir -p "${saved%/*}"
+exec 9> "$saved.lock"
+flock 9
+
 case ${1:-} in
 on)
     # shellcheck source=apps.env
@@ -75,7 +81,16 @@ off)
             rm -f "$cfg/gtk-$v.0/gtk.css"
         fi
     done
-    for k in "${keys[@]}"; do gsettings set $iface "$k" "$(<"$saved/$k")"; done
+    for k in "${keys[@]}"; do
+        v=$(cat "$saved/$k" 2>/dev/null)
+        # No saved value is no theme to set: an empty icon-theme leaves every app
+        # with "image missing" for an icon.
+        if [[ -z $v || $v == "''" ]]; then
+            gsettings reset $iface "$k"
+        else
+            gsettings set $iface "$k" "$v"
+        fi
+    done
     QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme "$(<"$saved/kde-scheme")" >/dev/null
     kwriteconfig6 --file kdeglobals --group Icons --key Theme "$(<"$saved/kde-icons")"
     [[ -s $saved/opencode-cli ]] && jset "$oc_cli" .theme.name "$(<"$saved/opencode-cli")"
