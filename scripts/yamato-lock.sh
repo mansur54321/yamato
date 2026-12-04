@@ -40,9 +40,12 @@ cfg=$HOME/.config/yamato/current/hyprlock.conf
 [[ -s $cfg ]] || cfg=$HOME/.config/hypr/hyprlock.conf
 lock_vars
 # The styles' labels call yamato-lock-info (styles/lock-extras.conf); the spectrum
-# it shows is kept fresh for as long as the lock is up.
+# it shows is kept fresh for as long as the lock is up. A lock without those
+# labels (the fallback one) gets no cava: on a laptop it would only burn battery.
 export PATH=$HOME/.local/bin:$PATH
-yamato-lock-info cava-run &
-cava=$!
-trap 'kill "$cava" 2>/dev/null' EXIT
+if grep -q 'lock-extras' "$cfg" 2>/dev/null; then
+    yamato-lock-info cava-run &
+    cava=$!
+    trap 'kill "$cava" 2>/dev/null' EXIT
+fi
 hyprlock -c "$cfg"
