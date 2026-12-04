@@ -43,7 +43,7 @@ lock_vars
 # it shows is kept fresh for as long as the lock is up. A lock without those
 # labels (the fallback one) gets no cava: on a laptop it would only burn battery.
 export PATH=$HOME/.local/bin:$PATH
-if grep -q 'lock-extras' "$cfg" 2>/dev/null; then
+if grep -q 'lock-extras\|lock-player' "$cfg" 2>/dev/null; then
     yamato-lock-info cava-run &
     cava=$!
     trap 'kill "$cava" 2>/dev/null' EXIT

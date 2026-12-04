@@ -20,7 +20,11 @@
   color: var(--on-secondary-container);
 }
 
-.ov-entry {
+/* The pill is the frame: no second box around the text inside it. */
+.ov-entry,
+.ov-entry:focus-within {
+  border: none;
+  background: none;
   color: var(--on-layer);
 }
 
