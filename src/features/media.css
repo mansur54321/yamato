@@ -45,7 +45,7 @@ window {
 
 .media-cava {
   min-height: 36px;
-  color: alpha(var(--accent), 0.8);
+  color: color-mix(in srgb, var(--accent) 80%, transparent);
 }
 
 media-seek {

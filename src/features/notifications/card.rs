@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use chrono::{DateTime, Local};
-use gtk::{gio, glib, pango, prelude::*};
+use gtk::{glib, pango, prelude::*};
 
 use super::icon::{Icon, IconState};
 use super::markup;
@@ -30,6 +30,8 @@ struct Inner {
     body: gtk::Label,
     meter: Meter,
     actions: gtk::Box,
+    reply_row: gtk::Box,
+    reply_entry: gtk::Entry,
     chips: RefCell<Vec<(String, String)>>,
     n: RefCell<Rc<Notification>>,
     on_action: Box<dyn Fn(&str)>,
@@ -75,23 +77,48 @@ impl Card {
         app.set_ellipsize(pango::EllipsizeMode::End);
         let time = label(&["notif-time", "dim"]);
         time.set_hexpand(true);
+        let copy = gtk::Button::builder()
+            .label("写")
+            .css_classes(["icon-button", "notif-close"])
+            .tooltip_text("Copy text")
+            .valign(gtk::Align::Center)
+            .build();
+        util::set_pointer(&copy);
         let close = gtk::Button::builder()
             .label("×")
             .css_classes(["icon-button", "notif-close"])
             .tooltip_text("Close")
             .valign(gtk::Align::Center)
             .build();
+        util::set_pointer(&close);
         let header = gtk::Box::builder().css_classes(["notif-header"]).build();
         header.append(&app);
         header.append(&time);
+        header.append(&copy);
         header.append(&close);
 
         let summary = wrapped(&["notif-summary"], 2);
-        let body = wrapped(&["notif-body"], if kind == Kind::Popup { 4 } else { 3 });
+        let default_lines = if kind == Kind::Popup { 4 } else { 3 };
+        let body = wrapped(&["notif-body"], default_lines);
         body.connect_activate_link(|_, uri| {
             open_link(uri);
             glib::Propagation::Stop
         });
+        // Clicking the body in the notification centre toggles full-text expansion.
+        if kind == Kind::Row {
+            let expanded = std::cell::Cell::new(false);
+            let click_body = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+            let b_weak = body.downgrade();
+            click_body.connect_released(move |_, _, _, _| {
+                if let Some(lbl) = b_weak.upgrade() {
+                    let full = !expanded.get();
+                    expanded.set(full);
+                    lbl.set_lines(if full { -1 } else { default_lines });
+                    lbl.set_ellipsize(if full { pango::EllipsizeMode::None } else { pango::EllipsizeMode::End });
+                }
+            });
+            body.add_controller(click_body);
+        }
         let meter = Meter::new();
         meter.add_css_class("notif-meter");
         meter.set_hexpand(true);
@@ -113,15 +140,34 @@ impl Card {
             .homogeneous(true)
             .visible(false)
             .build();
+        let reply_entry = gtk::Entry::builder()
+            .placeholder_text("Reply…")
+            .hexpand(true)
+            .css_classes(["set-entry", "notif-reply-entry"])
+            .build();
+        let reply_send = gtk::Button::builder()
+            .label("↵")
+            .tooltip_text("Send reply")
+            .css_classes(["chip", "notif-reply-send"])
+            .build();
+        util::set_pointer(&reply_send);
+        let reply_row = gtk::Box::builder()
+            .css_classes(["notif-reply-row"])
+            .visible(false)
+            .build();
+        reply_row.append(&reply_entry);
+        reply_row.append(&reply_send);
+
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes([if kind == Kind::Popup { "notif-card" } else { "notif-entry" }])
             .build();
         root.append(&main);
         root.append(&actions);
+        root.append(&reply_row);
 
-        let (service, id) = (service.clone(), n.id);
-        close.connect_clicked(move |_| service.dismiss(id));
+        let (svc_close, id) = (service.clone(), n.id);
+        close.connect_clicked(move |_| svc_close.dismiss(id));
 
         let card = Card(Rc::new(Inner {
             root,
@@ -133,16 +179,57 @@ impl Card {
             body,
             meter,
             actions,
+            reply_row,
+            reply_entry: reply_entry.clone(),
             chips: RefCell::default(),
             n: RefCell::new(n.clone()),
             on_action: Box::new(on_action),
         }));
+        let send_reply = {
+            let (svc, c_weak) = (service.clone(), Rc::downgrade(&card.0));
+            Rc::new(move || {
+                let Some(inner) = c_weak.upgrade() else { return };
+                let text = inner.reply_entry.text();
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                let id = inner.n.borrow().id;
+                inner.reply_entry.set_text("");
+                svc.reply(id, trimmed);
+            })
+        };
+        let s1 = send_reply.clone();
+        reply_entry.connect_activate(move |_| s1());
+        reply_send.connect_clicked(move |_| send_reply());
+        let c_weak = Rc::downgrade(&card.0);
+        copy.connect_clicked(move |btn| {
+            let Some(inner) = c_weak.upgrade() else { return };
+            let n = inner.n.borrow();
+            let body = match &n.body {
+                Body::Markup(m) => glib::markup_escape_text(m).to_string(),
+                Body::Plain(t) => t.clone(),
+            };
+            let plain = if body.is_empty() { n.summary.clone() } else { format!("{}\n{body}", n.summary) };
+            util::spawn_argv(&["wl-copy", "--", plain.trim()]);
+            btn.set_label("✓");
+            let b = btn.downgrade();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+                if let Some(b) = b.upgrade() {
+                    b.set_label("写");
+                }
+            });
+        });
         card.show(n);
         card
     }
 
     pub fn root(&self) -> &gtk::Box {
         &self.0.root
+    }
+
+    pub fn reply_entry(&self) -> &gtk::Entry {
+        &self.0.reply_entry
     }
 
     pub fn notification(&self) -> Rc<Notification> {
@@ -219,11 +306,18 @@ impl Card {
         }
     }
 
-    /// "default" is what a click on the card does, so it gets no button.
+    /// "default" is what a click on the card does, and "inline-reply" gets the
+    /// inline text box; the rest become action chips.
     fn show_chips(&self, actions: &[(String, String)]) {
+        let reply_label = actions.iter().find(|(k, _)| k == "inline-reply").map(|(_, l)| l.as_str());
+        self.0.reply_row.set_visible(reply_label.is_some());
+        if let Some(lbl) = reply_label {
+            let ph = if lbl.is_empty() { "Reply…" } else { lbl };
+            self.0.reply_entry.set_placeholder_text(Some(ph));
+        }
         let wanted: Vec<(String, String)> = actions
             .iter()
-            .filter(|(key, _)| key != "default")
+            .filter(|(key, _)| key != "default" && key != "inline-reply")
             .take(MAX_CHIPS)
             .cloned()
             .collect();
@@ -267,18 +361,9 @@ fn wrapped(classes: &[&str], lines: i32) -> gtk::Label {
     label
 }
 
-/// Opens a link from a notification body. Tests run against the user's session,
-/// so there it is only logged.
+/// Opens a link from a notification body in its own app.slice scope.
 fn open_link(uri: &str) {
-    if util::is_test() {
-        log::info!("test mode: would open {uri}");
-        return;
-    }
-    gtk::UriLauncher::new(uri).launch(None::<&gtk::Window>, None::<&gio::Cancellable>, |result| {
-        if let Err(e) = result {
-            log::warn!("cannot open a notification link: {e}");
-        }
-    });
+    util::open_uri(uri);
 }
 
 /// The kanji shown when a notification brings no icon, from its category.

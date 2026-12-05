@@ -71,12 +71,22 @@ pub fn indicator(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         .tooltip_text("Notifications")
         .build();
     shell.anchor_panel(center::NAME, &button);
+    util::set_pointer(&button);
     let clicked = shell.clone();
     util::on_press(&button, move || {
         if let Err(e) = clicked.toggle_panel(center::NAME) {
             log::warn!("{e}");
         }
     });
+    // Right click toggles Do Not Disturb right from the bar.
+    let rclick = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    let s_dnd = shell.clone();
+    rclick.connect_pressed(move |_, _, _, _| {
+        let next = !s_dnd.dnd();
+        s_dnd.set_dnd(next);
+        s_dnd.osd().show("静", if next { "DND on" } else { "DND off" }, None);
+    });
+    button.add_controller(rclick);
 
     let update: Rc<dyn Fn() -> glib::ControlFlow> = {
         let (shell, service) = (shell.clone(), Rc::downgrade(&service));

@@ -121,12 +121,9 @@ fn save(service: &Notifications) {
     let mut kept = HashSet::new();
     let saved: Vec<Saved> = service.history().iter().map(|n| to_saved(n, &dir, &mut kept)).collect();
     let path = file();
-    let result = serde_json::to_vec(&saved).map_err(std::io::Error::other).and_then(|json| {
-        let tmp = path.with_extension("json.tmp");
-        std::fs::create_dir_all(util::state_dir())?;
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &path)
-    });
+    let result = serde_json::to_vec(&saved)
+        .map_err(std::io::Error::other)
+        .and_then(|json| util::write_atomic(&path, &json));
     if let Err(e) = result {
         log::warn!("notifications: saving {}: {e}", path.display());
     }
@@ -149,8 +146,7 @@ fn to_saved(n: &Notification, dir: &Path, kept: &mut HashSet<PathBuf>) -> Saved 
         IconState::Ready(Some(Icon::Name(name))) => Some(name.clone()),
         IconState::Ready(Some(Icon::Texture(texture))) => {
             let path = dir.join(format!("{:016x}.png", key(n)));
-            let written = path.exists()
-                || std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, texture.save_to_png_bytes())).is_ok();
+            let written = path.exists() || util::write_atomic(&path, &texture.save_to_png_bytes()).is_ok();
             written.then(|| {
                 kept.insert(path.clone());
                 path.to_string_lossy().into_owned()
@@ -175,9 +171,9 @@ fn to_saved(n: &Notification, dir: &Path, kept: &mut HashSet<PathBuf>) -> Saved 
     }
 }
 
-/// Names an entry's picture by what survives a restore, so it is written once.
+/// Names an entry's picture by what survives a restore, plus id to prevent burst collisions.
 fn key(n: &Notification) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (n.time.timestamp_millis(), &n.app_name, &n.summary).hash(&mut h);
+    (n.time.timestamp_millis(), n.id, &n.app_name, &n.summary).hash(&mut h);
     h.finish()
 }

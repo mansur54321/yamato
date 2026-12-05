@@ -182,6 +182,30 @@ impl PopupStack {
         }
     }
 
+    /// Sets an interactive horizontal swipe offset (fraction of card width, 0..1+).
+    fn set_drag(&self, widget: &impl IsA<gtk::Widget>, x: f64) {
+        let target = widget.upcast_ref::<gtk::Widget>();
+        if let Some(item) = self.imp().items.borrow().iter().find(|i| !i.leaving && i.widget == *target) {
+            item.x.jump(x.clamp(-0.08, 1.25));
+        }
+    }
+
+    /// Ends a horizontal swipe: returns `true` when pulled past the dismiss threshold,
+    /// otherwise springs the card smoothly back to 0.
+    fn release_drag(&self, widget: &impl IsA<gtk::Widget>) -> bool {
+        let target = widget.upcast_ref::<gtk::Widget>();
+        let items = self.imp().items.borrow();
+        let Some(item) = items.iter().find(|i| !i.leaving && i.widget == *target) else {
+            return false;
+        };
+        if item.x.value() >= 0.35 {
+            true
+        } else {
+            item.x.animate_to(0.0);
+            false
+        }
+    }
+
     /// Slides `widget` out and drops it; `done` runs once it is gone.
     fn remove(&self, widget: &impl IsA<gtk::Widget>, done: impl FnOnce() + 'static) {
         let widget = widget.upcast_ref::<gtk::Widget>();
@@ -402,9 +426,52 @@ impl Popups {
 
     fn connect_pointer(self: &Rc<Self>, popup: &Rc<Popup>) {
         let root = popup.card.root();
+        let swiped = Rc::new(Cell::new(false));
+        let drag = gtk::GestureDrag::builder().button(gdk::BUTTON_PRIMARY).build();
+        let (popups_d, weak_d, swiped_u) = (Rc::downgrade(self), Rc::downgrade(popup), swiped.clone());
+        drag.connect_drag_update(move |_, dx, _| {
+            if dx.abs() < 6.0 && !swiped_u.get() {
+                return;
+            }
+            swiped_u.set(true);
+            if let (Some(popups), Some(popup)) = (popups_d.upgrade(), weak_d.upgrade()) {
+                let w = f64::from(popup.card.root().width().max(200));
+                if let Some((_, stack)) = popups.window.get() {
+                    stack.set_drag(popup.card.root(), (dx / w).max(-0.06));
+                }
+            }
+        });
+        let (popups_e, weak_e, swiped_e) = (Rc::downgrade(self), Rc::downgrade(popup), swiped.clone());
+        drag.connect_drag_end(move |_, _, _| {
+            if !swiped_e.get() {
+                return;
+            }
+            if let (Some(popups), Some(popup)) = (popups_e.upgrade(), weak_e.upgrade())
+                && let Some((_, stack)) = popups.window.get()
+                && stack.release_drag(popup.card.root())
+            {
+                popups.retire(&popup);
+            }
+            let flag = swiped_e.clone();
+            glib::idle_add_local_once(move || flag.set(false));
+        });
+        let (popups_c, weak_c, swiped_c) = (Rc::downgrade(self), Rc::downgrade(popup), swiped.clone());
+        drag.connect_cancel(move |_, _| {
+            if swiped_c.replace(false)
+                && let (Some(popups), Some(popup)) = (popups_c.upgrade(), weak_c.upgrade())
+                && let Some((_, stack)) = popups.window.get()
+            {
+                stack.release_drag(popup.card.root());
+            }
+        });
+        root.add_controller(drag);
+
         let click = gtk::GestureClick::builder().button(0).build();
-        let (popups, weak) = (Rc::downgrade(self), Rc::downgrade(popup));
+        let (popups, weak, swiped_k) = (Rc::downgrade(self), Rc::downgrade(popup), swiped);
         click.connect_released(move |gesture, _, x, y| {
+            if swiped_k.get() {
+                return;
+            }
             if let (Some(popups), Some(popup)) = (popups.upgrade(), weak.upgrade()) {
                 popups.clicked(&popup, gesture.current_button(), x, y);
             }
@@ -424,25 +491,56 @@ impl Popups {
                 popups.resume(&popup);
             }
         });
+        // Inline reply inside a toast: grant on-demand keyboard focus while the
+        // entry is active and hold the auto-dismiss timer so typing is never cut off.
+        let entry = popup.card.reply_entry();
+        let entry_click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let (popups_rc, weak_rc) = (Rc::downgrade(self), Rc::downgrade(popup));
+        entry_click.connect_pressed(move |_, _, _, _| {
+            if let (Some(popups), Some(popup)) = (popups_rc.upgrade(), weak_rc.upgrade()) {
+                popup.pause();
+                if let Some((win, _)) = popups.window.get() {
+                    win.set_keyboard_mode(KeyboardMode::OnDemand);
+                }
+            }
+        });
+        entry.add_controller(entry_click);
+        let focus = gtk::EventControllerFocus::new();
+        let (popups_fl, weak_fl) = (Rc::downgrade(self), Rc::downgrade(popup));
+        focus.connect_leave(move |_| {
+            if let (Some(popups), Some(popup)) = (popups_fl.upgrade(), weak_fl.upgrade()) {
+                if let Some((win, _)) = popups.window.get() {
+                    win.set_keyboard_mode(KeyboardMode::None);
+                }
+                popups.resume(&popup);
+            }
+        });
+        entry.add_controller(focus);
         root.add_controller(motion);
     }
 
-    /// Primary runs the default action (or dismisses), middle dismisses. Buttons
-    /// handle their own clicks; links claim theirs, so they never get here.
-    fn clicked(self: &Rc<Self>, popup: &Popup, button: u32, x: f64, y: f64) {
+    /// Primary runs the default action (or retires the popup into history), while
+    /// middle / secondary dismisses it from history. Buttons, entries and links claim their own.
+    fn clicked(self: &Rc<Self>, popup: &Rc<Popup>, button: u32, x: f64, y: f64) {
         let on_control = popup
             .card
             .root()
             .pick(x, y, gtk::PickFlags::DEFAULT)
-            .and_then(|w| w.ancestor(gtk::Button::static_type()))
-            .is_some();
+            .is_some_and(|w| {
+                w.ancestor(gtk::Button::static_type()).is_some()
+                    || w.ancestor(gtk::Entry::static_type()).is_some()
+                    || w.is::<gtk::Entry>()
+            });
         match button {
-            gdk::BUTTON_MIDDLE => self.service.dismiss(popup.id),
+            gdk::BUTTON_MIDDLE | gdk::BUTTON_SECONDARY => self.service.dismiss(popup.id),
             gdk::BUTTON_PRIMARY if !on_control => {
                 if popup.card.notification().has_default() {
                     self.act(popup.id, "default");
                 } else {
-                    self.service.dismiss(popup.id);
+                    self.retire(popup);
                 }
             }
             _ => {}

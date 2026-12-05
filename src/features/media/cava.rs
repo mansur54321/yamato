@@ -29,8 +29,8 @@ mono_option = average
 
 pub struct Cava {
     area: gtk::DrawingArea,
-    levels: Rc<RefCell<[u8; BARS]>>,
-    process: RefCell<Option<gio::Subprocess>>,
+    levels: Rc<RefCell<[f64; BARS]>>,
+    process: Rc<RefCell<Option<gio::Subprocess>>>,
     /// Bumped at each start, so a reader left from the last run stops drawing.
     run: Rc<Cell<u64>>,
 }
@@ -42,21 +42,37 @@ impl Cava {
             .hexpand(true)
             .visible(glib::find_program_in_path("cava").is_some())
             .build();
-        let levels = Rc::new(RefCell::new([0u8; BARS]));
+        let levels = Rc::new(RefCell::new([0.0f64; BARS]));
         let l = levels.clone();
         area.set_draw_func(move |area, cr, w, h| {
             let color = area.color();
-            cr.set_source_rgba(color.red().into(), color.green().into(), color.blue().into(), color.alpha().into());
             let (w, h) = (f64::from(w), f64::from(h));
-            let bar = (w - GAP * (BARS - 1) as f64) / BARS as f64;
+            let bar = ((w - GAP * (BARS - 1) as f64) / BARS as f64).max(1.0);
+            let square = crate::widgets::square_corners();
+            let r = if square { 0.0 } else { (bar / 2.0).min(2.5) };
             for (i, &v) in l.borrow().iter().enumerate() {
                 // A one-pixel floor keeps the strip readable as a line in silence.
-                let height = (f64::from(v) / 255.0 * h).max(1.0);
-                cr.rectangle(i as f64 * (bar + GAP), h - height, bar, height);
+                let norm = (v / 255.0).clamp(0.0, 1.0);
+                let height = (norm * h).max(1.5);
+                let x = i as f64 * (bar + GAP);
+                let y = h - height;
+                let alpha = f64::from(color.alpha()) * (0.38 + 0.62 * norm);
+                cr.set_source_rgba(color.red().into(), color.green().into(), color.blue().into(), alpha);
+                if r > 0.0 && height > r * 2.0 {
+                    let pi = std::f64::consts::PI;
+                    cr.new_sub_path();
+                    cr.arc(x + r, y + r, r, pi, 1.5 * pi);
+                    cr.arc(x + bar - r, y + r, r, 1.5 * pi, 2.0 * pi);
+                    cr.line_to(x + bar, h);
+                    cr.line_to(x, h);
+                    cr.close_path();
+                } else {
+                    cr.rectangle(x, y, bar, height);
+                }
+                let _ = cr.fill();
             }
-            let _ = cr.fill();
         });
-        Rc::new(Cava { area, levels, process: RefCell::new(None), run: Rc::new(Cell::new(0)) })
+        Rc::new(Cava { area, levels, process: Rc::new(RefCell::new(None)), run: Rc::new(Cell::new(0)) })
     }
 
     pub fn widget(&self) -> &gtk::DrawingArea {
@@ -72,7 +88,7 @@ impl Cava {
                 p.force_exit();
             }
             self.run.set(self.run.get() + 1);
-            *self.levels.borrow_mut() = [0; BARS];
+            *self.levels.borrow_mut() = [0.0; BARS];
             self.area.queue_draw();
             return;
         }
@@ -81,7 +97,14 @@ impl Cava {
                 let run = self.run.get() + 1;
                 self.run.set(run);
                 if let Some(out) = p.stdout_pipe() {
-                    read(out, run, self.run.clone(), self.levels.clone(), self.area.downgrade());
+                    read(
+                        out,
+                        run,
+                        self.run.clone(),
+                        self.levels.clone(),
+                        self.process.clone(),
+                        self.area.downgrade(),
+                    );
                 }
                 *self.process.borrow_mut() = Some(p);
             }
@@ -103,8 +126,16 @@ fn spawn() -> Result<gio::Subprocess, glib::Error> {
     )
 }
 
-/// Reads whole frames until cava ends or a newer run takes over.
-fn read(out: gio::InputStream, run: u64, current: Rc<Cell<u64>>, levels: Rc<RefCell<[u8; BARS]>>, area: glib::WeakRef<gtk::DrawingArea>) {
+/// Reads whole frames until cava ends or a newer run takes over; clears `process`
+/// on unexpected exit (e.g. PipeWire restart) so the next `set_running(true)` recovers.
+fn read(
+    out: gio::InputStream,
+    run: u64,
+    current: Rc<Cell<u64>>,
+    levels: Rc<RefCell<[f64; BARS]>>,
+    process: Rc<RefCell<Option<gio::Subprocess>>>,
+    area: glib::WeakRef<gtk::DrawingArea>,
+) {
     glib::spawn_future_local(async move {
         let mut frame = [0u8; BARS];
         loop {
@@ -113,8 +144,17 @@ fn read(out: gio::InputStream, run: u64, current: Rc<Cell<u64>>, levels: Rc<RefC
                 _ => break,
             }
             let Some(area) = area.upgrade().filter(|_| current.get() == run) else { break };
-            *levels.borrow_mut() = frame;
+            // Snappy rise, silky exponential fall so peaks glide smoothly.
+            let mut cur = levels.borrow_mut();
+            for (dst, &raw) in cur.iter_mut().zip(&frame) {
+                let target = f64::from(raw);
+                *dst = if target >= *dst { target } else { (*dst * 0.72).max(target) };
+            }
+            drop(cur);
             area.queue_draw();
+        }
+        if current.get() == run {
+            process.take();
         }
     });
 }

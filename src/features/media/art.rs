@@ -23,6 +23,7 @@ static DECODE_WARNED: AtomicBool = AtomicBool::new(false);
 enum Source {
     File(PathBuf),
     Http(String),
+    Data(Vec<u8>),
 }
 
 fn source(url: &str) -> Option<Source> {
@@ -31,6 +32,16 @@ fn source(url: &str) -> Option<Source> {
     }
     if url.starts_with("https://") || url.starts_with("http://") {
         return Some(Source::Http(url.to_owned()));
+    }
+    if let Some(rest) = url.strip_prefix("data:image/")
+        && let Some((meta, b64)) = rest.split_once(',')
+        && meta.ends_with(";base64")
+        && b64.len() as u64 <= MAX_BYTES * 2
+    {
+        let bytes = glib::base64_decode(b64);
+        if !bytes.is_empty() && bytes.len() as u64 <= MAX_BYTES {
+            return Some(Source::Data(bytes));
+        }
     }
     None
 }
@@ -58,39 +69,101 @@ struct Decoded {
 }
 
 impl Decoded {
+    fn from_pixbuf(pixbuf: &Pixbuf) -> Self {
+        Self {
+            bytes: pixbuf.read_pixel_bytes(),
+            width: pixbuf.width(),
+            height: pixbuf.height(),
+            stride: pixbuf.rowstride() as usize,
+            alpha: pixbuf.has_alpha(),
+        }
+    }
+
     fn texture(self) -> gdk::Texture {
         let format = if self.alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
         gdk::MemoryTexture::new(self.width, self.height, format, &self.bytes, self.stride).into()
     }
 }
 
-/// Loads `url` scaled for a `size` px square and calls `done` on the main thread
-/// (immediately with `None` for unsupported URLs).
-pub fn load(url: &str, size: i32, done: impl FnOnce(Option<gdk::Texture>) + 'static) {
+/// Makes a tiny pre-blurred backdrop (24×24 + 2-pass box blur) off the main thread
+/// so the media card never runs a live 24px GPU Gaussian blur at 30–200 FPS.
+fn make_blurred(pixbuf: &Pixbuf) -> Option<Decoded> {
+    let small = pixbuf.scale_simple(24, 24, gtk::gdk_pixbuf::InterpType::Bilinear)?;
+    let (w, h, stride, alpha) = (
+        small.width() as usize,
+        small.height() as usize,
+        small.rowstride() as usize,
+        small.has_alpha(),
+    );
+    let bpp = if alpha { 4 } else { 3 };
+    let mut buf = small.read_pixel_bytes().to_vec();
+    let mut tmp = buf.clone();
+    for _ in 0..2 {
+        for y in 0..h {
+            for x in 0..w {
+                let mut sum = [0u32; 4];
+                let mut n = 0u32;
+                for dy in -1i32..=1 {
+                    let ny = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                    for dx in -1i32..=1 {
+                        let nx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                        let off = ny * stride + nx * bpp;
+                        for c in 0..bpp {
+                            sum[c] += u32::from(buf[off + c]);
+                        }
+                        n += 1;
+                    }
+                }
+                let out = y * stride + x * bpp;
+                for c in 0..bpp {
+                    tmp[out + c] = (sum[c] / n) as u8;
+                }
+            }
+        }
+        std::mem::swap(&mut buf, &mut tmp);
+    }
+    Some(Decoded {
+        bytes: glib::Bytes::from_owned(buf),
+        width: w as i32,
+        height: h as i32,
+        stride,
+        alpha,
+    })
+}
+
+/// Loads `url` scaled for a `size` px square on GLib's blocking pool and calls
+/// `done` on the main thread with `(sharp, blurred_backdrop)`.
+pub fn load(url: &str, size: i32, done: impl FnOnce(Option<(gdk::Texture, gdk::Texture)>) + 'static) {
     let Some(source) = source(url) else {
         log::debug!("album art: unsupported URL scheme");
         done(None);
         return;
     };
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
-        let _ = tx.send_blocking(decode(source, size));
-    });
     glib::spawn_future_local(async move {
-        let decoded = rx.recv().await.ok().flatten();
-        done(decoded.map(Decoded::texture));
+        let decoded = gtk::gio::spawn_blocking(move || decode(source, size)).await.ok().flatten();
+        done(decoded.map(|(sharp, blur)| (sharp.texture(), blur.texture())));
     });
 }
 
-fn decode(source: Source, size: i32) -> Option<Decoded> {
-    let (path, downloaded) = match source {
-        Source::File(path) => (path, false),
-        Source::Http(url) => (fetch(&url)?, true),
+fn decode(source: Source, size: i32) -> Option<(Decoded, Decoded)> {
+    let pixbuf = match source {
+        Source::Data(raw) => {
+            let stream = gtk::gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(raw));
+            Pixbuf::from_stream_at_scale(&stream, size, size, true, gtk::gio::Cancellable::NONE).ok()?
+        }
+        Source::File(path) => decode_file(&path, size, false)?,
+        Source::Http(url) => decode_file(&fetch(&url)?, size, true)?,
     };
-    let Some((_, width, height)) = Pixbuf::file_info(&path) else {
+    let sharp = Decoded::from_pixbuf(&pixbuf);
+    let blurred = make_blurred(&pixbuf).unwrap_or_else(|| Decoded::from_pixbuf(&pixbuf));
+    Some((sharp, blurred))
+}
+
+fn decode_file(path: &Path, size: i32, downloaded: bool) -> Option<Pixbuf> {
+    let Some((_, width, height)) = Pixbuf::file_info(path) else {
         warn_once(&DECODE_WARNED, "album art: not an image");
         if downloaded {
-            let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(path);
         }
         return None;
     };
@@ -99,7 +172,7 @@ fn decode(source: Source, size: i32) -> Option<Decoded> {
         return None;
     }
     let (w, h) = scaled(width, height, size);
-    let pixbuf = match Pixbuf::from_file_at_scale(&path, w, h, true) {
+    let pixbuf = match Pixbuf::from_file_at_scale(path, w, h, true) {
         Ok(pixbuf) => pixbuf,
         Err(e) => {
             warn_once(&DECODE_WARNED, &format!("album art: {e}"));
@@ -107,13 +180,7 @@ fn decode(source: Source, size: i32) -> Option<Decoded> {
         }
     };
     DECODE_WARNED.store(false, Ordering::Relaxed);
-    Some(Decoded {
-        bytes: pixbuf.read_pixel_bytes(),
-        width: pixbuf.width(),
-        height: pixbuf.height(),
-        stride: pixbuf.rowstride() as usize,
-        alpha: pixbuf.has_alpha(),
-    })
+    Some(pixbuf)
 }
 
 /// Returns the cached file for `url`, downloading it first if needed.
@@ -187,7 +254,7 @@ mod tests {
             Some(Source::File(PathBuf::from("/tmp/a b.png")))
         );
         assert_eq!(source("https://x/y.jpg"), Some(Source::Http("https://x/y.jpg".into())));
-        assert_eq!(source("data:image/png;base64,AAAA"), None);
+        assert_eq!(source("data:image/png;base64,AAAA"), Some(Source::Data(vec![0, 0, 0])));
         assert_eq!(source(""), None);
     }
 

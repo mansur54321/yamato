@@ -294,6 +294,25 @@ impl Notifications {
         }
     }
 
+    /// Sends an inline reply (`NotificationReplied` signal) for messengers that
+    /// advertise the `"inline-reply"` action.
+    pub fn reply(&self, id: u32, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let Some(n) = self.get(id) else { return };
+        if !n.actions.iter().any(|(k, _)| k == "inline-reply") {
+            return;
+        }
+        self.signal("NotificationReplied", (id, text));
+        if !n.resident {
+            self.close(id, Reason::Dismissed);
+        } else if n.unread.replace(false) {
+            self.events.emit(&Event::Read);
+        }
+    }
+
     pub(super) fn set_icon(&self, n: &Rc<Notification>, icon: Option<Icon>) {
         let current = self.get(n.id).is_some_and(|c| Rc::ptr_eq(&c, n));
         if current {

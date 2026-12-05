@@ -63,15 +63,24 @@ mod imp {
             let f = self.preview.get().unwrap_or(self.fraction.get()).clamp(0.0, 1.0) as f32;
             let cy = h / 2.0;
             let line = graphene::Rect::new(INSET, cy - LINE / 2.0, span, LINE);
-            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(line, LINE / 2.0));
+            let square = crate::widgets::square_corners();
+            if !square {
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(line, LINE / 2.0));
+            }
             snapshot.append_color(&track, &line);
             snapshot.append_color(&color, &graphene::Rect::new(INSET, cy - LINE / 2.0, span * f, LINE));
-            snapshot.pop();
+            if !square {
+                snapshot.pop();
+            }
             let r = KNOB + KNOB_GROW * self.grow.get() as f32;
             let knob = graphene::Rect::new(INSET + span * f - r, cy - r, 2.0 * r, 2.0 * r);
-            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(knob, r));
+            if !square {
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(knob, r));
+            }
             snapshot.append_color(&color, &knob);
-            snapshot.pop();
+            if !square {
+                snapshot.pop();
+            }
         }
     }
 }
@@ -109,6 +118,7 @@ impl SeekBar {
     }
 
     fn setup(&self) {
+        crate::util::set_pointer(self);
         self.update_property(&[
             gtk::accessible::Property::ValueMin(0.0),
             gtk::accessible::Property::ValueMax(100.0),
@@ -166,6 +176,29 @@ impl SeekBar {
             }
         ));
         self.add_controller(motion);
+
+        // Wheel over the seek bar nudges the track ±2% per notch.
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let carry = Cell::new(0.0);
+        scroll.connect_scroll(glib::clone!(
+            #[weak(rename_to = bar)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, _, dy| {
+                let (whole, rest) = crate::features::workspaces::notches(carry.get(), dy);
+                carry.set(rest);
+                if whole != 0 {
+                    let next = (bar.imp().fraction.get() - f64::from(whole) * 0.02).clamp(0.0, 1.0);
+                    bar.set_fraction(next);
+                    if let Some(on_seek) = bar.imp().on_seek.borrow().as_ref() {
+                        on_seek(next);
+                    }
+                }
+                glib::Propagation::Stop
+            }
+        ));
+        self.add_controller(scroll);
     }
 
     fn fraction_at(&self, x: f64) -> f64 {

@@ -16,12 +16,13 @@ pub const INTERFACE: &str = "org.freedesktop.Notifications";
 
 /// Only what is really implemented: links in bodies are clickable, the history
 /// keeps notifications after their popup, synchronous tags replace in place.
-const CAPABILITIES: [&str; 7] = [
+const CAPABILITIES: [&str; 8] = [
     "actions",
     "body",
     "body-hyperlinks",
     "body-markup",
     "icon-static",
+    "inline-reply",
     "persistence",
     "x-canonical-private-synchronous",
 ];
@@ -59,6 +60,10 @@ const XML: &str = r#"<node>
     <signal name="ActionInvoked">
       <arg type="u" name="id"/>
       <arg type="s" name="action_key"/>
+    </signal>
+    <signal name="NotificationReplied">
+      <arg type="u" name="id"/>
+      <arg type="s" name="text"/>
     </signal>
   </interface>
 </node>"#;

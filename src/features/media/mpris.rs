@@ -55,6 +55,8 @@ pub struct Player {
     pub can_seek: bool,
     pub can_play: bool,
     pub can_pause: bool,
+    pub shuffle: Option<bool>,
+    pub loop_status: Option<String>,
     owner: String,
     position_us: i64,
     synced_at: i64,
@@ -197,6 +199,8 @@ fn apply(player: &mut Player, props: &glib::Variant, now: i64, stamp: u64) -> bo
             "CanSeek" => player.can_seek = flag(),
             "CanPlay" => player.can_play = flag(),
             "CanPause" => player.can_pause = flag(),
+            "Shuffle" => player.shuffle = value.get::<bool>(),
+            "LoopStatus" => player.loop_status = value.str().map(str::to_owned),
             _ => {}
         }
     }
@@ -306,6 +310,45 @@ impl Media {
     pub fn previous(&self) {
         if let Some(p) = self.active().filter(|p| p.can_prev) {
             self.send(&p, "Previous", None);
+        }
+    }
+
+    /// Focuses / raises the active player window (if it implements MPRIS Raise).
+    pub fn raise(&self) {
+        if let Some(p) = self.active() {
+            if self.read_only {
+                return;
+            }
+            self.call(&p.owner, ROOT_IFACE, "Raise", None, None, |_| {});
+        }
+    }
+
+    pub fn toggle_shuffle(&self) {
+        if let Some(p) = self.active()
+            && let Some(cur) = p.shuffle
+        {
+            if self.read_only {
+                return;
+            }
+            let args = (PLAYER_IFACE, "Shuffle", (!cur).to_variant()).to_variant();
+            self.call(&p.owner, PROPS_IFACE, "Set", Some(args), None, |_| {});
+        }
+    }
+
+    pub fn cycle_loop(&self) {
+        if let Some(p) = self.active()
+            && let Some(cur) = p.loop_status.as_deref()
+        {
+            if self.read_only {
+                return;
+            }
+            let next = match cur {
+                "None" => "Playlist",
+                "Playlist" => "Track",
+                _ => "None",
+            };
+            let args = (PLAYER_IFACE, "LoopStatus", next.to_variant()).to_variant();
+            self.call(&p.owner, PROPS_IFACE, "Set", Some(args), None, |_| {});
         }
     }
 

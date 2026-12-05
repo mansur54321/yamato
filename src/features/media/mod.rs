@@ -50,7 +50,31 @@ impl Default for Config {
 pub fn init(shell: &Shell) {
     let media = Media::new();
     shell.provide(media.clone());
-    shell.register_panel("media", move |shell| build_panel(shell, &media));
+    let m_panel = media.clone();
+    shell.register_panel("media", move |shell| build_panel(shell, &m_panel));
+    shell.register_command(
+        "media",
+        "[play-pause|next|prev|status]  control or inspect the active MPRIS player",
+        move |_, args| match args.first().map(String::as_str) {
+            None | Some("status") => match media.active() {
+                Some(p) => Ok(format!("{:?} · {}", p.status, now_playing_text(&p.artist, &p.title))),
+                None => Ok("no player".into()),
+            },
+            Some("play-pause" | "toggle") => {
+                media.play_pause();
+                Ok(String::new())
+            }
+            Some("next") => {
+                media.next();
+                Ok(String::new())
+            }
+            Some("prev" | "previous") => {
+                media.previous();
+                Ok(String::new())
+            }
+            Some(other) => Err(format!("unknown `media {other}`, try play-pause|next|prev|status")),
+        },
+    );
 }
 
 /// "artist — title", or just the title.
@@ -81,6 +105,14 @@ pub fn media(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     root.append(&glyph);
     root.append(&text);
     shell.anchor_panel("media", &root);
+    util::set_pointer(&root);
+    let t_cfg = text.downgrade();
+    config::connect_changed(move || {
+        let Some(text) = t_cfg.upgrade() else { return glib::ControlFlow::Break };
+        let cfg: Config = config::section("media");
+        text.set_max_width_chars(cfg.max_chars.max(1));
+        glib::ControlFlow::Continue
+    });
 
     // On press: the press takes keyboard focus from an open panel, which closes it before
     // the release, so toggling on release would open it again.
@@ -93,6 +125,9 @@ pub fn media(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
             }
         }
         2 => player.play_pause(),
+        3 => player.next(),
+        8 => player.previous(),
+        9 => player.next(),
         _ => {}
     });
     root.add_controller(click);
@@ -117,16 +152,24 @@ pub fn media(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
 
 fn update_bar(root: &gtk::Box, glyph: &gtk::Label, text: &gtk::Label, media: &Media) {
     let Some(player) = media.active().filter(|p| !p.title.is_empty()) else {
-        root.set_visible(false);
+        if root.is_visible() {
+            root.set_visible(false);
+        }
         return;
     };
     let line = now_playing_text(&player.artist, &player.title);
-    text.set_label(&line);
-    root.set_tooltip_text(Some(&line));
+    if text.label() != line {
+        text.set_label(&line);
+        root.set_tooltip_text(Some(&line));
+    }
     let playing = player.status == Status::Playing;
-    let state = if playing { "accent" } else { "dim" };
-    glyph.set_css_classes(&["media-glyph", "display", state]);
-    root.set_visible(true);
+    if playing != glyph.has_css_class("accent") {
+        let state = if playing { "accent" } else { "dim" };
+        glyph.set_css_classes(&["media-glyph", "display", state]);
+    }
+    if !root.is_visible() {
+        root.set_visible(true);
+    }
 }
 
 fn build_panel(shell: &Shell, media: &Rc<Media>) -> Panel {
@@ -146,8 +189,11 @@ fn build_panel(shell: &Shell, media: &Rc<Media>) -> Panel {
         let Some(view) = weak.upgrade().filter(|_| !state.intersects(modifiers)) else {
             return glib::Propagation::Proceed;
         };
+        let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         match key {
             gdk::Key::space => view.media.play_pause(),
+            gdk::Key::Left if shift => view.media.previous(),
+            gdk::Key::Right if shift => view.media.next(),
             gdk::Key::Left => view.media.seek_by(-SEEK_STEP_US),
             gdk::Key::Right => view.media.seek_by(SEEK_STEP_US),
             _ => return glib::Propagation::Proceed,
@@ -235,6 +281,8 @@ struct View {
     prev: gtk::Button,
     play: gtk::Button,
     next: gtk::Button,
+    shuffle: gtk::Button,
+    loop_btn: gtk::Button,
     chips: gtk::Box,
     chip_list: RefCell<Vec<Chip>>,
     art_url: RefCell<String>,
@@ -283,6 +331,12 @@ impl View {
             .build();
         art.add_overlay(&picture);
         art.set_overflow(gtk::Overflow::Hidden);
+        art.set_tooltip_text(Some("Focus player"));
+        util::set_pointer(&art);
+        let raise_click = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
+        let m_raise = media.clone();
+        raise_click.connect_released(move |_, _, _, _| m_raise.raise());
+        art.add_controller(raise_click);
 
         let title = text_label(&["media-title", "display"]);
         title.set_ellipsize(pango::EllipsizeMode::End);
@@ -337,9 +391,16 @@ impl View {
             }
             button
         };
+        let shuffle = button("⇄", "shuffle", "media-shuffle", "Shuffle");
         let prev = button(PREV, "skip_previous", "media-prev", "Previous");
         let play = button(PLAY, "play_arrow", "media-play", "Play");
         let next = button(NEXT, "skip_next", "media-next", "Next");
+        let loop_btn = button("↻", "repeat", "media-loop", "Repeat");
+        shuffle.set_visible(false);
+        loop_btn.set_visible(false);
+        for b in [&shuffle, &prev, &play, &next, &loop_btn] {
+            util::set_pointer(b);
+        }
         let controls = gtk::Box::builder()
             .css_classes(["media-controls"])
             .halign(gtk::Align::Center)
@@ -367,9 +428,11 @@ impl View {
             slider.append(&elapsed);
             slider.append(&seek);
             slider.append(&total);
+            controls.append(&shuffle);
             controls.append(&prev);
             controls.append(&play);
             controls.append(&next);
+            controls.append(&loop_btn);
             head.append(&info);
             let content = vbox("ii-media-content");
             for part in [head.upcast_ref::<gtk::Widget>(), cava.widget().upcast_ref(), slider.upcast_ref(), controls.upcast_ref()] {
@@ -391,9 +454,11 @@ impl View {
             backdrop = Some(picture);
         } else {
             head.append(&info);
+            controls.append(&shuffle);
             controls.append(&prev);
             controls.append(&play);
             controls.append(&next);
+            controls.append(&loop_btn);
             for part in [head.upcast_ref::<gtk::Widget>(), cava.widget().upcast_ref(), seek.upcast_ref(), times.upcast_ref(), controls.upcast_ref(), chips.upcast_ref()] {
                 body.append(part);
             }
@@ -432,6 +497,8 @@ impl View {
             prev,
             play,
             next,
+            shuffle,
+            loop_btn,
             chips,
             chip_list: RefCell::new(Vec::new()),
             art_url: RefCell::new(String::new()),
@@ -444,6 +511,18 @@ impl View {
     }
 
     fn connect_controls(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.shuffle.connect_clicked(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.media.toggle_shuffle();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.loop_btn.connect_clicked(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.media.cycle_loop();
+            }
+        });
         let weak = Rc::downgrade(self);
         self.prev.connect_clicked(move |_| {
             if let Some(view) = weak.upgrade() {
@@ -526,6 +605,20 @@ impl View {
         self.play.set_sensitive(if playing { player.can_pause } else { player.can_play });
         self.prev.set_sensitive(player.can_prev);
         self.next.set_sensitive(player.can_next);
+        self.shuffle.set_visible(player.shuffle.is_some());
+        if let Some(on) = player.shuffle {
+            if on { self.shuffle.add_css_class("accent") } else { self.shuffle.remove_css_class("accent") }
+        }
+        self.loop_btn.set_visible(player.loop_status.is_some());
+        if let Some(mode) = player.loop_status.as_deref() {
+            let active = mode != "None";
+            if active { self.loop_btn.add_css_class("accent") } else { self.loop_btn.remove_css_class("accent") }
+            if !self.ii {
+                self.loop_btn.set_label(if mode == "Track" { "↻1" } else { "↻" });
+            } else if let Some(lbl) = self.loop_btn.child().and_downcast::<gtk::Label>() {
+                lbl.set_label(if mode == "Track" { "repeat_one" } else { "repeat" });
+            }
+        }
         self.seek.set_sensitive(player.can_seek && player.length_us > 0);
         let total = if player.length_us > 0 { fmt_time(player.length_us) } else { "--:--".to_owned() };
         self.total.set_label(&total);
@@ -556,7 +649,8 @@ impl View {
             return;
         }
         let into_second = player.position().rem_euclid(1_000_000);
-        let wait_us = (1_000_000 - into_second) as f64 / player.rate.max(0.01) + 5_000.0;
+        let rate = if player.rate.is_finite() { player.rate.clamp(0.01, 16.0) } else { 1.0 };
+        let wait_us = (1_000_000 - into_second) as f64 / rate + 5_000.0;
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(Duration::from_micros(wait_us as u64), move || {
             let Some(view) = weak.upgrade() else { return };
@@ -589,21 +683,25 @@ impl View {
             return;
         }
         let weak = Rc::downgrade(self);
-        art::load(url, ART_PX, move |texture| {
+        art::load(url, ART_PX, move |textures| {
             if let Some(view) = weak.upgrade()
                 && view.art_generation.get() == generation
             {
-                view.art_failed.set(texture.is_none());
-                view.show_art(texture);
+                view.art_failed.set(textures.is_none());
+                view.show_art(textures);
             }
         });
     }
 
-    fn show_art(&self, texture: Option<gdk::Texture>) {
-        self.art_glyph.set_visible(texture.is_none());
-        self.picture.set_paintable(texture.as_ref());
+    fn show_art(&self, textures: Option<(gdk::Texture, gdk::Texture)>) {
+        self.art_glyph.set_visible(textures.is_none());
+        let (sharp, blurred) = match textures {
+            Some((s, b)) => (Some(s), Some(b)),
+            None => (None, None),
+        };
+        self.picture.set_paintable(sharp.as_ref());
         if let Some(backdrop) = &self.backdrop {
-            backdrop.set_paintable(texture.as_ref());
+            backdrop.set_paintable(blurred.as_ref());
         }
     }
 
