@@ -73,11 +73,67 @@ pub fn spawn_argv(argv: &[&str]) {
             .chain(args.iter().copied()),
     );
     // No systemd-run (or no user manager): start it plainly, in yamato's cgroup.
-    if scoped.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-        if let Err(e) = spawn_child(prog, args.iter().copied()) {
-            log::warn!("spawn {prog}: {e}");
+    if scoped.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && let Err(e) = spawn_child(prog, args.iter().copied())
+    {
+        log::warn!("spawn {prog}: {e}");
+    }
+}
+
+/// Opens a URI in the default handler inside its own app.slice scope (never in
+/// yamato's cgroup). Skipped in test mode so tests never spawn host browsers.
+pub fn open_uri(uri: &str) {
+    if is_test() {
+        log::info!("test mode: would open {uri}");
+        return;
+    }
+    spawn_argv(&["xdg-open", uri]);
+}
+
+/// Finds the `.desktop` file on disk for an `AppInfo` id (e.g. `kitty.desktop`).
+fn desktop_file_path(id: &str) -> Option<PathBuf> {
+    std::iter::once(glib::user_data_dir())
+        .chain(glib::system_data_dirs())
+        .map(|d| d.join("applications").join(id))
+        .find(|p| p.is_file())
+}
+
+/// Launches a `.desktop` application inside its own `app.slice` scope via `gio launch`
+/// so restarting yamato never kills user apps. Falls back to its commandline or
+/// `info.launch` if the desktop file or `gio` binary is unavailable.
+pub fn launch_app_info(info: &gtk::gio::AppInfo) {
+    if is_test() {
+        log::info!("test mode: would launch {}", info.name());
+        return;
+    }
+    if let Some(id) = info.id()
+        && let Some(path) = desktop_file_path(&id)
+        && glib::find_program_in_path("gio").is_some()
+    {
+        spawn_argv(&["gio", "launch", &path.to_string_lossy()]);
+        return;
+    }
+    if let Some(cmd) = info.commandline() {
+        let stripped = cmd
+            .to_string_lossy()
+            .split_whitespace()
+            .filter(|w| !(w.len() == 2 && w.starts_with('%')))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !stripped.is_empty() {
+            spawn(&stripped);
+            return;
         }
     }
+    let ctx = gtk::gdk::Display::default().map(|d| d.app_launch_context());
+    if let Err(e) = info.launch(&[], ctx.as_ref()) {
+        log::warn!("launch {}: {e}", info.name());
+    }
+}
+
+/// Gives a clickable widget the standard pointer cursor.
+pub fn set_pointer(widget: &impl IsA<gtk::Widget>) {
+    widget.set_cursor_from_name(Some("pointer"));
 }
 
 fn spawn_child<'a>(prog: &str, args: impl IntoIterator<Item = &'a str>) -> std::io::Result<()> {

@@ -66,6 +66,13 @@ pub fn run() -> ExitCode {
         // SAFETY: as above.
         unsafe { std::env::set_var("GDK_DEBUG", "no-portals") };
     }
+    // Keep game Vulkan post-processing/frame-gen layers out of GTK's renderer.
+    for (k, v) in [("DISABLE_LSFGVK", "1"), ("MANGOHUD", "0"), ("ENABLE_VKBASALT", "0")] {
+        if std::env::var_os(k).is_none() {
+            // SAFETY: still single-threaded, before GTK or Vulkan initializes.
+            unsafe { std::env::set_var(k, v) };
+        }
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("yamato=info"))
         .init();
 
@@ -126,6 +133,9 @@ impl Shell {
     fn start(app: &gtk::Application) -> Result<Shell, String> {
         let display = gdk::Display::default().ok_or("no display")?;
         desktop_settings();
+        let saved_dnd = !util::is_test()
+            && std::fs::read_to_string(util::state_dir().join("dnd"))
+                .is_ok_and(|s| s.trim() == "1");
         let shell = Shell(Rc::new(ShellInner {
             app: app.clone(),
             _hold: app.hold(),
@@ -137,7 +147,7 @@ impl Shell {
             panel_builders: Default::default(),
             panel_anchors: Default::default(),
             panels: Default::default(),
-            dnd: Cell::new(false),
+            dnd: Cell::new(saved_dnd),
             dnd_changed: Default::default(),
             bars: Default::default(),
             osd: OnceCell::new(),
@@ -302,9 +312,12 @@ impl Shell {
         Ok(())
     }
 
+    pub fn is_panel_open(&self, name: &str) -> bool {
+        self.0.panels.borrow().get(name).is_some_and(Panel::is_open)
+    }
+
     pub fn toggle_panel(&self, name: &str) -> Result<(), String> {
-        let open = self.0.panels.borrow().get(name).is_some_and(Panel::is_open);
-        if open { self.close_panel(name) } else { self.open_panel(name) }
+        if self.is_panel_open(name) { self.close_panel(name) } else { self.open_panel(name) }
     }
 
     pub fn close_all_panels(&self) {
@@ -335,6 +348,9 @@ impl Shell {
 
     pub fn set_dnd(&self, on: bool) {
         if self.0.dnd.replace(on) != on {
+            if !util::is_test() {
+                let _ = util::write_atomic(&util::state_dir().join("dnd"), if on { b"1" } else { b"0" });
+            }
             self.0.dnd_changed.emit(&on);
         }
     }
@@ -425,10 +441,11 @@ impl Shell {
         self.0.bars.borrow().clone()
     }
 
-    fn rebuild_bars(&self) {
+    pub fn rebuild_bars(&self) {
         for old in self.0.bars.take() {
             old.destroy();
         }
+        self.0.panel_anchors.borrow_mut().clear();
         let bars = self.monitors().iter().map(|m| bar::Bar::new(self, m)).collect();
         *self.0.bars.borrow_mut() = bars;
     }

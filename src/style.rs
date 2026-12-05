@@ -84,6 +84,7 @@ impl Default for Meta {
 pub struct StyleManager {
     display: gdk::Display,
     base: gtk::CssProvider,
+    last_base: RefCell<String>,
     vars: gtk::CssProvider,
     style: gtk::CssProvider,
     current: RefCell<String>,
@@ -102,6 +103,7 @@ impl StyleManager {
         let manager = Self {
             display: display.clone(),
             base: gtk::CssProvider::new(),
+            last_base: RefCell::new(BASE_CSS.to_owned()),
             vars: gtk::CssProvider::new(),
             style: gtk::CssProvider::new(),
             current: RefCell::new(String::new()),
@@ -124,19 +126,28 @@ impl StyleManager {
             );
         }
         manager.base.load_from_string(BASE_CSS);
-        // Feature stylesheets never change; the display keeps their providers alive.
+        // Feature stylesheets never change; concatenate them into one provider to
+        // keep GtkStyleCascade shallow (1 provider instead of 22).
+        let mut combined = String::with_capacity(
+            features::CSS.iter().map(|(_, c)| c.len() + 32).sum(),
+        );
         for (name, css) in features::CSS {
-            let provider = gtk::CssProvider::new();
-            provider.connect_parsing_error(move |_, section, error| {
-                log::warn!("{name}.css: {}: {error}", section.to_str());
-            });
-            provider.load_from_string(css);
-            gtk::style_context_add_provider_for_display(
-                display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_USER + 101,
-            );
+            combined.push_str("/* feature: ");
+            combined.push_str(name);
+            combined.push_str(" */\n");
+            combined.push_str(css);
+            combined.push('\n');
         }
+        let features_provider = gtk::CssProvider::new();
+        features_provider.connect_parsing_error(move |_, section, error| {
+            log::warn!("features.css: {}: {error}", section.to_str());
+        });
+        features_provider.load_from_string(&combined);
+        gtk::style_context_add_provider_for_display(
+            display,
+            &features_provider,
+            gtk::STYLE_PROVIDER_PRIORITY_USER + 101,
+        );
         manager
     }
 
@@ -233,12 +244,17 @@ impl StyleManager {
         let mut css = std::fs::read_to_string(dir.join("style.css"))
             .map_err(|e| format!("style `{name}`: {}: {e}", dir.join("style.css").display()))?;
         // Further *.css files of the style follow style.css in name order.
+        // Skip `gtk.css`, which is exported to ~/.config/gtk-{3,4}.0 for other apps.
         let mut extra: Vec<PathBuf> = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "css") && !p.ends_with("style.css"))
+            .filter(|p| {
+                p.extension().is_some_and(|x| x == "css")
+                    && !p.ends_with("style.css")
+                    && !p.ends_with("gtk.css")
+            })
             .collect();
         extra.sort();
         for path in extra {
@@ -258,10 +274,14 @@ impl StyleManager {
         };
         meta.sheets = meta.sheets.map(|p| resolve(&dir, &p));
         // base.css next to the styles wins over the built-in copy, for live editing.
+        // Only reload when the content actually changed so style switches avoid a
+        // redundant full-tree style recomputation.
         let base = std::fs::read_to_string(styles_dir().join("base.css"))
             .unwrap_or_else(|_| BASE_CSS.to_owned());
-
-        self.base.load_from_string(&base);
+        if *self.last_base.borrow() != base {
+            self.base.load_from_string(&base);
+            *self.last_base.borrow_mut() = base;
+        }
         let material = meta.material.as_deref().map(|p| resolve(&dir, p));
         let shape = format!("--radius: {}px; --bar-radius: {}px;", meta.radius, meta.bar_radius);
         load_vars(&self.vars, &shape, material.as_deref());
@@ -283,6 +303,10 @@ impl StyleManager {
         }));
         self.style.load_from_string(&css);
         anim::set_motion(meta.motion);
+        crate::widgets::set_square_corners(meta.radius <= 0.0);
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(meta.motion.enabled);
+        }
 
         if !util::is_test() {
             let current = util::config_dir().join("current");

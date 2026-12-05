@@ -15,6 +15,7 @@ use crate::widgets::{Meter, Reveal, RevealBin};
 const VISIBLE_FOR: Duration = Duration::from_millis(1400);
 
 struct Inner {
+    shell: Shell,
     window: gtk::Window,
     reveal: RevealBin,
     anim: Anim,
@@ -53,6 +54,7 @@ impl Osd {
             .css_classes(["yamato-osd"])
             .child(&reveal)
             .build();
+        window.set_resizable(false);
         window.init_layer_shell();
         window.set_namespace(Some("yamato-osd"));
         window.set_layer(Layer::Overlay);
@@ -66,6 +68,7 @@ impl Osd {
         });
 
         let osd = Osd(Rc::new(Inner {
+            shell: shell.clone(),
             anim: Anim::new(&reveal, 0.0, Motion::Pop),
             window,
             reveal,
@@ -114,15 +117,24 @@ impl Osd {
             inner.shown.set(false);
         }
         if !inner.shown.replace(true) {
+            if let Some(mon) = inner.shell.focused_monitor() {
+                inner.window.set_monitor(Some(&mon));
+            }
             if inner.window.is_visible() && inner.reveal.is_mapped() {
                 self.reveal();
             } else {
                 inner.anim.jump(0.0);
                 inner.window.present();
             }
-        } else if inner.hide.borrow().is_some() {
-            // Already up: the time starts over.
-            self.hide_later();
+        } else {
+            // Subtle tactile kick on repeat steps (volume/brightness ticks).
+            if inner.anim.target() >= 0.99 && !inner.anim.is_running() {
+                inner.anim.impulse(0.6);
+            }
+            if inner.hide.borrow().is_some() {
+                // Already up: the time starts over.
+                self.hide_later();
+            }
         }
     }
 

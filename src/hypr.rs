@@ -45,6 +45,22 @@ pub fn request(cmd: &str) -> io::Result<String> {
     Ok(reply)
 }
 
+/// Runs several commands in a single Hyprland `[[BATCH]]` round trip; falls back
+/// to individual requests if the reply does not split into the expected count.
+pub fn batch(cmds: &[&str]) -> io::Result<Vec<String>> {
+    if cmds.len() <= 1 {
+        return cmds.iter().map(|c| request(c)).collect();
+    }
+    let query = format!("[[BATCH]]{}", cmds.join(";"));
+    if let Ok(reply) = request(&query) {
+        let parts: Vec<String> = reply.split("\n\n\n").map(str::to_owned).collect();
+        if parts.len() == cmds.len() {
+            return Ok(parts);
+        }
+    }
+    cmds.iter().map(|c| request(c)).collect()
+}
+
 /// The dispatchers yamato sends, in both config dialects: Hyprland 0.57 with a Lua
 /// config takes `dispatch hl.dsp.focus({workspace = "2"})` where hyprlang took
 /// `dispatch workspace 2`.
@@ -223,80 +239,107 @@ fn address(s: &str) -> Option<u64> {
     u64::from_str_radix(s.trim_start_matches("0x"), 16).ok().filter(|&a| a != 0)
 }
 
+/// One tracked Hyprland window in a comparable form.
+#[derive(Clone, PartialEq)]
+struct WinRow {
+    id: u64,
+    title: String,
+    class: String,
+    pid: i64,
+    workspace: u64,
+    focused: bool,
+    floating: bool,
+    urgent: bool,
+}
+
 /// What the widgets see, comparable so only real changes are sent.
 #[derive(Default, PartialEq)]
 struct Snapshot {
     workspaces: Vec<Workspace>,
-    /// (id, title, class, pid, workspace, focused, floating, urgent)
-    windows: Vec<(u64, String, String, i64, u64, bool, bool, bool)>,
+    windows: Vec<WinRow>,
     keyboard: Option<KeyboardLayouts>,
 }
 
-fn snapshot(urgent: &HashSet<u64>) -> io::Result<Snapshot> {
-    let workspaces: Vec<HWorkspace> = get("workspaces")?;
-    let monitors: Vec<HMonitor> = get("monitors")?;
-    let clients: Vec<HClient> = get("clients")?;
-    let active: HActive = get("activewindow").unwrap_or(HActive { address: String::new() });
-    let focused = address(&active.address);
-    let focused_mon = monitors.iter().find(|m| m.focused).or(monitors.first());
+fn parse_json<T: for<'de> Deserialize<'de>>(what: &str, text: &str) -> io::Result<T> {
+    serde_json::from_str(text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{what}: {e}")))
+}
 
-    let mut list: Vec<Workspace> = Vec::new();
-    for ws in workspaces.iter().filter(|w| w.id > 0) {
-        let Some(mon) = monitors.iter().find(|m| m.name == ws.monitor) else { continue };
-        let is_active = mon.active_workspace.id == ws.id;
-        list.push(Workspace {
-            id: ws.id as u64,
-            idx: ws.id.clamp(1, 255) as u8,
-            name: (ws.name != ws.id.to_string()).then(|| ws.name.clone()),
-            output: Some(ws.monitor.clone()),
-            is_urgent: false,
-            is_active,
-            is_focused: is_active && mon.focused,
-            active_window_id: address(&ws.lastwindow),
-        });
-    }
-    if let Some(mon) = focused_mon {
-        for id in 1..=SHOWN {
-            if !list.iter().any(|w| w.id == id as u64) {
-                list.push(Workspace {
-                    id: id as u64,
-                    idx: id as u8,
-                    name: None,
-                    output: Some(mon.name.clone()),
-                    is_urgent: false,
-                    is_active: false,
-                    is_focused: false,
-                    active_window_id: None,
-                });
-            }
-        }
-    }
-    list.sort_by_key(|w| w.id);
-
-    let windows = clients
-        .iter()
-        .filter(|c| c.mapped && c.workspace.id > 0)
-        .filter_map(|c| {
-            let id = address(&c.address)?;
-            Some((
-                id,
-                c.title.clone(),
-                c.class.clone(),
-                c.pid,
-                c.workspace.id as u64,
-                focused == Some(id),
-                c.floating,
-                urgent.contains(&id),
-            ))
-        })
-        .collect();
-
-    let keyboard = get::<HDevices>("devices").ok().and_then(|d| {
+fn read_keyboard() -> Option<KeyboardLayouts> {
+    get::<HDevices>("devices").ok().and_then(|d| {
         let kb = d.keyboards.into_iter().find(|k| k.main)?;
         let names = kb.layout.split(',').map(layout_name).collect();
         Some(KeyboardLayouts { names, current_idx: kb.active_layout_index })
-    });
-    Ok(Snapshot { workspaces: list, windows, keyboard })
+    })
+}
+
+fn snapshot(urgent: &HashSet<u64>, need_ws_win: bool, need_kb: bool, prev: &Snapshot) -> io::Result<Snapshot> {
+    let (workspaces, windows) = if need_ws_win {
+        let parts = batch(&["j/workspaces", "j/monitors", "j/clients", "j/activewindow"])?;
+        let workspaces: Vec<HWorkspace> = parse_json("workspaces", &parts[0])?;
+        let monitors: Vec<HMonitor> = parse_json("monitors", &parts[1])?;
+        let clients: Vec<HClient> = parse_json("clients", &parts[2])?;
+        let active: HActive =
+            parse_json("activewindow", &parts[3]).unwrap_or(HActive { address: String::new() });
+        let focused = address(&active.address);
+        let focused_mon = monitors.iter().find(|m| m.focused).or(monitors.first());
+
+        let mut list: Vec<Workspace> = Vec::new();
+        for ws in workspaces.iter().filter(|w| w.id > 0) {
+            let Some(mon) = monitors.iter().find(|m| m.name == ws.monitor) else { continue };
+            let is_active = mon.active_workspace.id == ws.id;
+            list.push(Workspace {
+                id: ws.id as u64,
+                idx: ws.id.clamp(1, 255) as u8,
+                name: (ws.name != ws.id.to_string()).then(|| ws.name.clone()),
+                output: Some(ws.monitor.clone()),
+                is_urgent: false,
+                is_active,
+                is_focused: is_active && mon.focused,
+                active_window_id: address(&ws.lastwindow),
+            });
+        }
+        if let Some(mon) = focused_mon {
+            for id in 1..=SHOWN {
+                if !list.iter().any(|w| w.id == id as u64) {
+                    list.push(Workspace {
+                        id: id as u64,
+                        idx: id as u8,
+                        name: None,
+                        output: Some(mon.name.clone()),
+                        is_urgent: false,
+                        is_active: false,
+                        is_focused: false,
+                        active_window_id: None,
+                    });
+                }
+            }
+        }
+        list.sort_by_key(|w| w.id);
+
+        let windows = clients
+            .iter()
+            .filter(|c| c.mapped && c.workspace.id > 0)
+            .filter_map(|c| {
+                let id = address(&c.address)?;
+                Some(WinRow {
+                    id,
+                    title: c.title.clone(),
+                    class: c.class.clone(),
+                    pid: c.pid,
+                    workspace: c.workspace.id as u64,
+                    focused: focused == Some(id),
+                    floating: c.floating,
+                    urgent: urgent.contains(&id),
+                })
+            })
+            .collect();
+        (list, windows)
+    } else {
+        (prev.workspaces.clone(), prev.windows.clone())
+    };
+
+    let keyboard = if need_kb { read_keyboard() } else { prev.keyboard.clone() };
+    Ok(Snapshot { workspaces, windows, keyboard })
 }
 
 /// xkb layout code → the name niri would report (the bar shortens it again).
@@ -313,17 +356,16 @@ fn layout_name(code: &str) -> String {
     }
 }
 
-fn window(w: &(u64, String, String, i64, u64, bool, bool, bool)) -> Window {
-    let (id, title, class, pid, ws, focused, floating, urgent) = w;
+fn window(w: &WinRow) -> Window {
     Window {
-        id: *id,
-        title: Some(title.clone()),
-        app_id: Some(class.clone()),
-        pid: i32::try_from(*pid).ok(),
-        workspace_id: Some(*ws),
-        is_focused: *focused,
-        is_floating: *floating,
-        is_urgent: *urgent,
+        id: w.id,
+        title: Some(w.title.clone()),
+        app_id: Some(w.class.clone()),
+        pid: i32::try_from(w.pid).ok(),
+        workspace_id: Some(w.workspace),
+        is_focused: w.focused,
+        is_floating: w.floating,
+        is_urgent: w.urgent,
         layout: WindowLayout {
             pos_in_scrolling_layout: None,
             tile_size: (0.0, 0.0),
@@ -352,13 +394,19 @@ fn send_diff(tx: &async_channel::Sender<Msg>, old: &Snapshot, new: &Snapshot) ->
     events.into_iter().all(|e| tx.send_blocking(Msg::Event(e)).is_ok())
 }
 
-/// Whether an event line can change anything the widgets show.
-fn relevant(name: &str) -> bool {
-    !matches!(
-        name,
-        "submap" | "screencast" | "bell" | "minimized" | "configreloaded" | "pin" | "ignoregrouplock"
-            | "lockgroups" | "changefloatingmode" | "fullscreen"
-    )
+/// Classifies an event line into (affects_ws_or_windows, affects_keyboard).
+/// Ignores layer-shell open/close and duplicate v1/v2 lines so opening a panel
+/// or notification toast never triggers a full Hyprland IPC snapshot.
+fn classify(name: &str) -> (bool, bool) {
+    match name {
+        "activelayout" => (false, true),
+        "submap" | "screencast" | "bell" | "minimized" | "configreloaded" | "pin"
+        | "ignoregrouplock" | "lockgroups" | "changefloatingmode" | "fullscreen"
+        | "openlayer" | "closelayer" | "windowtitle" | "workspace" | "focusedmon"
+        | "movewindow" | "activewindow" | "togglegroup" | "moveintogroup"
+        | "moveoutofgroup" => (false, false),
+        _ => (true, false),
+    }
 }
 
 /// Event thread: keeps the socket open, reconnecting after errors, until the main
@@ -376,6 +424,7 @@ pub fn read_stream(tx: async_channel::Sender<Msg>) {
 }
 
 fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
+    const MAX_COALESCE: Duration = Duration::from_millis(50);
     let dir = socket_dir().ok_or_else(|| io::Error::other("socket not found"))?;
     let stream = UnixStream::connect(dir.join(".socket2.sock"))?;
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -384,9 +433,23 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
     }
     let mut urgent = HashSet::new();
     let mut last = Snapshot::default();
-    let mut dirty = true;
+    let mut dirty_ws_win = true;
+    let mut dirty_kb = true;
+    let mut dirty_since: Option<std::time::Instant> = Some(std::time::Instant::now());
     let mut line = Vec::new();
     loop {
+        let dirty = dirty_ws_win || dirty_kb;
+        if dirty && dirty_since.is_some_and(|t| t.elapsed() >= MAX_COALESCE) {
+            let new = snapshot(&urgent, dirty_ws_win, dirty_kb, &last)?;
+            if !send_diff(tx, &last, &new) {
+                return Ok(());
+            }
+            last = new;
+            dirty_ws_win = false;
+            dirty_kb = false;
+            dirty_since = None;
+            continue;
+        }
         if dirty {
             // Let the rest of a burst arrive first: one re-read for a whole
             // workspace switch, not one per event.
@@ -415,17 +478,24 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
                     }
                     _ => {}
                 }
-                dirty |= relevant(name);
+                let (ws_win, kb) = classify(name);
+                if (ws_win || kb) && dirty_since.is_none() {
+                    dirty_since = Some(std::time::Instant::now());
+                }
+                dirty_ws_win |= ws_win;
+                dirty_kb |= kb;
                 line.clear();
             }
             Ok(_) => {}
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                let new = snapshot(&urgent)?;
+                let new = snapshot(&urgent, dirty_ws_win, dirty_kb, &last)?;
                 if !send_diff(tx, &last, &new) {
                     return Ok(());
                 }
                 last = new;
-                dirty = false;
+                dirty_ws_win = false;
+                dirty_kb = false;
+                dirty_since = None;
             }
             Err(e) => return Err(e),
         }
@@ -475,6 +545,15 @@ mod tests {
         assert_eq!(layout_name("us"), "English (US)");
         assert_eq!(layout_name(" ru"), "Russian");
         assert_eq!(layout_name("fr"), "fr");
+    }
+
+    #[test]
+    fn event_classification_ignores_layers_and_isolates_keyboard() {
+        assert_eq!(classify("openlayer"), (false, false));
+        assert_eq!(classify("closelayer"), (false, false));
+        assert_eq!(classify("activelayout"), (false, true));
+        assert_eq!(classify("workspacev2"), (true, false));
+        assert_eq!(classify("activewindowv2"), (true, false));
     }
 }
 

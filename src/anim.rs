@@ -125,6 +125,8 @@ impl Spring {
     }
 }
 
+type UpdateFn = Rc<dyn Fn(f64)>;
+
 struct Inner {
     widget: glib::WeakRef<gtk::Widget>,
     spring: Cell<Spring>,
@@ -132,7 +134,7 @@ struct Inner {
     epsilon: Cell<f64>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
     last_frame: Cell<i64>,
-    on_update: RefCell<Option<Rc<dyn Fn(f64)>>>,
+    on_update: RefCell<Option<UpdateFn>>,
     on_done: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
@@ -168,6 +170,10 @@ impl Anim {
 
     pub fn value(&self) -> f64 {
         self.0.spring.get().value
+    }
+
+    pub fn velocity(&self) -> f64 {
+        self.0.spring.get().velocity
     }
 
     pub fn target(&self) -> f64 {
@@ -240,8 +246,19 @@ impl Anim {
     }
 
     fn frame(&self, now: i64) -> glib::ControlFlow {
+        if self.0.widget.upgrade().is_none_or(|w| !w.is_mapped()) {
+            self.0.tick.borrow_mut().take();
+            let target = self.target();
+            self.0.spring.set(Spring { value: target, velocity: 0.0, target });
+            self.emit(target);
+            self.finish();
+            return glib::ControlFlow::Break;
+        }
         let last = self.0.last_frame.replace(now);
         let dt = if last == 0 { 0.0 } else { ((now - last) as f64 / 1e6).clamp(0.0, 0.05) };
+        if dt == 0.0 {
+            return glib::ControlFlow::Continue;
+        }
         let mut s = self.0.spring.get();
         s.step(params(self.0.motion.get()), dt);
         let settled = s.settled(self.0.epsilon.get());

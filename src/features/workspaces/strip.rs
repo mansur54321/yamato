@@ -90,11 +90,21 @@ mod imp {
                 && let Some(spring) = self.spring.get()
             {
                 let shift = spring.value() - at;
-                if shift.abs() < 0.01 {
+                let stretch = 1.0 + (spring.velocity().abs() / 1400.0).min(0.45) as f32;
+                if shift.abs() < 0.01 && (stretch - 1.0) < 0.005 {
                     obj.snapshot_child(&self.indicator, snapshot);
                 } else {
                     snapshot.save();
                     snapshot.translate(&graphene::Point::new(shift as f32, 0.0));
+                    if stretch > 1.005
+                        && let Some(b) = self.indicator.compute_bounds(&*obj)
+                    {
+                        let cx = b.x() + b.width() / 2.0;
+                        let cy = b.y() + b.height() / 2.0;
+                        snapshot.translate(&graphene::Point::new(cx, cy));
+                        snapshot.scale(stretch, 1.0);
+                        snapshot.translate(&graphene::Point::new(-cx, -cy));
+                    }
                     obj.snapshot_child(&self.indicator, snapshot);
                     snapshot.restore();
                 }
