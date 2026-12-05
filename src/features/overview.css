@@ -179,17 +179,17 @@
 .ov-num {
   font-size: 45px;
   font-weight: 600;
-  color: alpha(var(--fg), 0.2);
+  color: color-mix(in srgb, var(--fg) 20%, transparent);
 }
 
 .ov-win {
-  border: 1px solid alpha(var(--fg), 0.12);
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
   border-radius: 12px;
-  background: alpha(var(--fg), 0.06);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
 }
 
 .ov-win:hover {
-  background: alpha(var(--fg), 0.12);
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
 }
 
 .ov-win.elsewhere {
