@@ -11,6 +11,17 @@ set -euo pipefail
 
 ii_config=${XDG_CONFIG_HOME:-$HOME/.config}/illogical-impulse/config.json
 
+save_ii_wallpaper() {
+    local image=$1 tmp
+    [[ -f $ii_config ]] || return 0
+    tmp="${ii_config}.tmp.$$"
+    if jq --arg p "$image" '.background.wallpaperPath = $p' "$ii_config" >"$tmp"; then
+        mv -f "$tmp" "$ii_config"
+    else
+        rm -f "$tmp"
+    fi
+}
+
 # apply IMAGE [switchwall args…]
 apply() {
     local image=$1
@@ -18,7 +29,12 @@ apply() {
     # ii's own switcher also regenerates the Material colours the ii style reads.
     local switchwall=${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/ii/scripts/colors/switchwall.sh
     if [[ -n $image ]] && command -v awww >/dev/null; then
-        awww img "$image" --transition-type fade --transition-fps 200
+        local fps=60
+        if command -v hyprctl >/dev/null && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+            fps=$(hyprctl monitors -j 2>/dev/null | jq -r '[.[].refreshRate | round] | max // 60' 2>/dev/null) || fps=60
+        fi
+        [[ $fps =~ ^[0-9]+$ ]] && ((fps >= 30 && fps <= 360)) || fps=60
+        awww img "$image" --transition-type fade --transition-fps "$fps"
         # The path in ii's config is the wallpaper yamato puts back for styles
         # without their own; under ii the switcher also recolours the style.
         local style
@@ -26,18 +42,18 @@ apply() {
         if [[ $style == ii && -x $switchwall ]]; then
             "$switchwall" --image "$image" "$@" >/dev/null 2>&1 || true
         else
-            json=$(jq --arg p "$image" '.background.wallpaperPath = $p' "$ii_config")
-            printf '%s\n' "$json" >"$ii_config"
+            save_ii_wallpaper "$image"
         fi
         exit 0
     fi
     if [[ -x $switchwall ]]; then
         "$switchwall" ${image:+--image "$image"} "$@" >/dev/null 2>&1 || true
     elif [[ -n $image ]]; then
-        json=$(jq --arg p "$image" '.background.wallpaperPath = $p' "$ii_config")
-        printf '%s\n' "$json" >"$ii_config"
+        save_ii_wallpaper "$image"
     fi
-    exec systemctl --user restart live-wallpaper.service
+    if systemctl --user list-unit-files live-wallpaper.service >/dev/null 2>&1; then
+        exec systemctl --user restart live-wallpaper.service
+    fi
 }
 
 konachan() {

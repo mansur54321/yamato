@@ -42,8 +42,10 @@ if [[ -e $pidfile ]]; then
             notify-send -a yamato -i dialog-error "Запись" "Запись не остановилась, подробности в $log"
             exit 1
         fi
+        "$HOME/.local/bin/yamato-msg" recording stop >/dev/null 2>&1 || true
         notify-send -a yamato -i media-record "Запись" "Сохранено: ${file:-}"
     else
+        "$HOME/.local/bin/yamato-msg" recording stop >/dev/null 2>&1 || true
         notify-send -a yamato -i dialog-warning "Запись" "Запись уже остановилась сама, подробности в $log"
     fi
     exit 0
@@ -93,4 +95,5 @@ if [[ ! -e /proc/$pid ]]; then
 fi
 # A stop press must not wait for the notification below.
 exec 9>&-
+"$HOME/.local/bin/yamato-msg" recording start >/dev/null 2>&1 || true
 notify-send -a yamato -i media-record "Запись" "Идёт запись, повторное нажатие остановит"

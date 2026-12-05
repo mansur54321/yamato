@@ -18,15 +18,21 @@ After=niri.service
 Requisite=graphical-session.target
 
 [Service]
+ExecStartPre=-/usr/bin/systemctl --user stop mako.service
 ExecStart=%h/.local/bin/yamato
 Restart=on-failure
 RestartSec=1
+# Only kill yamato itself on restart, never child apps that escaped scoping.
+KillMode=process
 # The shell is latency-sensitive session infrastructure (systemd.special(7)),
 # like niri itself.
 Slice=session.slice
-# GTK renders through Vulkan, and the implicit lsfg-vk layer (frame generation
-# for games) would load into the shell too.
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:%h/.local/share/flatpak/exports/bin:/var/lib/flatpak/exports/bin
+Environment=KITTY_CONFIG_DIRECTORY=%h/.config/yamato/kitty
+# GTK renders through Vulkan; keep game post-processing/frame-gen layers out.
 Environment=DISABLE_LSFGVK=1
+Environment=MANGOHUD=0
+Environment=ENABLE_VKBASALT=0
 
 [Install]
 WantedBy=niri.service

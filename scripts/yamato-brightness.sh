@@ -25,7 +25,7 @@ if [[ ! ${value:-} =~ ^[0-9]+$ || ! ${max:-} =~ ^[1-9][0-9]*$ ]]; then
     exit 1
 fi
 value=$((value + sign * ((max + 10) / 20)))
-((value < 0)) && value=0
+((value < 1)) && value=1
 ((value > max)) && value=$max
 ddcutil --noverify setvcp 10 "$value"
 "$HOME/.local/bin/yamato-msg" osd 光 "Яркость $((value * 100 / max))%" "$(awk -v v="$value" -v m="$max" 'BEGIN { printf "%.2f", v / m }')"

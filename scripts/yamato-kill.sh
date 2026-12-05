@@ -4,7 +4,11 @@
 # terminal), the first press only warns and a second press within 3 s kills.
 set -euo pipefail
 
-pid=$(niri msg --json focused-window | jq -r '.pid // empty')
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    pid=$(hyprctl -j activewindow | jq -r '.pid // empty')
+else
+    pid=$(niri msg --json focused-window | jq -r '.pid // empty')
+fi
 [[ $pid =~ ^[0-9]+$ ]] || exit 0
 
 # X11 windows report the pid of xwayland-satellite (comm is cut to 15 chars);
@@ -15,8 +19,13 @@ if [[ $comm == xwayland-satell* ]]; then
     exit 1
 fi
 
-read -r n apps < <(niri msg --json windows | jq -r --argjson pid "$pid" \
-    '[.[] | select(.pid == $pid) | .app_id // "?"] | "\(length) \(unique | join(", "))"')
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    read -r n apps < <(hyprctl -j clients | jq -r --argjson pid "$pid" \
+        '[.[] | select(.pid == $pid) | .class // "?"] | "\(length) \(unique | join(", "))"')
+else
+    read -r n apps < <(niri msg --json windows | jq -r --argjson pid "$pid" \
+        '[.[] | select(.pid == $pid) | .app_id // "?"] | "\(length) \(unique | join(", "))"')
+fi
 # The stamp holds the pid and the time (ns) of the press that warned.
 stamp=${XDG_RUNTIME_DIR:-/tmp}/yamato-kill.stamp
 if ((n > 1)); then

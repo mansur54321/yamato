@@ -33,7 +33,7 @@ case ${1:-status} in
 status)
     read -r uuid _ < <(main_conn)
     ignore=$(nmcli -g ipv4.ignore-auto-dns connection show "$uuid")
-    servers=$(nmcli -g ipv4.dns,ipv6.dns connection show "$uuid" | tr ',\n' '  ' | xargs)
+    servers=$(nmcli -g ipv4.dns,ipv6.dns connection show "$uuid" | sed 's/\\:/:/g' | tr ',\n' '  ' | xargs)
     owner=$(head -n 1 /etc/resolv.conf)
     [[ $owner == *NetworkManager* ]] && owner="nm"
     printf 'mode=%s\nservers=%s\nresolv=%s\nowner=%s\n' \
@@ -48,7 +48,8 @@ set)
     else
         v4=() v6=()
         for ip in "$@"; do
-            if [[ $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+            if [[ $ip =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] \
+                && ((BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 && BASH_REMATCH[3] <= 255 && BASH_REMATCH[4] <= 255)); then
                 v4+=("$ip")
             elif [[ $ip == *:* && $ip =~ ^[0-9A-Fa-f:]+$ ]]; then
                 v6+=("$ip")
@@ -59,8 +60,8 @@ set)
         done
         # Ignoring the automatic servers on both families, or the router's
         # (often IPv6 from RA) would still come first.
-        nmcli connection modify "$uuid" ipv4.dns "${v4[*]}" ipv4.ignore-auto-dns yes \
-            ipv6.dns "${v6[*]}" ipv6.ignore-auto-dns yes
+        nmcli connection modify "$uuid" ipv4.dns "${v4[*]+"${v4[*]}"}" ipv4.ignore-auto-dns yes \
+            ipv6.dns "${v6[*]+"${v6[*]}"}" ipv6.ignore-auto-dns yes
     fi
     before=$(resolv_servers)
     nmcli device reapply "$dev" >/dev/null

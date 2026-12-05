@@ -5,7 +5,7 @@
 set -uo pipefail
 
 interval=4 total=16
-for tool in songrec parec ffmpeg jq; do
+for tool in songrec parec pactl ffmpeg jq; do
     command -v "$tool" >/dev/null || { notify-send -a yamato "Couldn't recognize music" "$tool is missing"; exit 1; }
 done
 source=$(pactl get-default-sink).monitor
@@ -37,8 +37,11 @@ fi
 title=$(jq -r '.track.title' <<<"$result")
 subtitle=$(jq -r '.track.subtitle // ""' <<<"$result")
 url=$(jq -r '.track.url // ""' <<<"$result")
-action=$(notify-send -a yamato "Music Recognized" "$title - $subtitle" -A Shazam -A YouTube)
-case $action in
-    0) xdg-open "$url" ;;
-    1) xdg-open "https://www.youtube.com/results?search_query=$(jq -rn --arg q "$title - $subtitle" '$q|@uri')" ;;
-esac
+# Detach the notification action wait so overview's recording toggle resets at once.
+(
+    action=$(notify-send -a yamato "Music Recognized" "$title - $subtitle" -A Shazam -A YouTube)
+    case $action in
+        0) xdg-open "$url" >/dev/null 2>&1 ;;
+        1) xdg-open "https://www.youtube.com/results?search_query=$(jq -rn --arg q "$title - $subtitle" '$q|@uri')" >/dev/null 2>&1 ;;
+    esac
+) </dev/null >/dev/null 2>&1 &

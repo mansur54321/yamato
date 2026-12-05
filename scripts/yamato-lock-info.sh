@@ -86,10 +86,13 @@ cava)
 cava-run)
     command -v cava >/dev/null || exit 0
     config=$(mktemp --suffix=.cava)
-    trap 'rm -f "$config" "$frame"' EXIT
+    fifo=$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/yamato-lock-cava.XXXXXX.fifo")
+    mkfifo "$fifo"
+    cava_pid=
+    trap '[[ -n $cava_pid ]] && kill "$cava_pid" 2>/dev/null || true; rm -f "$config" "$fifo" "$frame" "$frame.tmp.$$"' EXIT
     cat > "$config" <<'EOF'
 [general]
-framerate = 20
+framerate = 15
 bars = 36
 [input]
 method = pulse
@@ -100,6 +103,8 @@ data_format = ascii
 ascii_max_range = 7
 EOF
     bars=(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
+    cava -p "$config" > "$fifo" 2>/dev/null &
+    cava_pid=$!
     while IFS= read -r line; do
         line=${line//;/}
         # Silence draws nothing; one space keeps the file from reading as "not yet".
@@ -108,8 +113,8 @@ EOF
         else
             for i in 0 1 2 3 4 5 6 7; do line=${line//$i/${bars[i]}}; done
         fi
-        printf '%s\n' "$line" > "$frame"
-    done < <(cava -p "$config" 2>/dev/null)
+        printf '%s\n' "$line" > "$frame.tmp.$$" && mv -f "$frame.tmp.$$" "$frame"
+    done < "$fifo"
     ;;
 type)
     # Lines in the mood of Serial Experiments Lain.

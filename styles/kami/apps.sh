@@ -15,20 +15,18 @@ oc_cli=$cfg/opencode/cli.json
 oc_kv=${XDG_STATE_HOME:-$HOME/.local/state}/opencode/kv.json
 cc=$HOME/.claude.json
 
-# jset FILE FILTER VALUE: set a JSON string in place, if the file is there.
+# jset FILE FILTER VALUE: set a JSON string atomically in place, if the file is there.
 jset() {
     [[ -f $1 ]] || return 0
     local tmp
-    tmp=$(mktemp) && jq --arg v "$3" "$2 = \$v" "$1" > "$tmp" && cat "$tmp" > "$1"
-    rm -f "$tmp"
+    tmp=$(mktemp "${1}.tmp.XXXXXX") && jq --arg v "$3" "$2 = \$v" "$1" > "$tmp" && mv -f "$tmp" "$1" || rm -f "${tmp:-}"
 }
 
-# jdel FILE PATH: drop a key in place, if the file is there.
+# jdel FILE PATH: drop a key atomically in place, if the file is there.
 jdel() {
     [[ -f $1 ]] || return 0
     local tmp
-    tmp=$(mktemp) && jq "del($2)" "$1" > "$tmp" && cat "$tmp" > "$1"
-    rm -f "$tmp"
+    tmp=$(mktemp "${1}.tmp.XXXXXX") && jq "del($2)" "$1" > "$tmp" && mv -f "$tmp" "$1" || rm -f "${tmp:-}"
 }
 
 # One at a time: styles switched in quick succession start `on` and `off` together,

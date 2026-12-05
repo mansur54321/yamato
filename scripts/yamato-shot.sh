@@ -38,8 +38,8 @@ output)
     ;;
 esac
 
-wl-copy --type image/png <"$file"
 if [[ $mode == edit ]] && command -v swappy >/dev/null; then
-    exec swappy -f "$file" -o "$file"
+    swappy -f "$file" -o "$file"
 fi
+wl-copy --type image/png <"$file"
 notify-send -a yamato -i "$file" "Снимок" "Скопирован и сохранён: ${file##*/}"
