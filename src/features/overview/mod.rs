@@ -19,12 +19,14 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gtk::{gdk, gio, glib, pango, prelude::*};
+use gtk::{gdk, gdk_pixbuf, gio, glib, pango, prelude::*};
 
 use crate::anim::{Anim, Motion};
 use crate::app::Shell;
 use crate::features::ii_bar::SuperNumbers;
 use crate::global_shortcuts;
+use crate::hypr::{self, Dispatch};
+use crate::niri::Backend;
 use crate::panel::{Panel, Placement};
 use crate::util;
 use crate::widgets::Reveal;
@@ -71,6 +73,8 @@ struct State {
     width: Anim,
     items: RefCell<Vec<Item>>,
     apps: RefCell<Vec<search::App>>,
+    apps_dirty: Cell<bool>,
+    frecency: RefCell<HashMap<String, u32>>,
     emojis: Vec<&'static str>,
     clips: RefCell<Vec<String>>,
     clips_loaded: Cell<bool>,
@@ -82,20 +86,26 @@ struct State {
     icons: RefCell<HashMap<String, gtk::IconPaintable>>,
     math: RefCell<String>,
     math_timer: RefCell<Option<glib::SourceId>>,
+    math_proc: RefCell<Option<gio::Subprocess>>,
     math_gen: Cell<u64>,
-    /// Bumped by every render, so rows still pending from an older one stop.
+    /// Bumped by every render and on close, so rows still pending stop.
     render_gen: Cell<u64>,
+    /// Number of rows currently materialized in `self.list`.
+    built_rows: Cell<usize>,
+    render_highlight: RefCell<String>,
+    render_color: RefCell<String>,
     scripts: RefCell<Vec<(String, String)>>,
     songrec: RefCell<Option<gio::Subprocess>>,
-    /// Opened into a prefix (ii's dontAutoCancelSearch): the same command closes it.
+    /// Opened into a prefix (ii's dontAutoCancelSearch): repeating the same prefix closes it.
     keep_query: Cell<bool>,
+    keep_prefix: RefCell<String>,
 }
 
 pub fn init(shell: &Shell) {
     shell.register_panel("overview", build);
     shell.register_command(
         "overview",
-        "[toggle|workspaces|search [prefix]]  ii overview; `search ;` clipboard, `search :` emoji",
+        "[toggle|workspaces|search [prefix]]  ii overview; `search ;` clipboard, `search :` emoji, `search @` windows",
         |shell, args| {
             let current = CURRENT.with(|c| c.borrow().upgrade()).filter(|s| s.panel.is_open());
             match args.first().map(String::as_str).unwrap_or("toggle") {
@@ -103,7 +113,7 @@ pub fn init(shell: &Shell) {
                 "search" => {
                     let prefix = args.get(1).cloned().unwrap_or_default();
                     match current {
-                        Some(s) if s.keep_query.get() => s.panel.close(),
+                        Some(s) if s.keep_query.get() && *s.keep_prefix.borrow() == prefix => s.panel.close(),
                         Some(s) => s.preset(&prefix, false),
                         None => {
                             PENDING.with(|p| p.replace(Some(prefix)));
@@ -231,7 +241,9 @@ fn build(shell: &Shell) -> Panel {
         music: music.clone(),
         probe,
         items: RefCell::default(),
-        apps: RefCell::default(),
+        apps: RefCell::new(search::apps()),
+        apps_dirty: Cell::new(false),
+        frecency: RefCell::new(load_frecency()),
         emojis: search::emojis(),
         clips: RefCell::default(),
         clips_loaded: Cell::new(false),
@@ -240,12 +252,26 @@ fn build(shell: &Shell) -> Panel {
         icons: RefCell::default(),
         math: RefCell::default(),
         math_timer: RefCell::default(),
+        math_proc: RefCell::default(),
         math_gen: Cell::new(0),
         render_gen: Cell::new(0),
-        scripts: RefCell::default(),
+        built_rows: Cell::new(0),
+        render_highlight: RefCell::default(),
+        render_color: RefCell::default(),
+        scripts: RefCell::new(user_scripts()),
         songrec: RefCell::default(),
         keep_query: Cell::new(false),
+        keep_prefix: RefCell::default(),
     });
+    // Re-index desktop entries only when installed apps actually change.
+    let weak = Rc::downgrade(&state);
+    let app_mon = gio::AppInfoMonitor::get();
+    app_mon.connect_changed(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.apps_dirty.set(true);
+        }
+    });
+    std::mem::forget(app_mon);
     // Another icon theme: the cached icons are the old one's.
     let weak = Rc::downgrade(&state);
     gtk::IconTheme::for_display(&state.list.display()).connect_changed(move |_| {
@@ -258,7 +284,10 @@ fn build(shell: &Shell) -> Panel {
     let e = entry.downgrade();
     state.width.connect_update(move |v| {
         if let Some(e) = e.upgrade() {
-            e.set_width_request(v.round() as i32);
+            let next = v.round() as i32;
+            if e.width_request() != next {
+                e.set_width_request(next);
+            }
         }
     });
 
@@ -267,7 +296,23 @@ fn build(shell: &Shell) -> Panel {
     let s = state.clone();
     panel.connect_closed(move || {
         s.keep_query.set(false);
+        s.keep_prefix.borrow_mut().clear();
+        s.render_gen.set(s.render_gen.get().wrapping_add(1));
+        s.math_gen.set(s.math_gen.get().wrapping_add(1));
+        if let Some(id) = s.math_timer.take() {
+            id.remove();
+        }
+        if let Some(proc) = s.math_proc.take() {
+            proc.force_exit();
+        }
+        s.math.borrow_mut().clear();
         s.grid.set_open(false);
+        // Drop materialized rows so full clipboard/icon textures free RAM/VRAM at once.
+        while let Some(child) = s.list.first_child() {
+            s.list.remove(&child);
+        }
+        s.built_rows.set(0);
+        s.items.borrow_mut().clear();
         s.images.borrow_mut().clear();
     });
 
@@ -311,20 +356,30 @@ fn build(shell: &Shell) -> Panel {
 
 impl State {
     fn opened(self: &Rc<Self>) {
-        self.apps.replace(search::apps());
-        self.scripts.replace(user_scripts());
+        if self.apps_dirty.replace(false) {
+            self.apps.replace(search::apps());
+            self.scripts.replace(user_scripts());
+        }
         self.clips_loaded.set(false);
         self.read_clipboard();
         self.grid.set_open(true);
+        let prev = self.text();
         match PENDING.with(|p| p.take()) {
-            Some(text) => self.preset(&text, true),
+            Some(text) => {
+                self.preset(&text, true);
+                if prev == text {
+                    self.changed();
+                }
+            }
             None => {
                 self.keep_query.set(false);
+                self.keep_prefix.borrow_mut().clear();
                 self.entry.set_text("");
+                if prev.is_empty() {
+                    self.changed();
+                }
             }
         }
-        // `changed` does not run for an entry that stays empty.
-        self.changed();
         self.entry.grab_focus();
         self.entry.set_position(-1);
     }
@@ -332,6 +387,7 @@ impl State {
     /// Opens into `text` (a prefix), as ii's toggleClipboard / toggleEmojis do.
     fn preset(self: &Rc<Self>, text: &str, jump: bool) {
         self.keep_query.set(true);
+        self.keep_prefix.replace(text.to_owned());
         self.entry.set_text(text);
         self.entry.set_position(-1);
         if jump {
@@ -355,16 +411,65 @@ impl State {
         }
         if search::wants_math(&text) {
             self.schedule_math(&text);
+        } else {
+            self.math_gen.set(self.math_gen.get().wrapping_add(1));
+            if let Some(id) = self.math_timer.take() {
+                id.remove();
+            }
+            if let Some(proc) = self.math_proc.take() {
+                proc.force_exit();
+            }
+            self.math.borrow_mut().clear();
         }
         self.render(0);
     }
 
+    fn open_windows(&self) -> Vec<search::WinEntry> {
+        let state = self.shell.niri().state();
+        let apps = self.apps.borrow();
+        let mut wins: Vec<search::WinEntry> = state
+            .windows
+            .windows
+            .values()
+            .map(|w| {
+                let app_id = w.app_id.clone().unwrap_or_default();
+                let title = w.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| app_id.clone());
+                let workspace = w
+                    .workspace_id
+                    .and_then(|id| state.workspaces.workspaces.get(&id))
+                    .map(|ws| ws.name.clone().unwrap_or_else(|| ws.idx.to_string()))
+                    .unwrap_or_default();
+                let lower = app_id.to_lowercase();
+                let icon = apps
+                    .iter()
+                    .find(|a| {
+                        let stem = a.id.trim_end_matches(".desktop").to_lowercase();
+                        stem == lower || stem.rsplit('.').next() == Some(lower.as_str())
+                    })
+                    .and_then(|a| a.info.icon());
+                search::WinEntry { id: w.id, title, app_id, workspace, icon }
+            })
+            .collect();
+        wins.sort_by(|a, b| a.workspace.cmp(&b.workspace).then_with(|| a.title.cmp(&b.title)));
+        wins
+    }
+
     fn query(&self, text: &str) -> Vec<Item> {
         let apps = self.apps.borrow();
+        let windows = if text.starts_with(search::WINDOW) { self.open_windows() } else { Vec::new() };
+        let frecency = self.frecency.borrow();
         let clips = self.clips.borrow();
         let math = self.math.borrow();
         let scripts = self.scripts.borrow();
-        let src = search::Sources { apps: &apps, clips: &clips, emojis: &self.emojis, math: &math, scripts: &scripts };
+        let src = search::Sources {
+            apps: &apps,
+            windows: &windows,
+            frecency: &frecency,
+            clips: &clips,
+            emojis: &self.emojis,
+            math: &math,
+            scripts: &scripts,
+        };
         search::query(text, &src)
     }
 
@@ -399,35 +504,71 @@ impl State {
         self.scroller.set_visible(shown);
         let highlight = search::clean_any_prefix(&text).to_owned();
         let color = hex(&self.probe.color());
+        self.render_highlight.replace(highlight.clone());
+        self.render_color.replace(color.clone());
         let total = items.len().min(MAX_ROWS);
-        for item in items.iter().take(FIRST_ROWS.min(total)) {
+        let initial = FIRST_ROWS.min(total);
+        for item in items.iter().take(initial) {
             let row = self.row(item, &highlight, &color);
             self.list.append(&row);
         }
-        let generation = self.render_gen.get() + 1;
+        if shown && total == 0 {
+            let empty = gtk::Label::builder()
+                .label("Ничего не найдено")
+                .css_classes(["dim", "ov-empty"])
+                .margin_top(14)
+                .margin_bottom(14)
+                .build();
+            let row = gtk::ListBoxRow::builder()
+                .activatable(false)
+                .selectable(false)
+                .focusable(false)
+                .child(&empty)
+                .build();
+            self.list.append(&row);
+        }
+        self.built_rows.set(initial);
+        let generation = self.render_gen.get().wrapping_add(1);
         self.render_gen.set(generation);
-        if total > FIRST_ROWS {
-            self.append_later(generation, FIRST_ROWS, highlight, color);
+        if total > initial {
+            self.append_later(generation, highlight, color);
         }
         self.items.replace(items);
-        self.select(select);
+        if total > 0 {
+            self.select(select.min(total - 1));
+        }
     }
 
-    /// Appends the rows from `next` on, a batch per frame, once typing has paused:
-    /// a hundred rows cost tens of milliseconds to style and lay out, which while
-    /// the pill is still growing, or the next letter is on its way, shows as a
-    /// stutter. Another render in the meantime drops them.
-    fn append_later(self: &Rc<Self>, generation: u64, next: usize, highlight: String, color: String) {
+    /// Materializes rows up to `target` immediately so Down/Page_Down never stall
+    /// waiting for the 350ms background append delay.
+    fn ensure_rows(self: &Rc<Self>, target: usize) {
+        let items = self.items.borrow();
+        let total = items.len().min(MAX_ROWS);
+        let need = target.min(total);
+        let have = self.built_rows.get();
+        if have >= need {
+            return;
+        }
+        let highlight = self.render_highlight.borrow().clone();
+        let color = self.render_color.borrow().clone();
+        for item in &items[have..need] {
+            let row = self.row(item, &highlight, &color);
+            self.list.append(&row);
+        }
+        self.built_rows.set(need);
+    }
+
+    /// Appends the rows past `built_rows`, a batch per frame, once typing has paused.
+    fn append_later(self: &Rc<Self>, generation: u64, highlight: String, color: String) {
         let weak = Rc::downgrade(self);
         glib::timeout_add_local_once(APPEND_DELAY, move || {
             let Some(s) = weak.upgrade().filter(|s| s.render_gen.get() == generation) else { return };
-            s.append_rows(generation, next, highlight, color);
+            s.append_rows(generation, highlight, color);
         });
     }
 
-    fn append_rows(self: &Rc<Self>, generation: u64, next: usize, highlight: String, color: String) {
+    fn append_rows(self: &Rc<Self>, generation: u64, highlight: String, color: String) {
         let weak = Rc::downgrade(self);
-        let next = Cell::new(next);
         self.list.add_tick_callback(move |_, _| {
             let Some(s) = weak.upgrade() else { return glib::ControlFlow::Break };
             if s.render_gen.get() != generation {
@@ -435,12 +576,13 @@ impl State {
             }
             let items = s.items.borrow();
             let total = items.len().min(MAX_ROWS);
-            let (from, end) = (next.get().min(total), (next.get() + ROWS_PER_FRAME).min(total));
+            let from = s.built_rows.get().min(total);
+            let end = (from + ROWS_PER_FRAME).min(total);
             for item in &items[from..end] {
                 let row = s.row(item, &highlight, &color);
                 s.list.append(&row);
             }
-            next.set(end);
+            s.built_rows.set(end);
             if end < total { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
         });
     }
@@ -558,18 +700,26 @@ impl State {
         glib::spawn_future_local(async move {
             let input = glib::Bytes::from(line.as_bytes());
             let Ok((Some(bytes), _)) = proc.communicate_future(Some(&input)).await else { return };
-            let Ok(texture) = gdk::Texture::from_bytes(&bytes) else { return };
+            // Decode and downscale off the main thread so 4K clipboard screenshots
+            // never stall the UI or consume ~33 MB each in VRAM.
+            let decoded = gio::spawn_blocking(move || decode_scaled_clip(&bytes)).await.ok().flatten();
+            let Some((pixels, w, h, stride, alpha)) = decoded else { return };
+            let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+            let texture: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &pixels, stride).into();
             if let Some(p) = p.upgrade() {
                 size_image(&p, &texture);
             }
-            if let Some(s) = weak.upgrade() {
+            if let Some(s) = weak.upgrade()
+                && s.panel.is_open()
+            {
                 s.images.borrow_mut().insert(line, texture);
             }
         });
         picture
     }
 
-    fn select(&self, index: usize) {
+    fn select(self: &Rc<Self>, index: usize) {
+        self.ensure_rows(index + 1);
         let Some(row) = self.list.row_at_index(index as i32) else { return };
         self.list.select_row(Some(&row));
         // Scroll it into view without taking the focus from the entry.
@@ -591,6 +741,29 @@ impl State {
     fn key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagation {
         let empty = self.entry.text().is_empty();
         let rows = self.items.borrow().len().min(MAX_ROWS);
+        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+        if ctrl && rows > 0 {
+            // Ctrl+J/N and Ctrl+K/P navigate without leaving home row; Ctrl+1..9 launch directly.
+            match key {
+                gdk::Key::j | gdk::Key::J | gdk::Key::n | gdk::Key::N => {
+                    self.select((self.selected() + 1).min(rows - 1));
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::k | gdk::Key::K | gdk::Key::p | gdk::Key::P => {
+                    self.select(self.selected().saturating_sub(1));
+                    return glib::Propagation::Stop;
+                }
+                _ => {
+                    if let Some(digit) = key.to_unicode().and_then(|c| c.to_digit(10))
+                        && (1..=9).contains(&digit)
+                        && ((digit - 1) as usize) < rows
+                    {
+                        self.activate((digit - 1) as i32);
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
+        }
         match key {
             gdk::Key::Left | gdk::Key::KP_Left if empty => self.grid.move_cursor(-1, 0),
             gdk::Key::Right | gdk::Key::KP_Right if empty => self.grid.move_cursor(1, 0),
@@ -613,7 +786,12 @@ impl State {
             gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
                 let name = self.items.borrow().get(self.selected()).map(|i| i.name.clone());
                 if let Some(name) = name {
-                    self.entry.set_text(&name);
+                    let current = self.text();
+                    let completed = match search::active_prefix(&current) {
+                        Some(p) if !name.starts_with(p) => format!("{p}{name}"),
+                        _ => name,
+                    };
+                    self.entry.set_text(&completed);
                     self.entry.set_position(-1);
                 }
             }
@@ -648,14 +826,33 @@ impl State {
     }
 
     fn execute(self: &Rc<Self>, run: &Run) {
-        let launch_ctx = || gdk::Display::default().map(|d| d.app_launch_context());
         match run {
-            Run::App(info, terminal) => {
+            Run::App(info, id, terminal) => {
+                if !id.is_empty() && !util::is_test() {
+                    let mut frec = self.frecency.borrow_mut();
+                    *frec.entry(id.clone()).or_insert(0) += 1;
+                    save_frecency(&frec);
+                }
                 if *terminal {
                     let cmd = info.commandline().map(|c| search::strip_field_codes(&c.to_string_lossy())).unwrap_or_default();
                     util::spawn(&format!("{} -e '{}'", search::TERMINAL, cmd.replace('\'', r"'\''")));
-                } else if let Err(e) = info.launch(&[], launch_ctx().as_ref()) {
-                    log::warn!("overview: launch {}: {e}", info.name());
+                } else {
+                    util::launch_app_info(info);
+                }
+            }
+            Run::FocusWindow(id) => {
+                let id = *id;
+                match self.shell.niri().backend() {
+                    Backend::Hyprland => {
+                        let addr = format!("0x{id:x}");
+                        gio::spawn_blocking(move || {
+                            if let Err(e) = hypr::dispatch(Dispatch::FocusWindow(&addr)) {
+                                log::warn!("overview: focus window {addr}: {e}");
+                            }
+                        });
+                    }
+                    Backend::Niri => self.shell.niri().action(niri_ipc::Action::FocusWindow { id }),
+                    Backend::None => {}
                 }
             }
             Run::Copy(text) => util::spawn_argv(&["wl-copy", "--", text]),
@@ -685,9 +882,7 @@ impl State {
             Run::Shell(cmd) => util::spawn_argv(&["bash", "-c", cmd]),
             Run::Url(url) => {
                 let uri = glib::Uri::escape_string(url, Some("!$&'()*+,;=:@/?#%"), false);
-                if let Err(e) = gio::AppInfo::launch_default_for_uri(&uri, launch_ctx().as_ref()) {
-                    log::warn!("overview: open {uri}: {e}");
-                }
+                util::open_uri(&uri);
             }
             Run::Action(action, args) => self.run_action(action, args),
             Run::Script(path, args) => {
@@ -701,30 +896,88 @@ impl State {
 
     fn run_action(&self, action: &str, args: &str) {
         let ii = config_home().join("quickshell/ii/scripts/colors");
-        let switchwall = ii.join("switchwall.sh").to_string_lossy().into_owned();
+        let switchwall = ii.join("switchwall.sh");
         match action {
-            "accentcolor" => {
-                let mut argv = vec![switchwall.as_str(), "--noswitch", "--color"];
+            "accentcolor" if switchwall.is_file() => {
+                let sw = switchwall.to_string_lossy();
+                let mut argv = vec![sw.as_ref(), "--noswitch", "--color"];
                 if !args.is_empty() {
                     argv.push(args);
                 }
                 util::spawn_argv(&argv);
             }
-            "dark" | "light" => util::spawn_argv(&[&switchwall, "--mode", action, "--noswitch"]),
+            "dark" | "light" => {
+                // If the active style has a day/night twin (kami <-> yoru), switch it natively.
+                let cur = self.shell.style().current();
+                if action == "dark" && cur == "kami" {
+                    let _ = self.shell.style().apply("yoru");
+                } else if action == "light" && cur == "yoru" {
+                    let _ = self.shell.style().apply("kami");
+                } else if switchwall.is_file() {
+                    util::spawn_argv(&[&switchwall.to_string_lossy(), "--mode", action, "--noswitch"]);
+                }
+            }
             "konachanwallpaper" => {
-                util::spawn_argv(&[&ii.join("random/random_konachan_wall.sh").to_string_lossy()]);
+                let script = ii.join("random/random_konachan_wall.sh");
+                if script.is_file() {
+                    util::spawn_argv(&[&script.to_string_lossy()]);
+                } else {
+                    util::spawn_argv(&["yamato-wallpaper"]);
+                }
             }
             "todo" => {
                 let argv = ["todo".to_owned(), "add".to_owned(), args.to_owned()];
-                if let Err(e) = self.shell.run_command(&argv) {
-                    self.shell.notify("Todo", &e);
+                match self.shell.run_command(&argv) {
+                    Ok(msg) => self.shell.osd().show("完", &msg, None),
+                    Err(e) => self.shell.notify("Todo", &e),
                 }
             }
-            "wallpaper" => {
-                if let Err(e) = self.shell.open_panel("wallpaper") {
+            "wallpaper" | "settings" | "system" | "bluetooth" | "vpn" => {
+                if let Err(e) = self.shell.open_panel(action) {
                     log::warn!("overview: {e}");
                 }
             }
+            "wifi" => {
+                if let Err(e) = self.shell.open_panel("network") {
+                    log::warn!("overview: {e}");
+                }
+            }
+            "style" => {
+                let arg = if args.is_empty() { "next" } else { args.trim() };
+                if let Err(e) = self.shell.run_command(&["style".into(), arg.into()]) {
+                    self.shell.notify("Style", &e);
+                }
+            }
+            "dnd" => {
+                let arg = if args.is_empty() { "toggle" } else { args.trim() };
+                if let Ok(state) = self.shell.run_command(&["dnd".into(), arg.into()]) {
+                    self.shell.osd().show("静", &format!("DND {state}"), None);
+                }
+            }
+            "dt" => {
+                let mut argv = vec!["dt".to_owned()];
+                if args.trim().is_empty() {
+                    argv.push("toggle".into());
+                } else {
+                    argv.extend(args.split_whitespace().map(str::to_owned));
+                }
+                if let Err(e) = self.shell.run_command(&argv) {
+                    self.shell.notify("Devil Trigger", &e);
+                }
+            }
+            "game" => {
+                let arg = if args.is_empty() { "toggle" } else { args.trim() };
+                let _ = self.shell.run_command(&["game".into(), arg.into()]);
+            }
+            "night" => {
+                let _ = self.shell.open_panel("quick");
+            }
+            "reload" => {
+                let _ = self.shell.run_command(&["reload".into()]);
+                self.shell.osd().show("更", "Style reloaded", None);
+            }
+            "lock" => util::spawn_argv(&["sh", "-c", "loginctl lock-session; sleep 1; pidof -q hyprlock || exec yamato-lock"]),
+            "suspend" => util::spawn_argv(&["yamato-suspend"]),
             "wipeclipboard" => util::spawn_argv(&["cliphist", "wipe"]),
             _ => {}
         }
@@ -768,25 +1021,38 @@ impl State {
         if let Some(id) = self.math_timer.take() {
             id.remove();
         }
-        let generation = self.math_gen.get() + 1;
+        if let Some(proc) = self.math_proc.take() {
+            proc.force_exit();
+        }
+        let generation = self.math_gen.get().wrapping_add(1);
         self.math_gen.set(generation);
-        let expr = search::math_expression(text).to_owned();
+        let expr = search::math_expression(text).trim().to_owned();
+        if expr.is_empty() {
+            self.math.borrow_mut().clear();
+            return;
+        }
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(MATH_DELAY, move || {
             let Some(s) = weak.upgrade() else { return };
             s.math_timer.take();
             let Ok(proc) = gio::Subprocess::newv(
-                &["qalc".as_ref(), "-t".as_ref(), expr.as_ref()],
+                &["qalc".as_ref(), "-t".as_ref(), "--".as_ref(), expr.as_ref()],
                 gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
             ) else {
                 return;
             };
+            s.math_proc.replace(Some(proc.clone()));
             let weak = Rc::downgrade(&s);
             glib::spawn_future_local(async move {
                 let Ok((Some(out), _)) = proc.communicate_future(None).await else { return };
                 let Some(s) = weak.upgrade().filter(|s| s.math_gen.get() == generation) else { return };
-                let out = String::from_utf8_lossy(&out);
-                let result = out.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
+                s.math_proc.take();
+                let result = if proc.is_successful() {
+                    let out = String::from_utf8_lossy(&out);
+                    out.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned()
+                } else {
+                    String::new()
+                };
                 if *s.math.borrow() != result {
                     s.math.replace(result);
                     s.render_math();
@@ -834,7 +1100,45 @@ fn prefix_icon(text: &str) -> &'static str {
         Some(search::MATH) => "calculate",
         Some(search::SHELL) => "terminal",
         Some(search::WEB) => "travel_explore",
+        Some(search::WINDOW) => "web_asset",
         _ => "search",
+    }
+}
+
+fn decode_scaled_clip(bytes: &glib::Bytes) -> Option<(glib::Bytes, i32, i32, usize, bool)> {
+    let stream = gio::MemoryInputStream::from_bytes(bytes);
+    let pixbuf = gdk_pixbuf::Pixbuf::from_stream_at_scale(
+        &stream,
+        IMAGE_MAX_WIDTH as i32,
+        IMAGE_MAX_HEIGHT as i32,
+        true,
+        gio::Cancellable::NONE,
+    )
+    .ok()?;
+    let (w, h, stride, alpha) = (
+        pixbuf.width(),
+        pixbuf.height(),
+        pixbuf.rowstride() as usize,
+        pixbuf.has_alpha(),
+    );
+    let pixels = pixbuf.read_pixel_bytes();
+    Some((pixels, w, h, stride, alpha))
+}
+
+fn frecency_path() -> std::path::PathBuf {
+    util::state_dir().join("launch-history.json")
+}
+
+fn load_frecency() -> HashMap<String, u32> {
+    std::fs::read_to_string(frecency_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_frecency(map: &HashMap<String, u32>) {
+    if let Ok(json) = serde_json::to_vec(map) {
+        let _ = util::write_atomic(&frecency_path(), &json);
     }
 }
 

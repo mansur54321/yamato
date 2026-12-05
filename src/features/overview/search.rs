@@ -3,6 +3,8 @@
 //! the prefix's own result (`=`/digit math, `$` command, `?` web), then the `/`
 //! actions, then the default command, math and web results.
 
+use std::collections::HashMap;
+
 use gtk::{gio, prelude::*};
 
 pub const ACTION: &str = "/";
@@ -12,15 +14,36 @@ pub const EMOJIS: &str = ":";
 pub const MATH: &str = "=";
 pub const SHELL: &str = "$";
 pub const WEB: &str = "?";
-const PREFIXES: [&str; 7] = [ACTION, APP, CLIPBOARD, EMOJIS, MATH, SHELL, WEB];
+pub const WINDOW: &str = "@";
+const PREFIXES: [&str; 8] = [ACTION, APP, CLIPBOARD, EMOJIS, MATH, SHELL, WEB, WINDOW];
 
 pub const ENGINE: &str = "https://www.google.com/search?q=";
 pub const EXCLUDED_SITES: [&str; 1] = ["quora.com"];
 pub const TERMINAL: &str = "kitty -1";
 
-/// ii's built-in `/` actions, in its order. `superpaste` is left out: it types
-/// Ctrl+V through ydotool.
-pub const ACTIONS: [&str; 7] = ["accentcolor", "dark", "konachanwallpaper", "light", "todo", "wallpaper", "wipeclipboard"];
+/// Built-in `/` actions: ii's original set plus native yamato controls.
+pub const ACTIONS: [&str; 20] = [
+    "accentcolor",
+    "bluetooth",
+    "dark",
+    "dnd",
+    "dt",
+    "game",
+    "konachanwallpaper",
+    "light",
+    "lock",
+    "night",
+    "reload",
+    "settings",
+    "style",
+    "suspend",
+    "system",
+    "todo",
+    "vpn",
+    "wallpaper",
+    "wifi",
+    "wipeclipboard",
+];
 
 const EMOJI_SCRIPT: &str = include_str!("../../../scripts/yamato-emoji.sh");
 
@@ -37,8 +60,10 @@ pub enum Icon {
 
 #[derive(Clone)]
 pub enum Run {
-    /// A desktop entry, and whether it wants a terminal.
-    App(gio::AppInfo, bool),
+    /// A desktop entry, its id (for frecency), and whether it wants a terminal.
+    App(gio::AppInfo, String, bool),
+    /// Focus an already open window by its compositor id.
+    FocusWindow(u64),
     /// Text onto the clipboard.
     Copy(String),
     /// A `cliphist list` line, decoded back onto the clipboard.
@@ -51,6 +76,15 @@ pub enum Run {
     Action(String, String),
     /// A user script from ii's actions folder.
     Script(String, String),
+}
+
+#[derive(Clone)]
+pub struct WinEntry {
+    pub id: u64,
+    pub title: String,
+    pub app_id: String,
+    pub workspace: String,
+    pub icon: Option<gio::Icon>,
 }
 
 #[derive(Clone)]
@@ -91,7 +125,10 @@ impl Item {
 
 pub struct App {
     pub info: gio::AppInfo,
+    pub id: String,
     pub name: String,
+    /// GenericName, Keywords, Comment and executable stem for rich matching.
+    pub keywords: String,
     terminal: bool,
     /// Desktop actions: name and command line without field codes.
     actions: Vec<(String, String)>,
@@ -105,15 +142,32 @@ pub fn apps() -> Vec<App> {
         .filter(|a| a.should_show())
         .filter(|a| seen.insert(a.id().map(|s| s.to_string()).unwrap_or_default()))
         .map(|info| {
-            // gio's AppInfo has no Terminal key or desktop actions; read them from the file.
-            let file = info.id().and_then(|id| {
+            let id = info.id().map(|s| s.to_string()).unwrap_or_default();
+            // gio's AppInfo has no Terminal key, keywords or desktop actions; read from the file.
+            let file = (!id.is_empty()).then(|| {
                 let key = gtk::glib::KeyFile::new();
-                key.load_from_data_dirs(format!("applications/{id}"), gtk::glib::KeyFileFlags::NONE).ok()?;
-                Some(key)
-            });
+                key.load_from_data_dirs(format!("applications/{id}"), gtk::glib::KeyFileFlags::NONE)
+                    .ok()
+                    .map(|_| key)
+            }).flatten();
             let (mut terminal, mut actions) = (false, Vec::new());
+            let mut kw = Vec::new();
+            if let Some(exe) = info.executable().file_name() {
+                kw.push(exe.to_string_lossy().into_owned());
+            }
+            if let Some(desc) = info.description() {
+                kw.push(desc.to_string());
+            }
             if let Some(key) = file {
                 terminal = key.boolean("Desktop Entry", "Terminal").unwrap_or(false);
+                if let Ok(generic) = key.locale_string("Desktop Entry", "GenericName", None) {
+                    kw.push(generic.to_string());
+                }
+                if let Ok(list) = key.locale_string_list("Desktop Entry", "Keywords", None) {
+                    for w in list {
+                        kw.push(w.to_string());
+                    }
+                }
                 for a in key.string_list("Desktop Entry", "Actions").unwrap_or_default().iter().take(4) {
                     let group = format!("Desktop Action {a}");
                     if let (Ok(name), Ok(exec)) = (key.locale_string(&group, "Name", None), key.string(&group, "Exec")) {
@@ -121,7 +175,14 @@ pub fn apps() -> Vec<App> {
                     }
                 }
             }
-            App { name: info.name().to_string(), info, terminal, actions }
+            App {
+                name: info.name().to_string(),
+                id,
+                keywords: kw.join(" "),
+                info,
+                terminal,
+                actions,
+            }
         })
         .collect()
 }
@@ -141,6 +202,8 @@ pub fn emojis() -> Vec<&'static str> {
 /// Everything a query is answered from.
 pub struct Sources<'a> {
     pub apps: &'a [App],
+    pub windows: &'a [WinEntry],
+    pub frecency: &'a HashMap<String, u32>,
     pub clips: &'a [String],
     pub emojis: &'a [&'static str],
     pub math: &'a str,
@@ -150,6 +213,11 @@ pub struct Sources<'a> {
 
 pub fn clean_prefix<'a>(query: &'a str, prefix: &str) -> &'a str {
     query.strip_prefix(prefix).unwrap_or(query)
+}
+
+/// Returns the active prefix character if the query starts with one.
+pub fn active_prefix(query: &str) -> Option<&'static str> {
+    PREFIXES.iter().copied().find(|p| query.starts_with(p))
 }
 
 /// The query without whichever prefix it starts with: what result names are
@@ -170,6 +238,8 @@ pub fn wants_math(query: &str) -> bool {
     !query.is_empty()
         && !query.starts_with(CLIPBOARD)
         && !query.starts_with(EMOJIS)
+        && !query.starts_with(WINDOW)
+        && !query.starts_with(ACTION)
         && (query.starts_with(MATH) || query.bytes().any(|b| b.is_ascii_digit()))
 }
 
@@ -234,12 +304,44 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
             })
             .collect();
     }
+    if let Some(search) = query.strip_prefix(WINDOW) {
+        let needle = prepare_needle(search);
+        let mut scored: Vec<(i64, &WinEntry)> = src
+            .windows
+            .iter()
+            .filter_map(|w| {
+                let by_title = fuzzy_prepared(&needle, &w.title);
+                let by_app = fuzzy_prepared(&needle, &w.app_id).map(|s| s - 150);
+                by_title.into_iter().chain(by_app).max().map(|s| (s, w))
+            })
+            .collect();
+        scored.sort_by_key(|(s, _)| -s);
+        return scored
+            .into_iter()
+            .map(|(_, w)| {
+                let icon = w.icon.clone().map(Icon::System).unwrap_or(Icon::Material("web_asset"));
+                let kind = if w.workspace.is_empty() {
+                    w.app_id.clone()
+                } else {
+                    format!("WS {} · {}", w.workspace, w.app_id)
+                };
+                Item::new(w.title.clone(), &kind, "Focus", icon, Run::FocusWindow(w.id))
+            })
+            .collect();
+    }
 
     let mut math = Item::new(src.math, "Math result", "Copy", Icon::Material("calculate"), Run::Copy(src.math.into()));
     math.mono = true;
     let command_line = clean_prefix(query, SHELL).replace("file://", "");
     let run = if query.starts_with("sudo") {
-        format!("{TERMINAL} fish -C '{}'", command_line.replace('\'', r"'\''"))
+        let escaped = command_line.replace('\'', r"'\''");
+        let shell = std::env::var("SHELL").unwrap_or_default();
+        if shell.ends_with("/fish") {
+            format!("{TERMINAL} fish -C '{escaped}'")
+        } else {
+            let sh = if shell.is_empty() { "sh" } else { shell.as_str() };
+            format!("{TERMINAL} {sh} -ic '{escaped}; printf \"\\n[done] \"; read -r _'")
+        }
     } else {
         command_line.clone()
     };
@@ -266,7 +368,24 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
         out.push(web.clone());
     }
 
-    out.extend(ranked(src.apps.iter(), clean_prefix(query, APP), |a| a.name.as_str()).map(app_item));
+    let app_needle = prepare_needle(clean_prefix(query, APP));
+    let mut app_scored: Vec<(i64, &App)> = src
+        .apps
+        .iter()
+        .filter_map(|a| {
+            let by_name = fuzzy_prepared(&app_needle, &a.name);
+            let by_kw = if app_needle.len() >= 2 && !a.keywords.is_empty() {
+                fuzzy_prepared(&app_needle, &a.keywords).map(|s| s - 450)
+            } else {
+                None
+            };
+            let base = by_name.into_iter().chain(by_kw).max()?;
+            let boost = i64::from(src.frecency.get(&a.id).copied().unwrap_or(0).min(20)) * 35;
+            Some((base + boost, a))
+        })
+        .collect();
+    app_scored.sort_by_key(|(s, _)| -s);
+    out.extend(app_scored.into_iter().map(|(_, a)| app_item(a)));
 
     let args = query.split(' ').skip(1).collect::<Vec<_>>().join(" ");
     let builtin = ACTIONS.iter().map(|a| (a.to_string(), None));
@@ -287,7 +406,7 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     if !starts_shell {
         out.push(command);
     }
-    if !starts_number && !starts_math && wants_math(query) {
+    if !starts_number && !starts_math && wants_math(query) && !src.math.is_empty() {
         out.push(math);
     }
     if !starts_web {
@@ -298,7 +417,13 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
 
 fn app_item(app: &App) -> Item {
     let icon = app.info.icon().map(Icon::System).unwrap_or(Icon::Material("apps"));
-    let mut item = Item::new(app.name.clone(), "App", "Open", icon, Run::App(app.info.clone(), app.terminal));
+    let mut item = Item::new(
+        app.name.clone(),
+        "App",
+        "Open",
+        icon,
+        Run::App(app.info.clone(), app.id.clone(), app.terminal),
+    );
     item.actions = app
         .actions
         .iter()
@@ -307,58 +432,92 @@ fn app_item(app: &App) -> Item {
     item
 }
 
+fn prepare_needle(needle: &str) -> Vec<char> {
+    needle.chars().flat_map(char::to_lowercase).filter(|c| !c.is_whitespace()).collect()
+}
+
 /// Items matching `needle`, best first; all of them, in order, for an empty one.
 fn ranked<'a, T>(items: impl Iterator<Item = &'a T>, needle: &str, key: impl Fn(&T) -> &str) -> impl Iterator<Item = &'a T>
 where
     T: 'a + ?Sized,
 {
-    let mut scored: Vec<(i64, &T)> = items.filter_map(|t| fuzzy(needle, key(t)).map(|s| (s, t))).collect();
+    let prepared = prepare_needle(needle);
+    let mut scored: Vec<(i64, &T)> = items
+        .filter_map(|t| fuzzy_prepared(&prepared, key(t)).map(|s| (s, t)))
+        .collect();
     scored.sort_by_key(|(s, _)| -s);
     scored.into_iter().map(|(_, t)| t)
 }
 
-/// A fuzzysort-like score: `None` when `needle` is not a subsequence of `hay`
-/// (case-insensitive); contiguous runs, word starts and early matches score higher.
-pub fn fuzzy(needle: &str, hay: &str) -> Option<i64> {
-    let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).filter(|c| !c.is_whitespace()).collect();
+/// Zero-allocation streaming fuzzy score against a pre-lowercased needle.
+fn fuzzy_prepared(needle: &[char], hay: &str) -> Option<i64> {
     if needle.is_empty() {
         return Some(0);
     }
-    let hay: Vec<char> = hay.chars().flat_map(char::to_lowercase).collect();
+    let mut ni = 0usize;
     let mut score = 0i64;
-    let mut at = 0usize;
     let mut last: Option<usize> = None;
-    for &c in &needle {
-        let i = (at..hay.len()).find(|&i| hay[i] == c)?;
-        let word_start = i == 0 || !hay[i - 1].is_alphanumeric();
-        score += match last {
-            Some(l) if l + 1 == i => 10,
-            _ if word_start => 8,
-            Some(l) => -((i - l) as i64).min(10),
-            None => -(i as i64).min(20),
-        };
-        last = Some(i);
-        at = i + 1;
+    let mut prev_alnum = false;
+    let mut hay_len = 0usize;
+    for raw in hay.chars() {
+        for c in raw.to_lowercase() {
+            let i = hay_len;
+            hay_len += 1;
+            if ni < needle.len() && c == needle[ni] {
+                let word_start = i == 0 || !prev_alnum;
+                score += match last {
+                    Some(l) if l + 1 == i => 10,
+                    _ if word_start => 8,
+                    Some(l) => -((i - l) as i64).min(10),
+                    None => -(i as i64).min(20),
+                };
+                last = Some(i);
+                ni += 1;
+            }
+            prev_alnum = c.is_alphanumeric();
+        }
     }
-    Some(score * 100 - hay.len() as i64)
+    (ni == needle.len()).then_some(score * 100 - hay_len as i64)
+}
+
+/// A fuzzysort-like score: `None` when `needle` is not a subsequence of `hay`
+/// (case-insensitive); contiguous runs, word starts and early matches score higher.
+#[cfg(test)]
+pub fn fuzzy(needle: &str, hay: &str) -> Option<i64> {
+    let prepared = prepare_needle(needle);
+    fuzzy_prepared(&prepared, hay)
+}
+
+fn push_escaped(out: &mut String, ch: char) {
+    match ch {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        '\'' => out.push_str("&apos;"),
+        _ => out.push(ch),
+    }
 }
 
 /// The name with the query's letters underlined in order, as ii marks them.
 pub fn highlight(name: &str, query: &str, color: &str) -> String {
-    let escape = |s: &str| gtk::glib::markup_escape_text(s).to_string();
     if query.is_empty() || name == query {
-        return escape(name);
+        return gtk::glib::markup_escape_text(name).to_string();
     }
     let q: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
     let mut qi = 0;
-    let mut out = String::new();
+    let mut out = String::with_capacity(name.len() + q.len() * 36);
     for ch in name.chars() {
-        let lower: Vec<char> = ch.to_lowercase().collect();
-        if qi < q.len() && lower.first() == Some(&q[qi]) {
-            out.push_str(&format!("<u><span foreground=\"{color}\">{}</span></u>", escape(&ch.to_string())));
+        let first_lower = ch.to_lowercase().next();
+        if qi < q.len() && first_lower == Some(q[qi]) {
+            out.push_str("<u><span foreground=\"");
+            out.push_str(color);
+            out.push_str("\">");
+            push_escaped(&mut out, ch);
+            out.push_str("</span></u>");
             qi += 1;
         } else {
-            out.push_str(&escape(&ch.to_string()));
+            push_escaped(&mut out, ch);
         }
     }
     out
@@ -368,8 +527,8 @@ pub fn highlight(name: &str, query: &str, color: &str) -> String {
 mod tests {
     use super::*;
 
-    fn src<'a>(clips: &'a [String], emojis: &'a [&'static str]) -> Sources<'a> {
-        Sources { apps: &[], clips, emojis, math: "4", scripts: &[] }
+    fn src<'a>(clips: &'a [String], emojis: &'a [&'static str], frec: &'a HashMap<String, u32>) -> Sources<'a> {
+        Sources { apps: &[], windows: &[], frecency: frec, clips, emojis, math: "4", scripts: &[] }
     }
 
     fn kinds(items: &[Item]) -> Vec<String> {
@@ -378,7 +537,8 @@ mod tests {
 
     #[test]
     fn prefixes_pick_the_first_result() {
-        let s = src(&[], &[]);
+        let f = HashMap::new();
+        let s = src(&[], &[], &f);
         assert_eq!(kinds(&query("2+2", &s)), ["Math result", "Command", "Web search"]);
         assert_eq!(kinds(&query("=2+2", &s)), ["Math result", "Command", "Web search"]);
         assert_eq!(kinds(&query("$ls", &s)), ["Command", "Web search"]);
@@ -390,19 +550,21 @@ mod tests {
 
     #[test]
     fn default_results_read_like_ii() {
-        let s = src(&[], &[]);
+        let f = HashMap::new();
+        let s = src(&[], &[], &f);
         let r = query("$echo hi", &s);
         assert_eq!(r[0].name, "echo hi");
         let r = query("?rust gtk", &s);
         assert_eq!(r[0].name, "rust gtk");
         assert!(matches!(&r[0].run, Run::Url(u) if u == "https://www.google.com/search?q=rust gtk -site:quora.com"));
         let r = query("sudo pacman -Syu", &s);
-        assert!(matches!(&r[0].run, Run::Shell(c) if c == "kitty -1 fish -C 'sudo pacman -Syu'"));
+        assert!(matches!(&r[0].run, Run::Shell(c) if c.starts_with(TERMINAL) && c.contains("sudo pacman -Syu")));
     }
 
     #[test]
     fn actions_match_by_prefix_both_ways() {
-        let s = src(&[], &[]);
+        let f = HashMap::new();
+        let s = src(&[], &[], &f);
         let r = query("/d", &s);
         assert_eq!(r[0].name, "/dark");
         let r = query("/todo buy milk", &s);
@@ -413,8 +575,9 @@ mod tests {
 
     #[test]
     fn clipboard_entries() {
+        let f = HashMap::new();
         let clips = vec!["12\thello world".to_string(), "11\t[[ binary data 3 KiB png 64x64 ]]".to_string()];
-        let s = src(&clips, &[]);
+        let s = src(&clips, &[], &f);
         let r = query(";", &s);
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].name.as_str(), r[0].kind.as_str()), ("hello world", "#12"));
@@ -425,12 +588,27 @@ mod tests {
 
     #[test]
     fn emoji_entries() {
+        let f = HashMap::new();
         let all = emojis();
         assert!(all.len() > 100, "{}", all.len());
-        let r = query(":grinning face", &src(&[], &all));
+        let r = query(":grinning face", &src(&[], &all, &f));
         assert_eq!(r[0].kind, "Emoji");
         assert!(matches!(&r[0].icon, Icon::Text(e) if e == "😀"));
         assert!(r[0].name.starts_with("grinning face"));
+    }
+
+    #[test]
+    fn window_prefix_matches_open_windows() {
+        let f = HashMap::new();
+        let wins = vec![
+            WinEntry { id: 10, title: "Cargo.toml — nvim".into(), app_id: "kitty".into(), workspace: "2".into(), icon: None },
+            WinEntry { id: 20, title: "YouTube".into(), app_id: "vivaldi".into(), workspace: "1".into(), icon: None },
+        ];
+        let mut s = src(&[], &[], &f);
+        s.windows = &wins;
+        let r = query("@nvim", &s);
+        assert_eq!(r.len(), 1);
+        assert!(matches!(r[0].run, Run::FocusWindow(10)));
     }
 
     #[test]
@@ -443,8 +621,9 @@ mod tests {
 
     #[test]
     fn clipboard_names_drop_nul() {
+        let f = HashMap::new();
         let clips = vec!["7\th\0t\0t\0p\0".to_string()];
-        let items = query(";", &src(&clips, &[]));
+        let items = query(";", &src(&clips, &[], &f));
         assert_eq!(items[0].name, "http");
         assert_eq!(items[0].clip.as_deref(), Some("7\th\0t\0t\0p\0"));
     }
@@ -454,5 +633,6 @@ mod tests {
         assert_eq!(highlight("a&b", "b", "#f00"), "a&amp;<u><span foreground=\"#f00\">b</span></u>");
         assert_eq!(highlight("abc", "", "#f00"), "abc");
         assert_eq!(clean_any_prefix(";foo"), "foo");
+        assert_eq!(active_prefix("@kitty"), Some("@"));
     }
 }

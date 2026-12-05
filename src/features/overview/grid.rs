@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
-use gtk::{gdk, gio, glib, prelude::*};
+use gtk::{gdk, gio, glib, graphene, prelude::*, subclass::prelude::*};
 use niri_ipc::{Action, WorkspaceReferenceArg};
 use serde::Deserialize;
 
@@ -17,6 +17,111 @@ use crate::anim::{Anim, Motion};
 use crate::app::Shell;
 use crate::hypr::{self, Dispatch};
 use crate::niri::{self, Backend};
+
+mod ind_layer_imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct IndLayer {
+        pub child: RefCell<Option<gtk::Widget>>,
+        pub indicator: RefCell<Option<gtk::Widget>>,
+        pub x: Cell<f32>,
+        pub y: Cell<f32>,
+        pub w: Cell<i32>,
+        pub h: Cell<i32>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for IndLayer {
+        const NAME: &'static str = "YamatoOvIndLayer";
+        type Type = super::IndLayer;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for IndLayer {
+        fn dispose(&self) {
+            if let Some(c) = self.child.take() {
+                c.unparent();
+            }
+            if let Some(i) = self.indicator.take() {
+                i.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for IndLayer {
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            match self.child.borrow().as_ref() {
+                Some(c) if c.should_layout() => c.measure(orientation, for_size),
+                _ => (0, 0, -1, -1),
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(c) = self.child.borrow().as_ref()
+                && c.should_layout()
+            {
+                c.allocate(width, height, baseline, None);
+            }
+            if let Some(ind) = self.indicator.borrow().as_ref()
+                && ind.should_layout()
+            {
+                let (iw, ih) = (self.w.get().max(0), self.h.get().max(0));
+                ind.allocate(iw, ih, -1, None);
+            }
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let obj = self.obj();
+            if let Some(c) = self.child.borrow().as_ref() {
+                obj.snapshot_child(c, snapshot);
+            }
+            if let Some(ind) = self.indicator.borrow().as_ref()
+                && ind.is_visible()
+            {
+                snapshot.save();
+                snapshot.translate(&graphene::Point::new(self.x.get(), self.y.get()));
+                obj.snapshot_child(ind, snapshot);
+                snapshot.restore();
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Holds the workspace grid with a transform-only sliding active-tile ring
+    /// (zero relayout, subpixel smooth at 200 Hz).
+    pub struct IndLayer(ObjectSubclass<ind_layer_imp::IndLayer>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl IndLayer {
+    fn new(child: &impl IsA<gtk::Widget>, indicator: &impl IsA<gtk::Widget>) -> Self {
+        let obj: Self = glib::Object::new();
+        child.set_parent(&obj);
+        indicator.set_parent(&obj);
+        *obj.imp().child.borrow_mut() = Some(child.clone().upcast());
+        *obj.imp().indicator.borrow_mut() = Some(indicator.clone().upcast());
+        obj
+    }
+
+    fn set_pos(&self, x: f32, y: f32) {
+        let imp = self.imp();
+        if (imp.x.get() - x).abs() > 1e-3 || (imp.y.get() - y).abs() > 1e-3 {
+            imp.x.set(x);
+            imp.y.set(y);
+            self.queue_draw();
+        }
+    }
+
+    fn set_ind_size(&self, w: i32, h: i32) {
+        let imp = self.imp();
+        if imp.w.replace(w) != w || imp.h.replace(h) != h {
+            self.queue_allocate();
+        }
+    }
+}
 
 const COLUMNS: i64 = 5;
 const ROWS: i64 = 2;
@@ -152,6 +257,7 @@ struct Capture {
 pub struct Grid {
     shell: Shell,
     pub root: gtk::Box,
+    layer: IndLayer,
     grid: gtk::Grid,
     indicator: gtk::Box,
     ind_x: Anim,
@@ -170,6 +276,7 @@ pub struct Grid {
     /// The tile the arrow keys picked; Enter goes there.
     cursor: Cell<Option<usize>>,
     open: Cell<bool>,
+    build_gen: Cell<u64>,
     on_done: Box<dyn Fn()>,
     /// A window drag starts (true) or ends (false).
     on_drag: Rc<dyn Fn(bool)>,
@@ -180,24 +287,22 @@ impl Grid {
     pub fn new(shell: &Shell, on_done: impl Fn() + 'static, on_drag: impl Fn(bool) + 'static) -> Rc<Self> {
         let grid = gtk::Grid::builder()
             .css_classes(["ov-grid"])
-            .row_spacing(SPACING as i32)
-            .column_spacing(SPACING as i32)
+            .row_spacing(SPACING)
+            .column_spacing(SPACING)
             .build();
         let indicator = gtk::Box::builder()
             .css_classes(["ov-indicator"])
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Start)
             .can_target(false)
             .build();
-        let overlay = gtk::Overlay::builder().child(&grid).build();
-        overlay.add_overlay(&indicator);
+        let layer = IndLayer::new(&grid, &indicator);
         let root = gtk::Box::builder().css_classes(["ov-card"]).halign(gtk::Align::Center).build();
-        root.append(&overlay);
+        root.append(&layer);
         let this = Rc::new(Self {
             shell: shell.clone(),
-            ind_x: Anim::new(&indicator, 0.0, Motion::Quick).with_epsilon(0.05),
-            ind_y: Anim::new(&indicator, 0.0, Motion::Quick).with_epsilon(0.05),
+            ind_x: Anim::new(&layer, 0.0, Motion::Quick).with_epsilon(0.05),
+            ind_y: Anim::new(&layer, 0.0, Motion::Quick).with_epsilon(0.05),
             root,
+            layer,
             grid,
             indicator,
             shots: RefCell::default(),
@@ -208,19 +313,22 @@ impl Grid {
             active: Cell::new(None),
             cursor: Cell::new(None),
             open: Cell::new(false),
+            build_gen: Cell::new(0),
             on_done: Box::new(on_done),
             on_drag: Rc::new(on_drag),
         });
-        let i = this.indicator.downgrade();
-        this.ind_x.connect_update(move |v| {
-            if let Some(i) = i.upgrade() {
-                i.set_margin_start(v.round() as i32);
+        let l = this.layer.downgrade();
+        let ix = this.ind_y.clone();
+        this.ind_x.connect_update(move |x| {
+            if let Some(l) = l.upgrade() {
+                l.set_pos(x as f32, ix.value() as f32);
             }
         });
-        let i = this.indicator.downgrade();
-        this.ind_y.connect_update(move |v| {
-            if let Some(i) = i.upgrade() {
-                i.set_margin_top(v.round() as i32);
+        let l = this.layer.downgrade();
+        let iy = this.ind_x.clone();
+        this.ind_y.connect_update(move |y| {
+            if let Some(l) = l.upgrade() {
+                l.set_pos(iy.value() as f32, y as f32);
             }
         });
 
@@ -237,11 +345,19 @@ impl Grid {
 
     pub fn set_open(self: &Rc<Self>, open: bool) {
         self.open.set(open);
+        self.build_gen.set(self.build_gen.get().wrapping_add(1));
         self.shots.borrow_mut().clear();
         self.queue.borrow_mut().clear();
         self.cursor.set(None);
         if open {
             self.rebuild(true);
+        } else {
+            // Release tile widgets and captured window textures immediately on close.
+            while let Some(child) = self.grid.first_child() {
+                self.grid.remove(&child);
+            }
+            self.pictures.borrow_mut().clear();
+            self.numbers.borrow_mut().clear();
         }
     }
 
@@ -280,14 +396,31 @@ impl Grid {
     }
 
     fn rebuild(self: &Rc<Self>, jump: bool) {
+        match self.shell.niri().backend() {
+            Backend::Hyprland => {
+                let generation = self.build_gen.get().wrapping_add(1);
+                self.build_gen.set(generation);
+                let weak = Rc::downgrade(self);
+                glib::spawn_future_local(async move {
+                    let layout = gio::spawn_blocking(hypr_layout).await.ok().flatten();
+                    let Some(grid) = weak.upgrade() else { return };
+                    if grid.open.get() && grid.build_gen.get() == generation {
+                        grid.apply_layout(layout, jump);
+                    }
+                });
+            }
+            Backend::Niri => {
+                let layout = self.niri_layout();
+                self.apply_layout(layout, jump);
+            }
+            Backend::None => self.apply_layout(None, jump),
+        }
+    }
+
+    fn apply_layout(self: &Rc<Self>, layout: Option<Layout>, jump: bool) {
         while let Some(child) = self.grid.first_child() {
             self.grid.remove(&child);
         }
-        let layout = match self.shell.niri().backend() {
-            Backend::Hyprland => hypr_layout(),
-            Backend::Niri => self.niri_layout(),
-            Backend::None => None,
-        };
         let Some(layout) = layout else {
             self.root.set_visible(false);
             return;
@@ -306,15 +439,14 @@ impl Grid {
         match layout.active.and_then(|a| layout.tiles.get(a).map(|t| (a, t))) {
             Some((a, t)) => {
                 self.indicator.set_visible(true);
-                self.indicator.set_size_request(t.w.round() as i32, t.h.round() as i32);
+                self.layer.set_ind_size(t.w.round() as i32, t.h.round() as i32);
                 let (row, col) = (a as i64 / COLUMNS, a as i64 % COLUMNS);
                 let x = col as f64 * (t.w.round() + SPACING as f64);
                 let y = row as f64 * (t.h.round() + SPACING as f64);
                 if jump {
                     self.ind_x.jump(x);
                     self.ind_y.jump(y);
-                    self.indicator.set_margin_start(x as i32);
-                    self.indicator.set_margin_top(y as i32);
+                    self.layer.set_pos(x as f32, y as f32);
                 } else {
                     self.ind_x.animate_to(x);
                     self.ind_y.animate_to(y);
@@ -477,28 +609,40 @@ impl Grid {
 
     fn focus(&self, key: &Key) {
         match key {
-            Key::Hypr(a) => dispatch(Dispatch::FocusWindow(a)),
+            Key::Hypr(a) => {
+                let a = a.clone();
+                dispatch_async(move || hypr::dispatch(Dispatch::FocusWindow(&a)));
+            }
             Key::Niri(id) => self.shell.niri().action(Action::FocusWindow { id: *id }),
         }
     }
 
     fn close_window(&self, key: &Key) {
         match key {
-            Key::Hypr(a) => dispatch(Dispatch::CloseWindow(a)),
+            Key::Hypr(a) => {
+                let a = a.clone();
+                dispatch_async(move || hypr::dispatch(Dispatch::CloseWindow(&a)));
+            }
             Key::Niri(id) => self.shell.niri().action(Action::CloseWindow { id: Some(*id) }),
         }
     }
 
     fn switch(&self, number: i64) {
         match self.shell.niri().backend() {
-            Backend::Hyprland => dispatch(Dispatch::Workspace(&number.to_string())),
+            Backend::Hyprland => {
+                let n = number.to_string();
+                dispatch_async(move || hypr::dispatch(Dispatch::Workspace(&n)));
+            }
             _ => self.shell.niri().action(Action::FocusWorkspace { reference: index(number) }),
         }
     }
 
     fn move_window(&self, key: &Key, number: i64) {
         match key {
-            Key::Hypr(a) => dispatch(Dispatch::MoveSilent(&number.to_string(), a)),
+            Key::Hypr(a) => {
+                let (n, a) = (number.to_string(), a.clone());
+                dispatch_async(move || hypr::dispatch(Dispatch::MoveSilent(&n, &a)));
+            }
             Key::Niri(id) => self.shell.niri().action(Action::MoveWindowToWorkspace {
                 window_id: Some(*id),
                 reference: index(number),
@@ -616,22 +760,26 @@ fn index(number: i64) -> WorkspaceReferenceArg {
     WorkspaceReferenceArg::Index(number.clamp(1, u8::MAX as i64) as u8)
 }
 
-fn dispatch(dsp: Dispatch) {
-    if let Err(e) = hypr::dispatch(dsp) {
-        log::warn!("overview: hyprland dispatch: {e}");
-    }
+fn dispatch_async(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    gio::spawn_blocking(move || {
+        if let Err(e) = f() {
+            log::warn!("overview: hyprland dispatch: {e}");
+        }
+    });
 }
 
-fn fetch<T: for<'de> Deserialize<'de>>(what: &str) -> Option<T> {
-    let reply = hypr::request(&format!("j/{what}")).map_err(|e| log::warn!("overview: {what}: {e}")).ok()?;
-    serde_json::from_str(&reply).map_err(|e| log::warn!("overview: {what}: {e}")).ok()
+fn parse<T: for<'de> Deserialize<'de>>(what: &str, reply: &str) -> Option<T> {
+    serde_json::from_str(reply).map_err(|e| log::warn!("overview: {what}: {e}")).ok()
 }
 
 /// Hyprland: workspaces of the active one's group of ten, sized like their monitor.
 fn hypr_layout() -> Option<Layout> {
-    let monitors: Vec<HMonitor> = fetch("monitors")?;
-    let spaces: Vec<HWorkspace> = fetch("workspaces")?;
-    let clients: Vec<HClient> = fetch("clients")?;
+    let parts = hypr::batch(&["j/monitors", "j/workspaces", "j/clients"])
+        .map_err(|e| log::warn!("overview: hypr batch: {e}"))
+        .ok()?;
+    let monitors: Vec<HMonitor> = parse("monitors", &parts[0])?;
+    let spaces: Vec<HWorkspace> = parse("workspaces", &parts[1])?;
+    let clients: Vec<HClient> = parse("clients", &parts[2])?;
     let home = monitors.iter().find(|m| m.focused).or(monitors.first())?;
     let group = (home.active.id.max(1) - 1) / SHOWN;
     let (hw, hh) = home.usable();
