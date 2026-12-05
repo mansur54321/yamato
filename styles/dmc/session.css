@@ -9,7 +9,7 @@
   border: none;
   border-radius: 0;
   box-shadow: none;
-  background: alpha(var(--m3-background, #161312), 0.95);
+  background: color-mix(in srgb, var(--m3-background, #161312) 95%, transparent);
 }
 
 .session-title {
@@ -31,7 +31,7 @@
   background: var(--secondary-container);
   color: var(--on-layer);
   box-shadow: none;
-  transition: border-radius 200ms cubic-bezier(0.34, 0.8, 0.34, 1), background 150ms;
+  transition: border-radius 200ms cubic-bezier(0.34, 0.8, 0.34, 1), background-color 150ms;
 }
 
 .session-action:hover,
@@ -46,7 +46,7 @@
 }
 
 .session-action:active {
-  background: mix(var(--secondary-container), var(--on-secondary-container), 0.54);
+  background: color-mix(in srgb, var(--on-secondary-container) 54%, var(--secondary-container));
 }
 
 .session-action .session-icon {

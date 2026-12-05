@@ -12,7 +12,7 @@
 .ov-search {
   background: var(--layer0);
   border: 1px solid var(--layer0-border);
-  box-shadow: 0 1px 6px alpha(black, 0.4);
+  box-shadow: 0 1px 6px color-mix(in srgb, black 40%, transparent);
 }
 
 .ov-search-icon {
@@ -58,7 +58,7 @@
 }
 
 .ov-action:hover {
-  background: alpha(var(--on-layer), 0.08);
+  background: color-mix(in srgb, var(--on-layer) 8%, transparent);
 }
 
 .ov-highlight {
@@ -66,28 +66,28 @@
 }
 
 .ov-card {
-  background: alpha(var(--m3-surface-container, #221f1e), 0.89);
+  background: color-mix(in srgb, var(--m3-surface-container, #221f1e) 89%, transparent);
   border: 1px solid var(--layer0-border);
-  box-shadow: 0 1px 6px alpha(black, 0.4);
+  box-shadow: 0 1px 6px color-mix(in srgb, black 40%, transparent);
 }
 
 /* colSurfaceContainerLow solved as a 10% overlay: barely lifts the card. */
 .ov-ws {
-  background: alpha(var(--on-layer), 0.035);
+  background: color-mix(in srgb, var(--on-layer) 3.5%, transparent);
 }
 
 .ov-num {
-  font-family: "Space Grotesk", var(--font-display);
-  color: alpha(var(--subtext), 0.2);
+  font-family: var(--font-display);
+  color: color-mix(in srgb, var(--subtext) 20%, transparent);
 }
 
 .ov-win {
   background: none;
-  border-color: alpha(var(--outline), 0.12);
+  border-color: color-mix(in srgb, var(--outline) 12%, transparent);
 }
 
 .ov-win:hover {
-  background: alpha(var(--layer2-hover), 0.3);
+  background: color-mix(in srgb, var(--layer2-hover) 30%, transparent);
 }
 
 .ov-indicator {

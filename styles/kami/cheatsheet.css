@@ -3,6 +3,7 @@
    colLayer2 element tiles (ElementTile.qml). */
 
 .panel-card.keys {
+  padding: 0;
   border-radius: 0;
 }
 
@@ -12,11 +13,11 @@
 }
 
 .keys-close:hover {
-  background: alpha(var(--on-layer), 0.08);
+  background: color-mix(in srgb, var(--on-layer) 8%, transparent);
 }
 
 .keys-title {
-  font-family: "Google Sans Flex", sans-serif;
+  font-family: var(--font-display);
   color: var(--on-layer);
 }
 

@@ -243,6 +243,17 @@ tooltip,
 .toggle,
 .panel-card scrolledwindow:focus:focus-visible,
 .panel-card,
-.osd-card {
+.osd-card,
+.overlay-card,
+.overlay-taskbar,
+.overlay-toggle,
+.overlay-round,
+.notif-icon-slot.photo,
+.bt-row-main,
+.net-wifi-row,
+.net-dns-entry,
+.set-entry,
+switch,
+switch slider {
   border-radius: 0;
 }

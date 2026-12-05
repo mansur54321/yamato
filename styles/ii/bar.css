@@ -49,7 +49,7 @@
 }
 
 .ii-ws-bg.occupied {
-  background: alpha(var(--secondary-container), 0.6);
+  background: color-mix(in srgb, var(--secondary-container) 60%, transparent);
 }
 
 .ii-ws-active {
@@ -58,7 +58,7 @@
 
 /* colOnLayer1Inactive: onLayer1 mixed 45 % into layer1. */
 .ii-ws-number {
-  color: mix(var(--on-layer), var(--layer1), 0.55);
+  color: color-mix(in srgb, var(--layer1) 55%, var(--on-layer));
 }
 
 .ii-ws-cell.occupied .ii-ws-number {
@@ -85,18 +85,18 @@
 
 /* VpnIndicator: mix(layer0 base, status container, 0.8). */
 .bar .ii-vpn {
-  background: mix(var(--m3-background, #161312), var(--m3-surface-container-low, #1e1b1a), 0.8);
+  background: color-mix(in srgb, var(--m3-surface-container-low, #1e1b1a) 80%, var(--m3-background, #161312));
   color: var(--on-layer);
 }
 
 .bar .ii-vpn.active {
-  background: mix(var(--m3-background, #161312), #374b3e, 0.8);
+  background: color-mix(in srgb, #374b3e 80%, var(--m3-background, #161312));
   color: #b5ccba;
 }
 
 .bar .ii-vpn.inactive,
 .ii-vpn.inactive .ii-vpn-strike {
-  background: mix(var(--m3-background, #161312), var(--m3-error-container, #93000a), 0.8);
+  background: color-mix(in srgb, var(--m3-error-container, #93000a) 80%, var(--m3-background, #161312));
   color: var(--error);
 }
 
@@ -111,7 +111,7 @@
 }
 
 .bar .ii-afk.failed {
-  background: mix(var(--m3-background, #161312), var(--m3-error-container, #93000a), 0.8);
+  background: color-mix(in srgb, var(--m3-error-container, #93000a) 80%, var(--m3-background, #161312));
   color: var(--error);
 }
 
@@ -195,7 +195,6 @@ popover.ii-popup > contents {
 
 .ii-window-title {
   font-size: 15px;
-  margin-top: -4px;
 }
 
 .ii-scroll-hint .icon {
@@ -379,7 +378,7 @@ popover.ii-popup > contents {
 }
 
 .ii-afk.updating .ii-afk-icon {
-  animation: ii-afk-spin 1s linear infinite;
+  animation: ii-afk-spin 1.6s steps(8) infinite;
 }
 
 @keyframes ii-afk-spin {
@@ -389,4 +388,10 @@ popover.ii-popup > contents {
 .ii-afk-action {
   padding: 4px 12px;
   border-radius: 12px;
+  background: var(--layer2);
+  transition: background-color 120ms ease-out;
+}
+
+.ii-afk-action:hover {
+  background: var(--layer2-hover);
 }

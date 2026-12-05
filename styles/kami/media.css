@@ -18,11 +18,11 @@
 }
 
 .ii-media-backdrop {
-  filter: blur(24px);
+  opacity: 0.25;
 }
 
 .ii-media-shade {
-  background: alpha(var(--m3-background, #161312), 0.7);
+  background: color-mix(in srgb, var(--m3-background, #161312) 70%, transparent);
 }
 
 .ii-media-content {
@@ -39,7 +39,7 @@
   min-height: 96px;
   border: none;
   border-radius: 0;
-  background: alpha(var(--layer1), 0.5);
+  background: color-mix(in srgb, var(--layer1) 50%, transparent);
 }
 
 .ii-media .media-info {
@@ -59,12 +59,12 @@
 
 .ii-media .media-album {
   font-size: 12px;
-  color: alpha(var(--subtext), 0.8);
+  color: color-mix(in srgb, var(--subtext) 80%, transparent);
 }
 
 .ii-media .media-cava {
   min-height: 40px;
-  color: alpha(var(--primary), 0.75);
+  color: color-mix(in srgb, var(--primary) 75%, transparent);
 }
 
 .ii-media .media-time {
@@ -102,7 +102,7 @@
 
 .ii-media .media-prev:hover,
 .ii-media .media-next:hover {
-  background: alpha(var(--secondary-container), 0.6);
+  background: color-mix(in srgb, var(--secondary-container) 60%, transparent);
 }
 
 /* Play/pause: a circle on secondaryContainer when paused, a rounded square on

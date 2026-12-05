@@ -19,11 +19,11 @@
 }
 
 .ii-media-backdrop {
-  filter: blur(24px);
+  opacity: 0.25;
 }
 
 .ii-media-shade {
-  background: alpha(var(--m3-background, #161312), 0.7);
+  background: color-mix(in srgb, var(--m3-background, #161312) 70%, transparent);
 }
 
 .ii-media .media-head {
@@ -36,7 +36,7 @@
   min-height: 114px;
   border: none;
   border-radius: 0;
-  background: alpha(var(--layer1), 0.5);
+  background: color-mix(in srgb, var(--layer1) 50%, transparent);
 }
 
 .ii-media .media-info {
@@ -89,7 +89,7 @@
 
 .ii-media .media-prev:hover,
 .ii-media .media-next:hover {
-  background: alpha(var(--secondary-container), 0.6);
+  background: color-mix(in srgb, var(--secondary-container) 60%, transparent);
 }
 
 /* Play/pause: a circle on secondaryContainer when paused, a rounded square on

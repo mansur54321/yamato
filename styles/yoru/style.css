@@ -42,6 +42,7 @@ window {
   --font-mono: "IBM Plex Mono", monospace;
   --font-pixel: "IBM Plex Mono", monospace;
   --font-icon: "Material Symbols Sharp";
+  --icon-size: 19px;
   --font-size: 10.5pt;
 
   --layer0: var(--m3-background);
@@ -67,7 +68,7 @@ window {
   --bar-bg: var(--layer0);
   --card-bg: var(--layer0);
   --line: var(--c-rule);
-  --hover: alpha(var(--c-ink), 0.06);
+  --hover: color-mix(in srgb, var(--c-ink) 6%, transparent);
   --accent: var(--primary);
   --accent-fg: var(--on-primary);
   --urgent: var(--c-ink);
@@ -86,8 +87,6 @@ window {
 }
 
 .icon {
-  font-family: var(--font-icon);
-  font-size: 19px;
   font-variation-settings: "FILL" 0, "wght" 300, "opsz" 20;
 }
 
@@ -106,12 +105,21 @@ window {
   box-shadow: 4px 4px 0 var(--c-cast);
 }
 
+.bar,
+.notif-card,
+.overlay-taskbar,
+.overlay-card,
+popover.tray-menu > contents {
+  backdrop-filter: none;
+}
+
 tooltip {
   padding: 4px 10px;
   border-radius: 0;
   background: var(--c-paper);
   backdrop-filter: none;
   border: 1px solid var(--c-ink);
+  box-shadow: 2px 2px 0 var(--c-cast);
   color: var(--c-ink);
 }
 
@@ -134,7 +142,7 @@ meter {
   box-shadow: none;
 }
 
-.row.selected {
+.row.selected:not(.critical) {
   box-shadow: none;
 }
 

@@ -3,6 +3,7 @@
    colLayer2 element tiles (ElementTile.qml). */
 
 .panel-card.keys {
+  padding: 0;
   border-radius: 18px;
 }
 
@@ -12,7 +13,7 @@
 }
 
 .keys-close:hover {
-  background: alpha(var(--on-layer), 0.08);
+  background: color-mix(in srgb, var(--on-layer) 8%, transparent);
 }
 
 .keys-title {
@@ -22,7 +23,7 @@
 
 .keys-cap {
   border-color: var(--on-layer);
-  background: var(--m3-surface-container-low);
+  background: var(--m3-surface-container-low, var(--layer1));
   color: var(--on-layer);
 }
 

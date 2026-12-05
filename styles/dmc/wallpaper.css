@@ -7,7 +7,7 @@
   margin: 15px 10px 10px;
   padding: 0;
   border-radius: 0;
-  box-shadow: 0 1px 9px alpha(black, 0.4);
+  box-shadow: 0 1px 9px color-mix(in srgb, black 40%, transparent);
 }
 
 .wps-side {
@@ -46,7 +46,7 @@
 }
 
 .wps-crumb:hover {
-  background: alpha(mix(var(--secondary-container), var(--on-secondary-container), 0.1), 1);
+  background: color-mix(in srgb, var(--on-secondary-container) 10%, var(--secondary-container));
 }
 
 .wps-crumb.toggled {
@@ -74,7 +74,7 @@
 }
 
 .wps-thumb {
-  box-shadow: 0 1px 4px alpha(black, 0.35);
+  box-shadow: 0 1px 4px color-mix(in srgb, black 35%, transparent);
 }
 
 .wps-progress trough {
@@ -87,7 +87,7 @@
 
 .wps-toolbar {
   background: var(--m3-surface-container, #221f1e);
-  box-shadow: 0 1px 6px alpha(black, 0.4);
+  box-shadow: 0 1px 6px color-mix(in srgb, black 40%, transparent);
 }
 
 .wps-tool {
@@ -95,7 +95,7 @@
 }
 
 .wps-tool:hover {
-  background: alpha(var(--on-layer), 0.08);
+  background: color-mix(in srgb, var(--on-layer) 8%, transparent);
 }
 
 .wps-search {

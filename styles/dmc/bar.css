@@ -7,10 +7,9 @@
   padding: 0;
   border-radius: 0;
   color: var(--on-layer);
-  background: alpha(var(--c-bg), 0.55);
+  background: color-mix(in srgb, var(--c-bg) 55%, transparent);
   backdrop-filter: none;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
-  -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .ii-bar .bar-left,
@@ -29,7 +28,7 @@
   border-radius: 0;
   background: none;
   color: var(--on-layer);
-  box-shadow: inset 1px 0 0 alpha(var(--c-text), 0.14);
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--c-text) 14%, transparent);
 }
 
 .ii-group.ii-ws-group {
@@ -132,7 +131,7 @@
 
 .ii-ws-active {
   border-radius: 0;
-  background: alpha(var(--c-text), 0.06);
+  background: color-mix(in srgb, var(--c-text) 6%, transparent);
   box-shadow: inset 0 -2px 0 var(--c-accent);
 }
 
@@ -317,4 +316,37 @@ popover.ii-popup > contents {
 
 .ii-error {
   color: var(--error);
+}
+
+.bar .ii-afk {
+  min-height: 22px;
+  padding: 0 8px;
+  margin-right: 8px;
+  border-radius: 0;
+  background: var(--c-plate);
+  border: 1px solid var(--c-hair);
+}
+
+.bar .ii-afk.failed {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.ii-afk-icon {
+  font-size: 15px;
+}
+
+.ii-afk-label {
+  font-size: 12px;
+}
+
+.ii-afk-action {
+  padding: 4px 12px;
+  border-radius: 0;
+  background: var(--c-raised);
+  border: 1px solid var(--c-hair);
+}
+
+.ii-afk-action:hover {
+  background: var(--layer3);
 }

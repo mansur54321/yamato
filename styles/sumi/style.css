@@ -32,10 +32,28 @@ window {
 .panel-card,
 .osd-card,
 .notif-card,
+.overlay-taskbar,
+.overlay-card,
 tooltip,
 popover.tray-menu > contents {
   backdrop-filter: none;
   box-shadow: none;
+}
+
+.sbr-toggle {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--card-bg);
+}
+
+.sbr-toggle:hover {
+  background: var(--hover);
+}
+
+.sbr-toggle.on {
+  color: var(--accent);
+  background: var(--hover);
+  border-color: var(--accent);
 }
 
 .panel-card {
