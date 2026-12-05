@@ -218,7 +218,14 @@ impl VpnService {
             BackendKind::WifiVpn { id } => {
                 if up {
                     let unit = format!("wifi-vpn-select@{id}.service");
-                    quick::run(&["systemctl", "start", &unit], finish);
+                    if self.state.borrow().wifi_vpn_active {
+                        quick::run(&["systemctl", "start", &unit], finish);
+                    } else {
+                        quick::run(
+                            &["sh", "-c", r#"systemctl start "$1" && systemctl start wifi-vpn-power@on.service"#, "sh", &unit],
+                            finish,
+                        );
+                    }
                 } else {
                     quick::run(&[WIFI_VPN_OFF], finish);
                 }
@@ -268,8 +275,9 @@ struct WifiVpnProfile {
 }
 
 /// Parses `nmcli -t -e yes -f NAME,TYPE,STATE connection show` keeping WireGuard & VPN entries.
+/// Deduplicates duplicate connection names (keeping an activated one when present).
 fn parse_nm_profiles(out: &str) -> Vec<Profile> {
-    let mut list = Vec::new();
+    let mut list: Vec<Profile> = Vec::new();
     for line in out.lines() {
         let parts = split_escaped(line);
         if parts.len() < 3 {
@@ -281,7 +289,11 @@ fn parse_nm_profiles(out: &str) -> Vec<Profile> {
             _ => continue,
         };
         let active = parts[2] == "activated";
-        list.push(Profile { name: parts[0].clone(), kind, active });
+        if let Some(existing) = list.iter_mut().find(|p| p.name == parts[0] && p.kind == kind) {
+            existing.active |= active;
+        } else {
+            list.push(Profile { name: parts[0].clone(), kind, active });
+        }
     }
     list.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
     list
@@ -641,6 +653,7 @@ mod tests {
         let out = "\
 Wired connection 1:802-3-ethernet:activated
 branch-wg:wireguard:activated
+home_lan:wireguard:
 home_lan:wireguard:
 corp\\:east:vpn:activated
 ";
