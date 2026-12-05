@@ -4,6 +4,7 @@
 //! BlueZ over the system bus; after any signal from org.bluez the whole object list
 //! is read again, which for a handful of devices is cheaper than tracking deltas.
 
+mod agent;
 mod panel;
 
 use std::cell::{Cell, RefCell};
@@ -12,6 +13,8 @@ use std::time::Duration;
 
 use gtk::{gio, glib, prelude::*};
 
+pub use agent::PromptInfo;
+use agent::Agent;
 use crate::app::Shell;
 use crate::util::Subscribers;
 
@@ -53,31 +56,51 @@ pub struct State {
 
 pub struct Bluetooth {
     bus: RefCell<Option<gio::DBusConnection>>,
+    agent: Rc<Agent>,
     state: RefCell<State>,
     subscribers: Subscribers<State>,
     queued: Cell<bool>,
+    fast_refresh: Cell<bool>,
     _signal: RefCell<Option<gio::SignalSubscription>>,
 }
 
 pub fn init(shell: &Shell) {
-    shell.provide(Bluetooth::new());
+    shell.provide(Bluetooth::new(shell));
     shell.register_panel("bluetooth", panel::build);
-    shell.register_command("bluetooth", "show the adapter and devices (read-only)", |shell, args| {
-        if !args.is_empty() {
-            return Err("bluetooth is read-only; `toggle bluetooth` opens the panel".into());
-        }
+    shell.register_command("bluetooth", "[on|off|toggle]  show adapter/devices or switch power", |shell, args| {
         let bt = shell.get::<Bluetooth>().ok_or("bluetooth service is missing")?;
-        Ok(report(&bt.state()))
+        let state = bt.state();
+        match args.first().map(String::as_str) {
+            None => Ok(report(&state)),
+            Some(v @ ("on" | "off" | "toggle")) => {
+                if !state.available {
+                    return Err("no bluetooth adapter".into());
+                }
+                let target = match v {
+                    "on" => true,
+                    "off" => false,
+                    _ => !state.powered,
+                };
+                if crate::util::is_test() {
+                    return Ok(format!("test mode: would turn bluetooth {}", if target { "on" } else { "off" }));
+                }
+                bt.set_powered(target, |_| {});
+                Ok(if target { "on" } else { "off" }.into())
+            }
+            Some(other) => Err(format!("bad argument `{other}`, try on|off|toggle")),
+        }
     });
 }
 
 impl Bluetooth {
-    fn new() -> Rc<Self> {
+    fn new(shell: &Shell) -> Rc<Self> {
         let bt = Rc::new(Self {
             bus: RefCell::new(None),
+            agent: Agent::new(shell),
             state: RefCell::default(),
             subscribers: Subscribers::default(),
             queued: Cell::new(false),
+            fast_refresh: Cell::new(false),
             _signal: RefCell::new(None),
         });
         let weak = Rc::downgrade(&bt);
@@ -98,11 +121,24 @@ impl Bluetooth {
                     }
                 },
             );
+            bt.agent.register(&bus);
             bt._signal.replace(Some(signal));
             bt.bus.replace(Some(bus));
             bt.refresh();
         });
         bt
+    }
+
+    pub fn prompt(&self) -> Option<PromptInfo> {
+        self.agent.prompt()
+    }
+
+    pub fn subscribe_prompt(&self, f: impl Fn(&Option<PromptInfo>) -> glib::ControlFlow + 'static) {
+        self.agent.subscribe(f);
+    }
+
+    pub fn respond_prompt(&self, accept: bool) {
+        self.agent.respond(accept);
     }
 
     pub fn state(&self) -> State {
@@ -113,13 +149,24 @@ impl Bluetooth {
         self.subscribers.add(f);
     }
 
+    pub fn set_panel_open(&self, open: bool) {
+        self.fast_refresh.set(open);
+    }
+
     /// A burst of signals (a scan reports RSSI many times a second) makes one read.
+    /// While the panel is closed, coalesce over 1 s so ambient BLE beacons never
+    /// spam `GetManagedObjects` in the background.
     fn queue_refresh(self: &Rc<Self>) {
         if self.queued.replace(true) {
             return;
         }
+        let delay = if self.fast_refresh.get() {
+            Duration::from_millis(150)
+        } else {
+            Duration::from_millis(1000)
+        };
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_millis(150), move || {
+        glib::timeout_add_local_once(delay, move || {
             if let Some(bt) = weak.upgrade() {
                 bt.queued.set(false);
                 bt.refresh();

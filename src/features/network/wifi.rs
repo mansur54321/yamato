@@ -41,6 +41,7 @@ pub struct Wifi {
     /// SSID being connected or disconnected.
     busy: RefCell<Option<String>>,
     aps: RefCell<Vec<Ap>>,
+    scan_gen: std::cell::Cell<u64>,
 }
 
 impl Wifi {
@@ -96,6 +97,7 @@ impl Wifi {
             asking: RefCell::new(None),
             busy: RefCell::new(None),
             aps: RefCell::default(),
+            scan_gen: std::cell::Cell::new(0),
         });
         let weak = Rc::downgrade(&wifi);
         wifi.power.connect_state_set(move |switch, on| {
@@ -129,16 +131,18 @@ impl Wifi {
         if glib_program("nmcli").is_none() {
             return self.root.set_visible(false);
         }
+        let generation = self.scan_gen.get().wrapping_add(1);
+        self.scan_gen.set(generation);
         let weak = Rc::downgrade(self);
         quick::run(&["nmcli", "-t", "-e", "yes", "-f", "DEVICE,TYPE", "device"], move |ok, out| {
-            let Some(wifi) = weak.upgrade() else { return };
+            let Some(wifi) = weak.upgrade().filter(|w| w.scan_gen.get() == generation) else { return };
             let device = if ok { wifi_device(&out) } else { None };
             wifi.root.set_visible(device.is_some());
             let Some(device) = device else { return };
             wifi.device.replace(device);
             let w = Rc::downgrade(&wifi);
             quick::run(&["nmcli", "-t", "-f", "WIFI", "radio"], move |_, out| {
-                let Some(wifi) = w.upgrade() else { return };
+                let Some(wifi) = w.upgrade().filter(|w| w.scan_gen.get() == generation) else { return };
                 let on = out.trim() == "enabled";
                 wifi.set_power(on);
                 if !on {
@@ -152,7 +156,7 @@ impl Wifi {
                     "ifname", &device, "--rescan", if rescan { "yes" } else { "auto" },
                 ];
                 quick::run(&argv, move |ok, out| {
-                    let Some(wifi) = w.upgrade() else { return };
+                    let Some(wifi) = w.upgrade().filter(|w| w.scan_gen.get() == generation) else { return };
                     if ok {
                         wifi.aps.replace(parse_list(&out));
                     } else {
@@ -267,19 +271,38 @@ impl Wifi {
     }
 
     /// Without a password NetworkManager uses the saved profile or an open network;
-    /// when it needs secrets the row asks for them. The password goes to nmcli's
-    /// argv: visible to this user's processes for the second nmcli runs.
+    /// when a password is supplied, pass it via a 0600 `passwd-file` in XDG_RUNTIME_DIR
+    /// instead of `argv` so it never leaks into `/proc/<pid>/cmdline`.
     fn connect(self: &Rc<Self>, ssid: &str, password: Option<&str>) {
         let device = self.device.borrow().clone();
-        let mut argv = vec!["nmcli", "device", "wifi", "connect", ssid, "ifname", &device];
-        if let Some(password) = password {
-            argv.extend(["password", password]);
+        let secret_file = password.and_then(|pw| {
+            let path = gtk::glib::user_runtime_dir().join(format!("yamato-wifi-psk-{}.tmp", std::process::id()));
+            let payload = format!("802-11-wireless-security.psk:{pw}\n");
+            crate::util::write_atomic(&path, payload.as_bytes()).ok().map(|()| path)
+        });
+        let secret_str = secret_file.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let mut argv = vec!["nmcli"];
+        if let Some(path) = secret_str.as_deref() {
+            argv.extend(["passwd-file", path]);
         }
-        self.run(ssid, &argv);
+        argv.extend(["device", "wifi", "connect", ssid, "ifname", &device]);
+        if secret_file.is_none()
+            && let Some(pw) = password
+        {
+            argv.extend(["password", pw]);
+        }
+        self.run_with_cleanup(ssid, &argv, secret_file);
     }
 
     fn run(self: &Rc<Self>, ssid: &str, argv: &[&str]) {
+        self.run_with_cleanup(ssid, argv, None);
+    }
+
+    fn run_with_cleanup(self: &Rc<Self>, ssid: &str, argv: &[&str], cleanup: Option<std::path::PathBuf>) {
         if self.busy.borrow().is_some() {
+            if let Some(path) = cleanup {
+                let _ = std::fs::remove_file(path);
+            }
             return;
         }
         self.busy.replace(Some(ssid.to_owned()));
@@ -287,6 +310,9 @@ impl Wifi {
         self.render();
         let (weak, ssid) = (Rc::downgrade(self), ssid.to_owned());
         quick::run(argv, move |ok, out| {
+            if let Some(path) = cleanup {
+                let _ = std::fs::remove_file(path);
+            }
             let Some(wifi) = weak.upgrade() else { return };
             wifi.busy.replace(None);
             if ok {

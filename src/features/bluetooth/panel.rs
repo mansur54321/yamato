@@ -21,6 +21,10 @@ struct View {
     root: gtk::Box,
     subtitle: gtk::Label,
     power: gtk::Switch,
+    prompt_box: gtk::Box,
+    prompt_title: gtk::Label,
+    prompt_code: gtk::Label,
+    prompt_actions: gtk::Box,
     known_section: gtk::Box,
     known: gtk::Box,
     nearby_section: gtk::Box,
@@ -32,6 +36,8 @@ struct View {
     scan_asked: Cell<bool>,
     /// Devices with a call in flight: shown as busy and not clickable.
     busy: RefCell<HashSet<String>>,
+    /// Device armed for two-click Forget confirmation.
+    armed_forget: RefCell<Option<String>>,
     /// What the lists were last built from; RSSI-only changes do not rebuild them.
     shown: RefCell<Option<String>>,
 }
@@ -43,6 +49,10 @@ pub fn build(shell: &Shell) -> Panel {
     let opened = view.clone();
     panel.connect_opened(move || {
         opened.open.set(true);
+        if let Some(bt) = &opened.bt {
+            bt.set_panel_open(true);
+        }
+        opened.armed_forget.replace(None);
         opened.note.set_visible(false);
         opened.shown.replace(None);
         opened.render();
@@ -51,8 +61,10 @@ pub fn build(shell: &Shell) -> Panel {
     let closed = view.clone();
     panel.connect_closed(move || {
         closed.open.set(false);
-        if closed.scan_asked.replace(false) {
-            if let Some(bt) = &closed.bt {
+        closed.armed_forget.replace(None);
+        if let Some(bt) = &closed.bt {
+            bt.set_panel_open(false);
+            if closed.scan_asked.replace(false) {
                 bt.scan(false);
             }
         }
@@ -68,6 +80,14 @@ pub fn build(shell: &Shell) -> Panel {
             }
             glib::ControlFlow::Continue
         });
+        let weak = Rc::downgrade(&view);
+        bt.subscribe_prompt(move |_| {
+            let Some(view) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            view.render_prompt();
+            glib::ControlFlow::Continue
+        });
     }
     let switched = Rc::downgrade(&view);
     view.power.connect_state_set(move |_, on| {
@@ -78,7 +98,9 @@ pub fn build(shell: &Shell) -> Panel {
             bt.set_powered(on, move |r| {
                 if let (Some(view), Err(e)) = (weak.upgrade(), r) {
                     view.show_note(&format!("Power: {e}"));
-                    view.render();
+                    if view.open.get() {
+                        view.render();
+                    }
                 }
             });
         }
@@ -106,6 +128,31 @@ impl View {
         head.append(&names);
         head.append(&power);
 
+        let prompt_title = label("", &["bt-prompt-title"]);
+        prompt_title.set_wrap(true);
+        let prompt_code = label("", &["bt-prompt-code", "mono", "accent"]);
+        let confirm = gtk::Button::builder().label("Confirm").css_classes(["chip", "bt-confirm"]).build();
+        let reject = gtk::Button::builder().label("Reject").css_classes(["chip", "bt-reject"]).build();
+        util::set_pointer(&confirm);
+        util::set_pointer(&reject);
+        if let Some(bt_c) = bt.clone() {
+            confirm.connect_clicked(move |_| bt_c.respond_prompt(true));
+        }
+        if let Some(bt_r) = bt.clone() {
+            reject.connect_clicked(move |_| bt_r.respond_prompt(false));
+        }
+        let prompt_actions = gtk::Box::builder().css_classes(["bt-prompt-actions"]).build();
+        prompt_actions.append(&confirm);
+        prompt_actions.append(&reject);
+        let prompt_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["bt-prompt"])
+            .visible(false)
+            .build();
+        prompt_box.append(&prompt_title);
+        prompt_box.append(&prompt_code);
+        prompt_box.append(&prompt_actions);
+
         let known = list();
         let known_section = section(&label("機器 · DEVICES", &["section-title"]), &scrolled(&known));
         let nearby = list();
@@ -122,6 +169,7 @@ impl View {
             .css_classes(["bt-panel"])
             .build();
         root.append(&head);
+        root.append(&prompt_box);
         root.append(&known_section);
         root.append(&nearby_section);
         root.append(&note);
@@ -129,6 +177,10 @@ impl View {
             root,
             subtitle,
             power,
+            prompt_box,
+            prompt_title,
+            prompt_code,
+            prompt_actions,
             known_section,
             known,
             nearby_section,
@@ -139,11 +191,38 @@ impl View {
             open: Cell::new(false),
             scan_asked: Cell::new(false),
             busy: RefCell::default(),
+            armed_forget: RefCell::default(),
             shown: RefCell::new(None),
         }
     }
 
+    fn render_prompt(&self) {
+        let Some(bt) = &self.bt else { return };
+        let Some(p) = bt.prompt() else {
+            self.prompt_box.set_visible(false);
+            return;
+        };
+        let state = bt.state();
+        let dev = state
+            .devices
+            .iter()
+            .find(|d| d.path == p.device_path)
+            .map(|d| d.name.as_str())
+            .unwrap_or("Bluetooth device");
+        self.prompt_title.set_label(&format!("{dev}: {}", p.message));
+        match &p.code {
+            Some(c) => {
+                self.prompt_code.set_label(c);
+                self.prompt_code.set_visible(true);
+            }
+            None => self.prompt_code.set_visible(false),
+        }
+        self.prompt_actions.set_visible(p.interactive);
+        self.prompt_box.set_visible(true);
+    }
+
     fn render(self: &Rc<Self>) {
+        self.render_prompt();
         let state = self.bt.as_ref().map(|b| b.state()).unwrap_or_default();
         self.power.set_sensitive(state.available);
         if self.power.is_active() != state.powered {
@@ -153,13 +232,13 @@ impl View {
         }
         self.subtitle.set_label(&subtitle(&state));
 
-        // The scan runs while the panel is open and the adapter is on.
+        // The scan runs ONLY while the panel is open and the adapter is on.
         if let Some(bt) = &self.bt {
-            if state.powered && !self.scan_asked.get() {
+            if self.open.get() && state.powered && !self.scan_asked.get() {
                 self.scan_asked.set(true);
                 bt.scan(true);
-            } else if !state.powered {
-                self.scan_asked.set(false);
+            } else if (!self.open.get() || !state.powered) && self.scan_asked.replace(false) {
+                bt.scan(false);
             }
         }
 
@@ -195,7 +274,8 @@ impl View {
     /// Everything a row shows, so a burst of RSSI updates does not rebuild the lists.
     fn key(&self, state: &State) -> String {
         let busy = self.busy.borrow();
-        let mut key = format!("{}{}{}", state.available, state.powered, state.discovering);
+        let armed = self.armed_forget.borrow();
+        let mut key = format!("{}{}{}|{:?}", state.available, state.powered, state.discovering, armed.as_deref());
         for d in &state.devices {
             key.push_str(&format!(
                 "|{}{}{}{}{}{:?}{}",
@@ -255,18 +335,38 @@ impl View {
         let row = gtk::Box::builder().css_classes(["bt-row"]).build();
         row.append(&main);
         if device.paired {
+            let armed = self.armed_forget.borrow().as_deref() == Some(device.path.as_str());
             let forget = gtk::Button::builder()
-                .child(&util::icon("delete"))
-                .css_classes(["icon-button", "bt-forget"])
+                .child(&util::icon(if armed { "delete_forever" } else { "delete" }))
+                .css_classes(if armed { vec!["icon-button", "bt-forget", "urgent"] } else { vec!["icon-button", "bt-forget"] })
                 .focus_on_click(false)
                 .valign(gtk::Align::Center)
                 .sensitive(!busy)
-                .tooltip_text("Forget")
+                .tooltip_text(if armed { "Click again to forget" } else { "Forget" })
                 .build();
             let (weak, d) = (Rc::downgrade(self), device.clone());
             forget.connect_clicked(move |_| {
-                if let Some(view) = weak.upgrade() {
+                let Some(view) = weak.upgrade() else { return };
+                if view.armed_forget.borrow().as_deref() == Some(d.path.as_str()) {
+                    view.armed_forget.replace(None);
                     view.run(&d, |bt, d, done| bt.forget(d, done), "Forget");
+                } else {
+                    let path = d.path.clone();
+                    view.armed_forget.replace(Some(path.clone()));
+                    view.show_note(&format!("Click trash again to forget {}", d.name));
+                    view.render();
+                    let w = Rc::downgrade(&view);
+                    glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
+                        if let Some(view) = w.upgrade()
+                            && view.armed_forget.borrow().as_deref() == Some(path.as_str())
+                        {
+                            view.armed_forget.replace(None);
+                            view.note.set_visible(false);
+                            if view.open.get() {
+                                view.render();
+                            }
+                        }
+                    });
                 }
             });
             row.append(&forget);
@@ -307,7 +407,9 @@ impl View {
                 if let Err(e) = r {
                     view.show_note(&format!("{what} {name}: {e}"));
                 }
-                view.render();
+                if view.open.get() {
+                    view.render();
+                }
             }),
         );
     }

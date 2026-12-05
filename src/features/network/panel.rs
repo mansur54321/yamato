@@ -120,9 +120,23 @@ impl View {
                 let key = label(name, &["net-key", "dim"]);
                 key.set_valign(gtk::Align::Start);
                 // Lists go one per line; nothing wraps, so the panel sizes itself in
-                // one pass instead of height-for-width.
+                // one pass instead of height-for-width. Click copies to clipboard.
                 let value = label("", &["net-value", "mono"]);
                 value.set_hexpand(true);
+                value.set_tooltip_text(Some("Click to copy"));
+                crate::util::set_pointer(&value);
+                let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+                let (v_weak, s_copy, field_name) = (value.downgrade(), shell.clone(), *name);
+                click.connect_released(move |_, _, _, _| {
+                    if let Some(lbl) = v_weak.upgrade() {
+                        let text = lbl.label();
+                        if !text.is_empty() {
+                            crate::util::spawn_argv(&["wl-copy", "--", &text]);
+                            s_copy.osd().show("写", &format!("Copied {field_name}"), None);
+                        }
+                    }
+                });
+                value.add_controller(click);
                 grid.attach(&key, 0, row, 1, 1);
                 grid.attach(&value, 1, row, 1, 1);
                 (key, value)
@@ -483,6 +497,27 @@ fn conn_row(conn: &Conn) -> gtk::Box {
     let row = gtk::Box::builder().css_classes(["net-conn"]).build();
     row.append(&label(kind_glyph(&conn.kind), &["net-conn-glyph"]));
     row.append(&text);
+    // Managed VPN/WireGuard tunnels can be toggled right from the list.
+    if conn.managed && matches!(conn.kind.as_str(), "vpn" | "wireguard") {
+        let toggle = gtk::Button::builder()
+            .label(if conn.activated { "Disconnect" } else { "Connect" })
+            .focus_on_click(false)
+            .valign(gtk::Align::Center)
+            .css_classes(["chip", "net-dns-chip"])
+            .build();
+        crate::util::set_pointer(&toggle);
+        let name = conn.name.clone();
+        let verb = if conn.activated { "down" } else { "up" };
+        toggle.connect_clicked(move |btn| {
+            if crate::util::is_test() {
+                return;
+            }
+            btn.set_sensitive(false);
+            crate::features::quick::run(&["nmcli", "connection", verb, "id", &name], |_, _| {});
+        });
+        text.set_hexpand(true);
+        row.append(&toggle);
+    }
     row
 }
 

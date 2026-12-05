@@ -160,6 +160,7 @@ signalbars {
   min-height: 22px;
   border-radius: 11px;
   background: var(--line);
+  transition: background-color 140ms ease-out;
 }
 
 .net-wifi-head switch:checked {
@@ -172,8 +173,75 @@ signalbars {
   margin: 3px;
   border-radius: 8px;
   background: var(--fg);
+  transition: background-color 140ms ease-out, margin 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .net-wifi-head switch:checked slider {
   background: var(--accent-fg);
+}
+
+/* ---- vpn bar button and panel ------------------------------------------- */
+
+.vpn-bar-box {
+  border-spacing: 4px;
+}
+
+.vpn-panel {
+  min-width: 300px;
+  border-spacing: 12px;
+}
+
+.vpn-head {
+  border-spacing: 10px;
+}
+
+.vpn-head-glyph {
+  font-size: 22pt;
+}
+
+.vpn-list {
+  border-spacing: 4px;
+}
+
+.vpn-row {
+  border-spacing: 12px;
+}
+
+.vpn-row-detail {
+  font-size: 0.85em;
+}
+
+.vpn-row switch {
+  min-width: 40px;
+  min-height: 22px;
+  border-radius: 11px;
+  background: var(--line);
+  transition: background-color 140ms ease-out;
+}
+
+.vpn-row switch:checked {
+  background: var(--accent);
+}
+
+.vpn-row switch slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 3px;
+  border-radius: 8px;
+  background: var(--fg);
+  transition: background-color 140ms ease-out, margin 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vpn-row switch:checked slider {
+  background: var(--accent-fg);
+}
+
+.vpn-off-all {
+  padding: 3px 10px;
+}
+
+.vpn-off-all:hover {
+  background: var(--hover);
+  border-color: var(--urgent);
+  color: var(--urgent);
 }

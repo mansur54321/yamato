@@ -4,6 +4,7 @@
 mod bars;
 mod nm;
 mod panel;
+mod vpn;
 mod wifi;
 
 use gtk::{gdk, glib, prelude::*};
@@ -13,12 +14,14 @@ use crate::features::system::stats;
 use crate::util;
 use bars::SignalBars;
 pub use nm::{Link, NetState, Network, Status};
+pub use vpn::vpn;
 
 const TUNNEL_GLYPH: &str = "護";
 const WIRED_GLYPH: &str = "線";
 
 pub fn init(shell: &Shell) {
     shell.provide(Network::new());
+    vpn::init(shell);
     shell.register_panel("network", panel::build);
     shell.register_command("network", "show the network state (read-only)", |shell, args| {
         if !args.is_empty() {
@@ -52,23 +55,32 @@ pub fn network(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let show = move || {
         let now = stats::net_bytes();
         let then = last.replace(now);
-        down.set_label(&speed(now.0.saturating_sub(then.0)));
-        up.set_label(&speed(now.1.saturating_sub(then.1)));
+        let d = speed(now.0.saturating_sub(then.0));
+        let u = speed(now.1.saturating_sub(then.1));
+        if down.label() != d {
+            down.set_label(&d);
+        }
+        if up.label() != u {
+            up.set_label(&u);
+        }
     };
     show();
-    let weak = content.downgrade();
-    glib::timeout_add_seconds_local(1, move || {
-        if weak.upgrade().is_none() {
-            return glib::ControlFlow::Break;
-        }
-        show();
-        glib::ControlFlow::Continue
-    });
     let button = gtk::Button::builder()
         .css_classes(["module", "network"])
         .child(&content)
         .visible(false)
         .build();
+    util::set_pointer(&button);
+    let weak = button.downgrade();
+    glib::timeout_add_seconds_local(1, move || {
+        let Some(btn) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if btn.is_visible() {
+            show();
+        }
+        glib::ControlFlow::Continue
+    });
     shell.anchor_panel("network", &button);
     // On press, like the media module: the press takes keyboard focus from the open
     // panel, which closes it before the release, so `clicked` would open it again.
