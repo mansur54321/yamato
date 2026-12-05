@@ -174,15 +174,16 @@ impl Grid {
         });
         this.grid.add_controller(keys);
 
-        let scroll = gtk::EventControllerScroll::new(
-            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
-        );
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let carry = Cell::new(0.0);
         let weak = Rc::downgrade(&this);
         scroll.connect_scroll(move |_, _, dy| {
+            let (whole, rest) = crate::features::workspaces::notches(carry.get(), dy);
+            carry.set(rest);
             if let Some(this) = weak.upgrade()
-                && dy != 0.0
+                && whole != 0
             {
-                this.shift_month(if dy > 0.0 { 1 } else { -1 });
+                this.shift_month(whole.signum());
             }
             glib::Propagation::Stop
         });

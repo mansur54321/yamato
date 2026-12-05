@@ -144,12 +144,12 @@ fn item_widget(item: &Rc<Item>, row: &gtk::Box, monitor: &gdk::Monitor) -> gtk::
     });
     widget.add_controller(click);
 
-    let scroll = gtk::EventControllerScroll::new(
-        gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
-    );
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    let carry = std::cell::Cell::new(0.0);
     let target = item.clone();
     scroll.connect_scroll(move |_, _, dy| {
-        let delta = dy.round() as i32;
+        let (delta, rest) = crate::features::workspaces::notches(carry.get(), dy);
+        carry.set(rest);
         if delta != 0 {
             target.scroll(delta);
         }

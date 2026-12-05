@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use chrono::Timelike;
 use gtk::{cairo, gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
@@ -346,14 +347,8 @@ impl Overlay {
                 self.window.set_monitor(Some(&monitor));
             }
             self.tick_clock();
-            let weak = self.me.clone();
-            self.clock_timer.replace(Some(glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
-                Some(o) => {
-                    o.tick_clock();
-                    glib::ControlFlow::Continue
-                }
-                None => glib::ControlFlow::Break,
-            })));
+            // Schedule aligned to the next minute boundary (0 wakeups in between).
+            self.schedule_clock();
             let was_visible = self.window.is_visible();
             self.sync();
             if was_visible {
@@ -392,7 +387,32 @@ impl Overlay {
     }
 
     fn tick_clock(&self) {
-        self.clock.set_label(&chrono::Local::now().format("%H:%M").to_string());
+        let s = chrono::Local::now().format("%H:%M").to_string();
+        if self.clock.label() != s {
+            self.clock.set_label(&s);
+        }
+    }
+
+    fn schedule_clock(&self) {
+        if let Some(id) = self.clock_timer.take() {
+            id.remove();
+        }
+        let now = chrono::Local::now();
+        let wait_ms = ((60 - u64::from(now.second().min(59))) * 1000)
+            .saturating_sub(u64::from(now.timestamp_subsec_millis()))
+            .max(100);
+        let weak = self.me.clone();
+        self.clock_timer.replace(Some(glib::timeout_add_local_once(
+            Duration::from_millis(wait_ms),
+            move || {
+                if let Some(o) = weak.upgrade()
+                    && o.open.get()
+                {
+                    o.tick_clock();
+                    o.schedule_clock();
+                }
+            },
+        )));
     }
 
     /// Clicks pass through a pinned widget unless it was made clickable.
@@ -586,11 +606,24 @@ impl Overlay {
             "fpsLimiter" => fps::build(),
             "floatingImage" => {
                 let weak = self.me.clone();
+                let save_debounce: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
                 image::build(&self.cfg.floating_image, self.state.borrow().image_scale, move |scale| {
                     if let Some(o) = weak.upgrade() {
-                        let mut state = o.state.borrow_mut();
-                        state.image_scale = scale;
-                        state.save();
+                        o.state.borrow_mut().image_scale = scale;
+                        if let Some(id) = save_debounce.take() {
+                            id.remove();
+                        }
+                        let w = weak.clone();
+                        let slot = save_debounce.clone();
+                        save_debounce.replace(Some(glib::timeout_add_local_once(
+                            Duration::from_millis(300),
+                            move || {
+                                slot.take();
+                                if let Some(o) = w.upgrade() {
+                                    o.state.borrow().save();
+                                }
+                            },
+                        )));
                     }
                 })
             }

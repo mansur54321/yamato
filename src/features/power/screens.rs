@@ -175,15 +175,18 @@ impl Screens {
     }
 
     fn bus(&self, connector: &str) -> Option<u32> {
-        if let Some(bus) = ddc_bus(connector) {
+        if let Some(&bus) = self.detected.borrow().get(connector) {
             return Some(bus);
         }
-        let bus = self.detected.borrow().get(connector).copied();
-        if bus.is_none() && !self.asked.borrow().iter().any(|c| c == connector) {
+        if let Some(bus) = ddc_bus(connector) {
+            self.detected.borrow_mut().insert(connector.to_owned(), bus);
+            return Some(bus);
+        }
+        if !self.asked.borrow().iter().any(|c| c == connector) {
             self.asked.borrow_mut().push(connector.to_owned());
             self.detect();
         }
-        bus
+        None
     }
 
     /// The screen on `connector`; None for a monitor that does not do DDC/CI.

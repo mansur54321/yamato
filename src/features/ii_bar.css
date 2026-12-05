@@ -1,3 +1,74 @@
-/* ii_bar: everything lives in styles/ii/bar.css. It has to load after the ii
-   style's `.icon` rule (a later provider wins over a more specific selector),
-   and the layout is only meant for that style. */
+/* ii_bar: baseline styling when `[bar] layout = "ii"` is combined with styles
+   that do not ship their own bar.css (yuki, sumi). Styles with bar.css load at
+   higher priority and override everything here cleanly. */
+
+.bar.ii-bar {
+  min-height: 36px;
+  padding: 0 6px;
+}
+
+.ii-group {
+  min-height: 24px;
+  padding: 2px 10px;
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  border: 1px solid var(--line);
+}
+
+.ii-ws-active {
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.ii-ws-bg.occupied {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  border-radius: 4px;
+}
+
+.ii-indicators,
+.ii-side-button {
+  padding: 2px 8px;
+  border-radius: var(--radius-small);
+}
+
+.ii-indicators.hovered,
+.ii-side-button.hovered,
+.ii-util-button:hover {
+  background: var(--hover);
+}
+
+.ii-indicators.toggled,
+.ii-side-button.toggled {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.ii-res-ring,
+.ii-media-ring,
+.ii-battery {
+  color: var(--accent);
+}
+
+.ii-res-ring.urgent,
+.ii-battery.low {
+  color: var(--urgent);
+}
+
+.ii-badge {
+  min-width: 13px;
+  min-height: 13px;
+  padding: 0 2px;
+  border-radius: 9999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 9px;
+}
+
+.ii-scroll-hint {
+  padding: 2px 10px;
+  border-radius: var(--radius-small);
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  color: var(--fg);
+}

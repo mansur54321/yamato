@@ -13,7 +13,7 @@ use crate::util;
 
 pub struct Bottom {
     root: gtk::Box,
-    expanded: gtk::Box,
+    revealer: gtk::Revealer,
     collapsed: gtk::Box,
     summary: gtk::Label,
 }
@@ -32,6 +32,11 @@ impl Bottom {
         let expanded = gtk::Box::builder().spacing(10).height_request(350).vexpand(false).build();
         expanded.append(&collapse);
         expanded.append(&page);
+        let revealer = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .transition_duration(180)
+            .child(&expanded)
+            .build();
 
         let expand = gtk::Button::builder()
             .child(&util::icon("keyboard_arrow_up"))
@@ -43,10 +48,10 @@ impl Bottom {
         collapsed.append(&summary);
 
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["sbr-bottom"]).vexpand(false).build();
-        root.append(&expanded);
+        root.append(&revealer);
         root.append(&collapsed);
 
-        let bottom = Rc::new(Bottom { root, expanded, collapsed, summary });
+        let bottom = Rc::new(Bottom { root, revealer, collapsed, summary });
         bottom.set_collapsed(store.0.borrow().collapsed);
         for (button, collapsed) in [(&collapse, true), (&expand, false)] {
             let (weak, store) = (Rc::downgrade(&bottom), store.clone());
@@ -69,7 +74,7 @@ impl Bottom {
     }
 
     fn set_collapsed(&self, collapsed: bool) {
-        self.expanded.set_visible(!collapsed);
+        self.revealer.set_reveal_child(!collapsed);
         self.collapsed.set_visible(collapsed);
         set_class(&self.root, "collapsed", collapsed);
     }

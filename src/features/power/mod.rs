@@ -187,6 +187,10 @@ impl Power {
             2 => shell.notify_critical("Battery critically low", &format!("{pct}% · plug in the charger")),
             _ => {
                 shell.notify_critical("Battery empty", &format!("{pct}% · going to sleep"));
+                if util::is_test() {
+                    log::info!("test mode: battery at {pct}%, would suspend");
+                    return;
+                }
                 log::warn!("battery at {pct}%: suspending");
                 dbus::call_system(
                     "org.freedesktop.login1",

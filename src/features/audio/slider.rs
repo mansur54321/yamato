@@ -77,10 +77,15 @@ mod imp {
             let f = (self.shown.get() / max).clamp(0.0, 1.0) as f32;
             let cy = h / 2.0;
             let line = graphene::Rect::new(INSET, cy - LINE / 2.0, span, LINE);
-            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(line, LINE / 2.0));
+            let square = crate::widgets::square_corners();
+            if !square {
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(line, LINE / 2.0));
+            }
             snapshot.append_color(&faded(0.22), &line);
             snapshot.append_color(&color, &graphene::Rect::new(INSET, cy - LINE / 2.0, span * f, LINE));
-            snapshot.pop();
+            if !square {
+                snapshot.pop();
+            }
             if max > 1.0 {
                 // A notch at 100 %, sticking out of the track so it shows over the fill.
                 let x = INSET + span * (1.0 / max) as f32;
@@ -89,9 +94,13 @@ mod imp {
             }
             let r = KNOB + KNOB_GROW * self.grow.get() as f32;
             let knob = graphene::Rect::new(INSET + span * f - r, cy - r, 2.0 * r, 2.0 * r);
-            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(knob, r));
+            if !square {
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(knob, r));
+            }
             snapshot.append_color(&color, &knob);
-            snapshot.pop();
+            if !square {
+                snapshot.pop();
+            }
         }
     }
 }
@@ -135,6 +144,7 @@ impl Slider {
 
     fn setup(&self) {
         self.set_focusable(true);
+        crate::util::set_pointer(self);
         self.update_property(&[
             gtk::accessible::Property::ValueMin(0.0),
             gtk::accessible::Property::ValueNow(0.0),
@@ -172,18 +182,30 @@ impl Slider {
         ));
         self.add_controller(drag);
 
-        let scroll = gtk::EventControllerScroll::new(
-            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
-        );
+        // Middle click snaps cleanly to 100% (handy when max > 100%).
+        let mid = gtk::GestureClick::builder().button(gdk::BUTTON_MIDDLE).build();
+        mid.connect_pressed(glib::clone!(
+            #[weak(rename_to = slider)]
+            self,
+            move |_, _, _, _| {
+                let target = 1.0_f64.min(slider.imp().max.get());
+                slider.user_set(target, false);
+            }
+        ));
+        self.add_controller(mid);
+
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let carry = Cell::new(0.0);
         scroll.connect_scroll(glib::clone!(
             #[weak(rename_to = slider)]
             self,
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_, _, dy| {
-                let notches = (-dy).round();
-                if notches != 0.0 {
-                    slider.nudge(notches * slider.imp().step.get());
+                let (whole, rest) = crate::features::workspaces::notches(carry.get(), dy);
+                carry.set(rest);
+                if whole != 0 {
+                    slider.nudge(-f64::from(whole) * slider.imp().step.get());
                 }
                 glib::Propagation::Stop
             }

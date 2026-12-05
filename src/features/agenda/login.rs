@@ -127,7 +127,7 @@ fn login() -> Result<(), String> {
     util::write_atomic(&path, &json).map_err(|e| format!("saving {}: {e}", path.display()))?;
     eprintln!("Signed in, token saved to {}", path.display());
     // Tell a running shell; it may well not be running.
-    crate::msg::client(&["agenda".into(), "refresh".into()]);
+    let _ = crate::msg::client(&["agenda".into(), "refresh".into()]);
     Ok(())
 }
 

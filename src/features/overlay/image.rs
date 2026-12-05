@@ -24,14 +24,16 @@ pub fn build(source: &str, scale: f64, on_scale: impl Fn(f64) + 'static) -> gtk:
     root.append(&picture);
     let image = Rc::new(Image { picture, size: Cell::new((0, 0)), scale: Cell::new(scale), iter: RefCell::default(), timer: RefCell::default() });
 
+    // Hold a strong ref in the scroll controller (attached to `root`, which never
+    // references `root` back) so `Image` lives as long as the widget instead of
+    // dropping at the end of `build()`.
     let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-    let weak = Rc::downgrade(&image);
+    let img_scroll = image.clone();
     scroll.connect_scroll(move |_, _, dy| {
-        let Some(image) = weak.upgrade() else { return glib::Propagation::Proceed };
-        let scale = ((image.scale.get() - dy * 0.1) * 100.0).round() / 100.0;
-        image.scale.set(scale.clamp(0.1, 5.0));
-        image.resize();
-        on_scale(image.scale.get());
+        let scale = ((img_scroll.scale.get() - dy * 0.1) * 100.0).round() / 100.0;
+        img_scroll.scale.set(scale.clamp(0.1, 5.0));
+        img_scroll.resize();
+        on_scale(img_scroll.scale.get());
         glib::Propagation::Stop
     });
     root.add_controller(scroll);
@@ -74,7 +76,18 @@ fn download(url: &str, root: gtk::Box, image: Rc<Image>) {
     }
     let _ = std::fs::create_dir_all(&dir);
     let part = file.with_extension("part");
-    let argv = ["curl", "-fsSL", "--max-time", "60", "-o", &part.to_string_lossy(), url].map(std::ffi::OsString::from);
+    let argv = [
+        "curl",
+        "-fsSL",
+        "--max-time",
+        "60",
+        "--max-filesize",
+        "26214400",
+        "-o",
+        &part.to_string_lossy(),
+        url,
+    ]
+    .map(std::ffi::OsString::from);
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(|a| a.as_os_str()).collect();
     let child = match gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDERR_SILENCE) {
         Ok(child) => child,

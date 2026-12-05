@@ -20,14 +20,14 @@ const SUPER_KEY: &str = "\u{e8e5}";
 /// Keys shown without a keycap of their own (ii's keyBlacklist).
 const KEY_BLACKLIST: [&str; 1] = ["Super_L"];
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Section {
     name: String,
     binds: Vec<Bind>,
     children: Vec<Section>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Bind {
     mods: Vec<String>,
     key: String,
@@ -83,6 +83,12 @@ fn build(shell: &Shell) -> Panel {
     });
     buttons[0].add_css_class("current");
 
+    let search = gtk::Entry::builder()
+        .placeholder_text("Filter keybinds…")
+        .css_classes(["set-entry", "keys-search"])
+        .halign(gtk::Align::Center)
+        .width_chars(28)
+        .build();
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
@@ -91,6 +97,7 @@ fn build(shell: &Shell) -> Panel {
         .css_classes(["keys-column"])
         .build();
     column.append(&tabs);
+    column.append(&search);
     column.append(&stack);
 
     let close = gtk::Button::builder()
@@ -101,6 +108,7 @@ fn build(shell: &Shell) -> Panel {
         .margin_end(20)
         .css_classes(["keys-close"])
         .build();
+    util::set_pointer(&close);
     let root = gtk::Overlay::builder().child(&column).css_classes(["keys-root"]).build();
     root.add_overlay(&close);
 
@@ -108,11 +116,29 @@ fn build(shell: &Shell) -> Panel {
     let p = panel.clone();
     close.connect_clicked(move |_| p.close());
 
+    let all_columns: std::rc::Rc<std::cell::RefCell<Vec<Section>>> = std::rc::Rc::default();
+    let (kb_ref, cols_ref) = (keybinds.clone(), all_columns.clone());
+    search.connect_changed(move |entry| {
+        let q = entry.text().trim().to_lowercase();
+        let cols = cols_ref.borrow();
+        let filtered = filter_columns(&cols, &q);
+        kb_ref.set_child(Some(&keybind_columns(&filtered)));
+    });
+    let s_vis = search.clone();
+    stack.connect_visible_child_name_notify(move |s| {
+        s_vis.set_visible(s.visible_child_name().as_deref() == Some("0"));
+    });
+
     // Ctrl+PgDn/PgUp step through the tabs, Ctrl+Tab/Ctrl+Shift+Tab wrap around.
+    // Esc clears a non-empty search before closing the panel.
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let s = stack.clone();
+    let (s, search_key) = (stack.clone(), search.clone());
     keys.connect_key_pressed(move |_, key, _, state| {
+        if key == gdk::Key::Escape && !search_key.text().is_empty() {
+            search_key.set_text("");
+            return glib::Propagation::Stop;
+        }
         if !state.contains(gdk::ModifierType::CONTROL_MASK) {
             return glib::Propagation::Proceed;
         }
@@ -140,7 +166,7 @@ fn build(shell: &Shell) -> Panel {
     });
     tabs.add_controller(scroll);
 
-    let (window, c) = (panel.window().clone(), close.clone());
+    let (window, search_open, cols_open) = (panel.window().clone(), search.clone(), all_columns);
     panel.connect_opened(move || {
         let config = glib::user_config_dir().join("hypr");
         let mut columns = Vec::new();
@@ -149,6 +175,26 @@ fn build(shell: &Shell) -> Panel {
                 columns.extend(parse(&text).children);
             }
         }
+        // Also pick up Hyprland 0.57 Lua bindings (yamato/desktop-test.lua + hyprland.lua).
+        let lua_paths = [
+            crate::util::config_dir().join("desktop-test.lua"),
+            config.join("hyprland.lua"),
+        ];
+        let mut lua_sections = Vec::new();
+        for path in lua_paths {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let binds = parse_lua_binds(&text);
+                if !binds.is_empty() {
+                    lua_sections.push(Section { name: title, binds, children: Vec::new() });
+                }
+            }
+        }
+        if !lua_sections.is_empty() {
+            columns.push(Section { name: "Lua".into(), binds: Vec::new(), children: lua_sections });
+        }
+        *cols_open.borrow_mut() = columns.clone();
+        search_open.set_text("");
         keybinds.set_child(Some(&keybind_columns(&columns)));
         // As large as the content, but never past the screen.
         let (w, h) = window
@@ -158,11 +204,40 @@ fn build(shell: &Shell) -> Panel {
             .unwrap_or((1920, 1080));
         for page in [&keybinds, &table] {
             page.set_max_content_width(w - 120);
-            page.set_max_content_height(h - 200);
+            page.set_max_content_height(h - 220);
         }
-        c.grab_focus();
+        search_open.grab_focus();
     });
     panel
+}
+
+fn filter_columns(columns: &[Section], query: &str) -> Vec<Section> {
+    if query.is_empty() {
+        return columns.to_vec();
+    }
+    columns
+        .iter()
+        .filter_map(|col| {
+            let children: Vec<Section> = col
+                .children
+                .iter()
+                .filter_map(|sec| {
+                    let binds: Vec<Bind> = sec
+                        .binds
+                        .iter()
+                        .filter(|b| {
+                            b.comment.to_lowercase().contains(query)
+                                || chord(b).to_lowercase().contains(query)
+                                || sec.name.to_lowercase().contains(query)
+                        })
+                        .cloned()
+                        .collect();
+                    (!binds.is_empty()).then(|| Section { name: sec.name.clone(), binds, children: Vec::new() })
+                })
+                .collect();
+            (!children.is_empty()).then(|| Section { name: col.name.clone(), binds: Vec::new(), children })
+        })
+        .collect()
 }
 
 fn tab_index(stack: &gtk::Stack) -> usize {
@@ -269,6 +344,78 @@ fn element_tile(&(name, symbol, number, weight): &elements::Element) -> gtk::Wid
     tile.add_overlay(&small(name, gtk::Align::Center, gtk::Align::End));
     tile.set_tooltip_text(Some(name));
     tile.upcast()
+}
+
+/// Parses documented bindings from Hyprland Lua configs (`{ "SUPER + D", "...", "desc" }`
+/// and `hl.bind("SUPER + L", ..., { description = "Lock" })`).
+fn parse_lua_binds(text: &str) -> Vec<Bind> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("--") {
+            continue;
+        }
+        // Table rows in desktop-test.lua: `{ "SUPER + D", "cmd", "Description" },`
+        if line.starts_with('{') {
+            let strings = quoted_strings(line);
+            if strings.len() >= 3
+                && let Some(bind) = lua_combo_to_bind(&strings[0], &strings[2])
+            {
+                out.push(bind);
+            }
+            continue;
+        }
+        // Direct calls in hyprland.lua: `hl.bind("SUPER + L", ..., { description = "Lock" })`
+        if line.starts_with("hl.bind(")
+            && let Some(desc_idx) = line.find("description")
+            && let Some(combo) = quoted_strings(line).into_iter().next()
+            && let Some(desc) = quoted_strings(&line[desc_idx..]).into_iter().next()
+            && let Some(bind) = lua_combo_to_bind(&combo, &desc)
+        {
+            out.push(bind);
+        }
+    }
+    out
+}
+
+fn quoted_strings(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            let mut buf = String::new();
+            while let Some(ch) = chars.next() {
+                if ch == '\\' {
+                    if let Some(esc) = chars.next() {
+                        buf.push(esc);
+                    }
+                } else if ch == '"' {
+                    break;
+                } else {
+                    buf.push(ch);
+                }
+            }
+            out.push(buf);
+        }
+    }
+    out
+}
+
+fn lua_combo_to_bind(combo: &str, comment: &str) -> Option<Bind> {
+    let mut parts: Vec<String> = combo
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| match s.to_ascii_uppercase().as_str() {
+            "SUPER" => "Super".to_owned(),
+            "CTRL" => "Ctrl".to_owned(),
+            "ALT" => "Alt".to_owned(),
+            "SHIFT" => "Shift".to_owned(),
+            _ => s.to_owned(),
+        })
+        .collect();
+    let key = parts.pop()?;
+    Some(Bind { mods: parts, key, comment: comment.to_owned() })
 }
 
 /// get_keybinds.py: `#!`, `##!`… headings nest by the number of `#`, binds belong
@@ -379,6 +526,19 @@ fn describe(dispatcher: &str, params: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_lua_keybinds() {
+        let lua = r#"
+-- comment
+    { "SUPER + D", "yamato-msg overview toggle", "Toggle overview/launcher" },
+hl.bind("SUPER + L", exec("yamato-lock"), { description = "Lock" })
+"#;
+        let binds = parse_lua_binds(lua);
+        assert_eq!(binds.len(), 2);
+        assert_eq!((binds[0].mods.as_slice(), binds[0].key.as_str(), binds[0].comment.as_str()), (&["Super".to_string()][..], "D", "Toggle overview/launcher"));
+        assert_eq!((binds[1].key.as_str(), binds[1].comment.as_str()), ("L", "Lock"));
+    }
 
     const CONF: &str = "\
 bind = Super, Q, killactive, # before any heading

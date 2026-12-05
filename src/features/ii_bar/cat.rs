@@ -65,22 +65,35 @@ pub fn cat(shell: &Shell, monitor: &gdk::Monitor, wrap: impl FnOnce(&gtk::Widget
         wander: Instant::now() + wander_wait(true),
     }));
 
-    let tick = {
+    let tick_fn = Rc::new({
         let (face, state) = (face.downgrade(), state.clone());
         move || {
             let Some(face) = face.upgrade() else { return glib::ControlFlow::Break };
-            if face.is_mapped() {
-                let now = Local::now();
-                let text = step(&mut state.borrow_mut(), now);
-                if face.label() != text {
-                    face.set_label(&text);
-                }
+            let now = Local::now();
+            let text = step(&mut state.borrow_mut(), now);
+            if face.label() != text {
+                face.set_label(&text);
             }
             glib::ControlFlow::Continue
         }
-    };
-    tick();
-    glib::timeout_add_local(Duration::from_millis(200), tick);
+    });
+    tick_fn();
+    // Run the 200ms timer only while mapped (0 wakeups when `cat = false`).
+    let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let (t_map, f_map) = (timer.clone(), tick_fn.clone());
+    face.connect_map(move |_| {
+        f_map();
+        if t_map.borrow().is_none() {
+            let f = f_map.clone();
+            let id = glib::timeout_add_local(Duration::from_millis(200), move || f());
+            t_map.replace(Some(id));
+        }
+    });
+    face.connect_unmap(move |_| {
+        if let Some(id) = timer.take() {
+            id.remove();
+        }
+    });
 
     let click = gtk::GestureClick::new();
     let st = state.clone();

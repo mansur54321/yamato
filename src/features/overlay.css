@@ -78,8 +78,8 @@
   backdrop-filter: blur(12px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: 0 10px 28px var(--shadow);
-  transition: background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out;
+  box-shadow: 0 4px 12px var(--shadow);
+  transition: background-color 160ms ease-out, border-color 160ms ease-out;
 }
 
 .overlay-frame.bare .overlay-card,

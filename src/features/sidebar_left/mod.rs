@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use gtk::{glib, pango, prelude::*};
 
+use crate::anim::{Anim, Motion};
 use crate::app::Shell;
 use crate::features::system::{Stats, stats};
 use crate::panel::{Panel, Placement};
@@ -33,6 +34,7 @@ pub fn init(shell: &Shell) {
 struct Ring {
     area: gtk::DrawingArea,
     fraction: Rc<Cell<f64>>,
+    anim: Anim,
     value: gtk::Label,
     detail: gtk::Label,
 }
@@ -63,6 +65,14 @@ impl Ring {
                 let _ = cr.stroke();
             }
         });
+        let anim = Anim::new(&area, 0.0, Motion::Calm).with_epsilon(0.002);
+        let (a_weak, f_anim) = (area.downgrade(), fraction.clone());
+        anim.connect_update(move |v| {
+            f_anim.set(v);
+            if let Some(area) = a_weak.upgrade() {
+                area.queue_draw();
+            }
+        });
         let inner = vbox(&["sbl-ring-inner"]);
         inner.set_halign(gtk::Align::Center);
         inner.set_valign(gtk::Align::Center);
@@ -82,12 +92,16 @@ impl Ring {
         name.set_xalign(0.5);
         column.append(&name);
         column.append(&detail);
-        (Self { area, fraction, value, detail }, column)
+        (Self { area, fraction, anim, value, detail }, column)
     }
 
     fn set(&self, fraction: f64, detail: String) {
-        self.fraction.set(fraction);
-        self.area.queue_draw();
+        let fraction = fraction.clamp(0.0, 1.0);
+        if (self.anim.target() - fraction).abs() > 0.002 {
+            self.anim.animate_to(fraction);
+        } else {
+            self.fraction.set(fraction);
+        }
         self.value.set_label(&format!("{:.0}%", fraction * 100.0));
         self.detail.set_label(&detail);
         if fraction >= 0.9 {

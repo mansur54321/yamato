@@ -169,6 +169,8 @@ struct LocalItem {
     content: String,
     #[serde(default)]
     done: bool,
+    #[serde(default)]
+    done_day: Option<NaiveDate>,
 }
 
 fn local_path() -> PathBuf {
@@ -191,7 +193,13 @@ fn local_snapshot(day: NaiveDate, items: &[LocalItem]) -> Snapshot {
         .filter(|(_, item)| !item.done)
         .map(|(i, item)| Task { id: format!("{LOCAL}{i}"), content: item.content.clone(), priority: 1, due: None })
         .collect();
-    Snapshot { day, tasks, done: Vec::new(), local: true }
+    let done = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.done && item.done_day == Some(day))
+        .map(|(i, _)| format!("{LOCAL}{i}"))
+        .collect();
+    Snapshot { day, tasks, done, local: true }
 }
 
 fn close_local(path: &Path, id: &str) -> Result<(), Failure> {
@@ -202,12 +210,13 @@ fn close_local(path: &Path, id: &str) -> Result<(), Failure> {
         .and_then(|i| items.get_mut(i))
         .ok_or("no such local task")?;
     item.done = true;
+    item.done_day = Some(chrono::Local::now().date_naive());
     save_local(path, &items)
 }
 
 fn add_local(path: &Path, content: String) -> Result<(), Failure> {
     let mut items = local_items(path);
-    items.push(LocalItem { content, done: false });
+    items.push(LocalItem { content, done: false, done_day: None });
     save_local(path, &items)
 }
 
@@ -276,17 +285,16 @@ fn fetch(agent: &ureq::Agent, token: &str, day: NaiveDate) -> Result<Snapshot, u
     Ok(Snapshot { day, tasks, done: done.into_iter().map(|d| d.id).collect(), local: false })
 }
 
-fn ensure_token(token: &mut Option<String>) -> Option<String> {
-    if token.is_none() {
-        *token = lookup_token();
-    }
-    token.clone()
+/// Checks the token once and remembers absence (`Some(None)`) so a local-only
+/// setup does not spawn `secret-tool` every 5 minutes.
+fn ensure_token(token: &mut Option<Option<String>>) -> Option<String> {
+    token.get_or_insert_with(lookup_token).clone()
 }
 
 /// The worker loop body: owns the agent and the token.
 pub fn worker() -> impl FnMut(Request) -> Reply + Send + 'static {
     let agent = net::agent();
-    let mut token: Option<String> = None;
+    let mut token: Option<Option<String>> = None;
     let rejected = |e: &ureq::Error| matches!(e, ureq::Error::StatusCode(401 | 403));
     move |request| match request {
         Request::LoadCache => Reply::Cached(net::load_cache(CACHE)),

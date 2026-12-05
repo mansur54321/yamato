@@ -138,10 +138,17 @@ pub fn workspaces(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         lead: Anim::new(&overlay, 0.0, Motion::Quick).with_epsilon(0.001),
         trail: Anim::new(&overlay, 0.0, Motion::Panel).with_epsilon(0.001),
     });
+    let last_span = Rc::new(Cell::new((i32::MIN, i32::MIN)));
     for anim in [&module.lead, &module.trail] {
-        let weak = overlay.downgrade();
+        let (weak, m, last_span) = (overlay.downgrade(), Rc::downgrade(&module), last_span.clone());
         anim.connect_update(move |_| {
-            if let Some(o) = weak.upgrade() {
+            let (Some(o), Some(m)) = (weak.upgrade(), m.upgrade()) else { return };
+            let (a, b) = (m.lead.value(), m.trail.value());
+            let span = (
+                (a.min(b) * CELL + 2.0).round() as i32,
+                ((a - b).abs() * CELL + INDICATOR).round() as i32,
+            );
+            if last_span.replace(span) != span {
                 o.queue_allocate();
             }
         });

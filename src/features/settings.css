@@ -79,6 +79,7 @@
   min-height: 22px;
   border-radius: 11px;
   background: var(--line);
+  transition: background-color 140ms ease-out;
 }
 
 .set-row switch:checked {
@@ -91,6 +92,7 @@
   margin: 3px;
   border-radius: 8px;
   background: var(--fg);
+  transition: background-color 140ms ease-out, margin 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .set-row switch:checked slider {

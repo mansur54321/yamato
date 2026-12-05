@@ -250,7 +250,13 @@ impl Notifs {
         if !n.body.is_empty() {
             let body = gtk::Label::builder().css_classes(["sbr-notif-body"]).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
             match &n.body {
-                Body::Markup(m) => body.set_markup(m),
+                Body::Markup(m) => {
+                    body.set_markup(m);
+                    body.connect_activate_link(|_, uri| {
+                        util::open_uri(uri);
+                        glib::Propagation::Stop
+                    });
+                }
                 Body::Plain(t) => body.set_text(t),
             }
             item.append(&body);

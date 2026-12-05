@@ -14,10 +14,42 @@ use crate::app::Shell;
 use crate::util;
 
 const PROGRAM: &str = "hyprsunset";
-const TEMPERATURE: &str = "5023";
-/// Minutes after midnight.
+/// Default schedule when `[night]` is unset in config.toml.
+const DEFAULT_TEMP: u32 = 5023;
 const FROM: u32 = 19 * 60;
 const TO: u32 = 6 * 60 + 30;
+
+#[derive(serde::Deserialize)]
+#[serde(default)]
+struct NightConfig {
+    temperature: u32,
+    from: String,
+    to: String,
+}
+
+impl Default for NightConfig {
+    fn default() -> Self {
+        Self { temperature: DEFAULT_TEMP, from: "19:00".into(), to: "06:30".into() }
+    }
+}
+
+fn load_cfg() -> (u32, u32, u32) {
+    let cfg: NightConfig = crate::config::section("night");
+    let temp = cfg.temperature.clamp(2000, 6500);
+    let from = parse_hhmm(&cfg.from).unwrap_or(FROM);
+    let to = parse_hhmm(&cfg.to).unwrap_or(TO);
+    (temp, from, to)
+}
+
+fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+fn in_range(min: u32, from: u32, to: u32) -> bool {
+    if from <= to { (from..to).contains(&min) } else { !(to..from).contains(&min) }
+}
 
 pub fn init(shell: &Shell) {
     // The nested test compositor shares the host's processes: hands off.
@@ -27,20 +59,35 @@ pub fn init(shell: &Shell) {
     let last = Rc::new(Cell::new(None::<bool>));
     let s = shell.clone();
     let tick = move || {
-        let want = in_window(minutes_now());
+        let (_, from, to) = load_cfg();
+        let want = in_range(minutes_now(), from, to);
         // Act only on an edge, so a manual choice survives until the next one.
-        if last.replace(Some(want)) != Some(want) && running() != want {
-            set(&s, want);
+        if last.replace(Some(want)) != Some(want) {
+            let s = s.clone();
+            glib::spawn_future_local(async move {
+                let is_on = gtk::gio::spawn_blocking(running).await.unwrap_or(false);
+                if is_on != want {
+                    set(&s, want);
+                }
+            });
         }
     };
     tick();
-    glib::timeout_add_seconds_local(60, move || {
-        tick();
-        glib::ControlFlow::Continue
-    });
+    // Ride the shared minute ticker instead of spawning a dedicated 60 s timer.
+    if let Some(ticker) = shell.get::<crate::features::agenda::Ticker>() {
+        ticker.connect(move |_| {
+            tick();
+            glib::ControlFlow::Continue
+        });
+    } else {
+        glib::timeout_add_seconds_local(60, move || {
+            tick();
+            glib::ControlFlow::Continue
+        });
+    }
 }
 
-/// Wires the quick-settings toggle; the returned closure re-reads the state.
+/// Wires the quick-settings toggle; the returned closure re-reads the state off-thread.
 pub fn toggle(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
     let available = glib::find_program_in_path(PROGRAM).is_some();
     let weak = Rc::downgrade(&t);
@@ -49,13 +96,25 @@ pub fn toggle(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
         if !available {
             return t.set(false, "no hyprsunset");
         }
-        let on = running();
-        t.set(on, if on { "5023 K" } else { "auto 19–06:30" });
+        let weak = Rc::downgrade(&t);
+        glib::spawn_future_local(async move {
+            let on = gtk::gio::spawn_blocking(running).await.unwrap_or(false);
+            if let Some(t) = weak.upgrade() {
+                let (temp, from, to) = load_cfg();
+                let label = if on {
+                    format!("{temp} K")
+                } else {
+                    format!("auto {:02}:{:02}–{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
+                };
+                t.set(on, &label);
+            }
+        });
     });
-    let (s, r) = (shell.clone(), refresh.clone());
+    let (s, r, weak) = (shell.clone(), refresh.clone(), Rc::downgrade(&t));
     t.button.connect_clicked(move |_| {
         if available {
-            set(&s, !running());
+            let next = weak.upgrade().is_some_and(|t| !t.button.has_css_class("on"));
+            set(&s, next);
             // hyprsunset needs a moment to start or exit.
             let r = r.clone();
             glib::timeout_add_local_once(Duration::from_millis(300), move || r());
@@ -69,7 +128,8 @@ pub(crate) fn set(shell: &Shell, on: bool) {
         return log::info!("night light: test mode, not switching to {on}");
     }
     if on {
-        shell.spawn(&format!("{PROGRAM} --temperature {TEMPERATURE}"));
+        let (temp, _, _) = load_cfg();
+        shell.spawn(&format!("{PROGRAM} --temperature {temp}"));
     } else {
         shell.spawn(&format!("pkill -x {PROGRAM}"));
     }
@@ -88,8 +148,9 @@ fn minutes_now() -> u32 {
     now.hour() * 60 + now.minute()
 }
 
+#[cfg(test)]
 fn in_window(min: u32) -> bool {
-    min >= FROM || min < TO
+    in_range(min, FROM, TO)
 }
 
 #[cfg(test)]

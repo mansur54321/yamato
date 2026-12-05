@@ -291,8 +291,27 @@ pub fn panel(shell: &Shell) -> Panel {
 
     let keys = gtk::EventControllerKey::new();
     let m = menu.clone();
-    keys.connect_key_pressed(move |_, key, _, _| {
+    keys.connect_key_pressed(move |_, key, _, mods| {
         use gdk::Key;
+        if !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK) {
+            // Single-key mnemonics (respecting the same two-press confirmation guard).
+            let mnemonic = match key {
+                Key::l | Key::L => Some(0), // Lock
+                Key::s | Key::S => Some(1), // Sleep
+                Key::e | Key::E => Some(2), // Logout
+                Key::t | Key::T => Some(3), // Task Manager
+                Key::h | Key::H => Some(4), // Hibernate
+                Key::p | Key::P => Some(5), // Shutdown
+                Key::r | Key::R => Some(6), // Reboot
+                Key::u | Key::U => Some(7), // UEFI
+                _ => None,
+            };
+            if let Some(idx) = mnemonic {
+                m.buttons[idx].grab_focus();
+                m.press(idx);
+                return glib::Propagation::Stop;
+            }
+        }
         let focused = m.buttons.iter().position(|b| b.is_focus());
         match (key, focused) {
             (Key::Tab, _) => cycle_focus(&m.buttons, 1),
@@ -459,6 +478,9 @@ impl Menu {
         log::info!("session: {}", choice.command.describe());
         match choice.command {
             Command::Argv(argv) => util::spawn_argv(argv),
+            Command::Sh("missioncenter") if glib::find_program_in_path("missioncenter").is_none() => {
+                let _ = self.shell.open_panel("system");
+            }
             Command::Sh(line) => self.shell.spawn(line),
             Command::NiriQuit => {
                 self.shell.niri().action(niri_ipc::Action::Quit { skip_confirmation: true })

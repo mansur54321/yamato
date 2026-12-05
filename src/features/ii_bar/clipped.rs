@@ -3,13 +3,19 @@
 //! spark-symbolic glyph. The fill is the widget's CSS `color`, the track the same
 //! at half alpha, as in ii.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
 
+use crate::anim::{Anim, Motion};
+
 /// assets/icons/spark-symbolic.svg from quickshell ii, viewBox 0 0 380.95 380.95.
 const SPARK: &str = "m 190.47617,352.20814 v 0 0 C 177.81956,268.68717 112.26524,203.13276 28.744252,190.4762 v 0 0 C 112.26524,177.81957 177.81956,112.26522 190.47617,28.744235 v 0 0 c 12.65659,83.520985 78.2109,149.075335 161.73196,161.731965 v 0 0 c -83.52106,12.65656 -149.07537,78.21097 -161.73196,161.73194 z";
-const SPARK_BOX: f32 = 380.952_38;
+const SPARK_BOX: f32 = 380.952_4;
+
+thread_local! {
+    static SPARK_PATH: OnceCell<Option<gsk::Path>> = const { OnceCell::new() };
+}
 
 mod imp {
     use super::*;
@@ -18,6 +24,7 @@ mod imp {
     pub struct Clipped {
         pub child: RefCell<Option<gtk::Widget>>,
         pub fraction: Cell<f64>,
+        pub anim: OnceCell<Anim>,
         pub pill: Cell<bool>,
     }
 
@@ -74,7 +81,14 @@ mod imp {
             }
             snapshot.pop();
 
-            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(full, w.min(h) / 2.0));
+            let radius = if self.pill.get() && crate::widgets::square_corners() {
+                0.0
+            } else {
+                w.min(h) / 2.0
+            };
+            if radius > 0.0 {
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(full, radius));
+            }
             snapshot.append_color(&track, &full);
             if self.pill.get() {
                 if f > 0.0 {
@@ -94,7 +108,9 @@ mod imp {
                 path.close();
                 snapshot.append_fill(&path.to_path(), gsk::FillRule::Winding, &color);
             }
-            snapshot.pop();
+            if radius > 0.0 {
+                snapshot.pop();
+            }
 
             snapshot.pop();
         }
@@ -120,7 +136,10 @@ mod imp {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let obj = self.obj();
             let side = obj.width().min(obj.height()) as f32;
-            let Ok(path) = gsk::Path::parse(SPARK) else { return };
+            let path = super::SPARK_PATH.with(|cell| {
+                cell.get_or_init(|| gsk::Path::parse(SPARK).ok()).clone()
+            });
+            let Some(path) = path else { return };
             snapshot.save();
             snapshot.translate(&graphene::Point::new(
                 (obj.width() as f32 - side) / 2.0,
@@ -162,8 +181,20 @@ impl Clipped {
     }
 
     pub fn set_fraction(&self, fraction: f64) {
-        if self.imp().fraction.replace(fraction) != fraction {
-            self.queue_draw();
+        let fraction = fraction.clamp(0.0, 1.0);
+        let anim = self.imp().anim.get_or_init(|| {
+            let anim = Anim::new(self, self.imp().fraction.get(), Motion::Quick).with_epsilon(0.002);
+            let weak = self.downgrade();
+            anim.connect_update(move |v| {
+                if let Some(c) = weak.upgrade() {
+                    c.imp().fraction.set(v);
+                    c.queue_draw();
+                }
+            });
+            anim
+        });
+        if (anim.target() - fraction).abs() > 0.002 {
+            anim.animate_to(fraction);
         }
     }
 }

@@ -17,10 +17,11 @@ use super::audio::slider::Slider;
 use super::power::{self, BatState, Power, Screens};
 use crate::app::Shell;
 use crate::dbus;
+use crate::hypr;
 use crate::niri::Backend;
 use crate::panel::{Panel, Placement};
+use crate::util;
 use crate::widgets::Reveal;
-use crate::hypr;
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const GAME_ON: &str = "keyword animations:enabled 0; keyword decoration:shadow:enabled 0; \
@@ -33,7 +34,23 @@ const GAME_ON_LUA: &str = "eval hl.config({animations = {enabled = false}, \
 
 pub fn init(shell: &Shell) {
     night::init(shell);
+    let rec = Recording::new();
+    shell.provide(rec.clone());
     shell.register_panel("quick", build);
+    shell.register_command("recording", "[start|stop|status]  screen recording bar indicator", move |_, args| {
+        match args.first().map(String::as_str) {
+            None | Some("status") => Ok(if rec.active() { format!("recording {}", rec.elapsed_text()) } else { "idle".into() }),
+            Some("start") => {
+                rec.set_active(true);
+                Ok("recording".into())
+            }
+            Some("stop") => {
+                rec.set_active(false);
+                Ok("idle".into())
+            }
+            Some(other) => Err(format!("expected start, stop or status, got `{other}`")),
+        }
+    });
     shell.register_command("game", "[on|off|toggle]  game mode: no animations, blur or gaps (Hyprland)", |shell, args| {
         let on = match args.first().map(String::as_str) {
             None => return Ok(if game_mode() { "on" } else { "off" }.into()),
@@ -194,7 +211,7 @@ fn build(shell: &Shell) -> Panel {
     let first = add(Toggle::new("波", "Wi-Fi"));
     let focus = first.button.clone();
     wifi(first);
-    bluetooth(add(Toggle::new("藍", "Bluetooth")));
+    bluetooth(add(Toggle::new("藍", "Bluetooth")), shell);
     mic(add(Toggle::new("声", "Microphone")), shell);
     dnd(add(Toggle::new("静", "Do not disturb")), shell);
     refresh.push(night::toggle(add(Toggle::new("夜", "Night light")), shell));
@@ -215,7 +232,7 @@ fn build(shell: &Shell) -> Panel {
         ("色", "Colour picker", Action::Spawn("hyprpicker -a")),
         ("鍵", "Keybindings", Action::Panel("keys")),
         ("系", "System", Action::Panel("system")),
-        ("錠", "Lock", Action::Spawn("yamato-lock")),
+        ("錠", "Lock", Action::Spawn("sh -c 'loginctl lock-session; sleep 1; pidof -q hyprlock || exec yamato-lock'")),
         ("電", "Session", Action::Panel("session")),
     ] {
         let button = gtk::Button::builder().css_classes(["icon-button", "qs-action", "display"]).label(glyph).tooltip_text(tip).build();
@@ -332,19 +349,26 @@ fn wifi(t: Rc<Toggle>) {
     });
 }
 
-fn bluetooth(t: Rc<Toggle>) {
-    t.set(false, "no adapter");
-    let proxy = Rc::new(RefCell::new(None::<gio::DBusProxy>));
-    let (weak, p) = (Rc::downgrade(&t), proxy.clone());
-    dbus::watch(gio::BusType::System, "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", move |a| {
-        let Some(t) = weak.upgrade() else { return };
-        p.replace(Some(a.clone()));
-        let on = dbus::bool_prop(a, "Powered");
-        t.set(on, on_off(on));
-    });
+fn bluetooth(t: Rc<Toggle>, shell: &Shell) {
+    let Some(bt) = shell.get::<crate::features::bluetooth::Bluetooth>() else {
+        return t.set(false, "no adapter");
+    };
+    let weak = Rc::downgrade(&t);
+    let render = move |state: &crate::features::bluetooth::State| {
+        let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if !state.available {
+            t.set(false, "no adapter");
+        } else {
+            t.set(state.powered, on_off(state.powered));
+        }
+        glib::ControlFlow::Continue
+    };
+    render(&bt.state());
+    bt.subscribe(render);
     t.button.connect_clicked(move |_| {
-        if let Some(a) = proxy.borrow().as_ref() {
-            dbus::set_prop(a, "Powered", (!dbus::bool_prop(a, "Powered")).to_variant());
+        let state = bt.state();
+        if state.available {
+            bt.set_powered(!state.powered, |_| {});
         }
     });
 }
@@ -410,10 +434,13 @@ fn warp(t: Rc<Toggle>) -> Rc<dyn Fn()> {
 fn game(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
     let weak = Rc::downgrade(&t);
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
-        if let Some(t) = weak.upgrade() {
-            let on = game_mode();
-            t.set(on, on_off(on));
-        }
+        let weak = weak.clone();
+        glib::spawn_future_local(async move {
+            let on = gio::spawn_blocking(game_mode).await.unwrap_or(false);
+            if let Some(t) = weak.upgrade() {
+                t.set(on, on_off(on));
+            }
+        });
     });
     let s = shell.clone();
     t.clone().button.connect_clicked(move |_| {
@@ -424,6 +451,119 @@ fn game(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
         }
     });
     refresh
+}
+
+/// Tracks active `yamato-record` sessions (0 timers while idle, 1 Hz elapsed clock
+/// while recording). Click the bar pill to stop the recording.
+pub struct Recording {
+    started: Cell<Option<std::time::Instant>>,
+    timer: RefCell<Option<glib::SourceId>>,
+    changed: crate::util::Subscribers<()>,
+}
+
+impl Recording {
+    fn new() -> Rc<Self> {
+        let rec = Rc::new(Self {
+            started: Cell::new(None),
+            timer: RefCell::default(),
+            changed: Default::default(),
+        });
+        if Self::pid_alive() {
+            rec.set_active(true);
+        }
+        rec
+    }
+
+    fn pid_alive() -> bool {
+        let path = glib::user_runtime_dir().join("yamato-record.pid");
+        let Ok(text) = std::fs::read_to_string(&path) else { return false };
+        let Some(pid) = text.lines().next().and_then(|l| l.trim().parse::<u32>().ok()) else { return false };
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    pub fn active(&self) -> bool {
+        self.started.get().is_some()
+    }
+
+    pub fn elapsed_text(&self) -> String {
+        let secs = self.started.get().map_or(0, |t| t.elapsed().as_secs());
+        format!("{:02}:{:02}", secs / 60, secs % 60)
+    }
+
+    pub fn set_active(self: &Rc<Self>, on: bool) {
+        if on {
+            if self.started.get().is_none() {
+                self.started.set(Some(std::time::Instant::now()));
+            }
+            if self.timer.borrow().is_none() {
+                let weak = Rc::downgrade(self);
+                let id = glib::timeout_add_seconds_local(1, move || {
+                    let Some(rec) = weak.upgrade() else { return glib::ControlFlow::Break };
+                    if !rec.active() || (!util::is_test() && !Self::pid_alive()) {
+                        rec.started.set(None);
+                        rec.timer.take();
+                        rec.changed.emit(&());
+                        return glib::ControlFlow::Break;
+                    }
+                    rec.changed.emit(&());
+                    glib::ControlFlow::Continue
+                });
+                self.timer.replace(Some(id));
+            }
+        } else {
+            self.started.set(None);
+            if let Some(id) = self.timer.take() {
+                id.remove();
+            }
+        }
+        self.changed.emit(&());
+    }
+}
+
+/// Bar pill shown only while recording (`● 00:14`); clicking stops the recording.
+pub fn recording(shell: &Shell, _monitor: &gtk::gdk::Monitor) -> gtk::Widget {
+    let Some(rec) = shell.get::<Recording>() else {
+        return util::placeholder("recording");
+    };
+    let dot = gtk::Label::builder().label("●").css_classes(["urgent"]).build();
+    let time = gtk::Label::builder().css_classes(["pixel", "urgent"]).build();
+    let row = gtk::Box::builder().spacing(5).build();
+    row.append(&dot);
+    row.append(&time);
+    let button = gtk::Button::builder()
+        .css_classes(["module", "recording"])
+        .child(&row)
+        .tooltip_text("Recording screen — click to stop")
+        .visible(false)
+        .build();
+    util::set_pointer(&button);
+    let r = rec.clone();
+    button.connect_clicked(move |_| {
+        if util::is_test() {
+            r.set_active(false);
+        } else {
+            util::spawn_argv(&["yamato-record", "region"]);
+        }
+    });
+    let update = {
+        let (btn, time, rec) = (button.downgrade(), time.downgrade(), Rc::downgrade(&rec));
+        move || {
+            let (Some(btn), Some(time), Some(rec)) = (btn.upgrade(), time.upgrade(), rec.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            let on = rec.active();
+            if on {
+                time.set_label(&rec.elapsed_text());
+            }
+            if btn.is_visible() != on {
+                btn.set_visible(on);
+            }
+            glib::ControlFlow::Continue
+        }
+    };
+    update();
+    rec.changed.add(move |_| update());
+    button.upcast()
 }
 
 /// Runs `argv` without blocking; `done` gets success and stdout + stderr.

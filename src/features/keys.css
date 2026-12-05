@@ -43,7 +43,7 @@
   border: 1px solid currentColor;
   border-bottom-width: 3px;
   border-radius: 5px;
-  font-family: "JetBrains Mono NF", monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -54,7 +54,7 @@
 
 .keys-element {
   border-radius: 12px;
-  background: alpha(currentColor, 0.08);
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
 .keys-element-small {

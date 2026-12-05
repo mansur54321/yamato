@@ -29,9 +29,10 @@ const PADDING: i32 = 6;
 const HEIGHT: i32 = 56;
 /// What yamato can run; ii's other toggles (keep awake, anti-flashbang, music
 /// recognition, screen snip…) are left out of the grid and of edit mode.
-const SUPPORTED: [&str; 10] = [
+const SUPPORTED: [&str; 11] = [
     "network",
     "bluetooth",
+    "idleInhibitor",
     "nightLight",
     "gameMode",
     "cloudflareWarp",
@@ -428,17 +429,63 @@ fn make(kind: &str, shell: &Shell) -> Option<Rc<Tile>> {
     let tile = match kind {
         "network" => network(shell),
         "bluetooth" => bluetooth(shell),
+        "idleInhibitor" => idle_inhibitor(),
         "nightLight" => night_light(shell),
         "gameMode" => game_mode(shell),
         "cloudflareWarp" => warp()?,
         "audio" => audio(shell),
         "mic" => mic(shell),
-        "darkMode" => dark_mode(),
+        "darkMode" => dark_mode(shell),
         "powerProfile" => power_profile(shell),
         "notifications" => notifications(shell),
         _ => return None,
     };
     Some(tile)
+}
+
+/// Keep Awake (Caffeine): holds a systemd idle inhibitor while active and releases
+/// it cleanly when turned off or when yamato exits.
+fn idle_inhibitor() -> Rc<Tile> {
+    let t = Tile::new("Keep Awake");
+    if glib::find_program_in_path("systemd-inhibit").is_none() {
+        t.unavailable("coffee", "No systemd-inhibit");
+        return t;
+    }
+    t.set(false, "coffee", "Off");
+    let holder: Rc<RefCell<Option<gio::Subprocess>>> = Rc::default();
+    let (weak, h) = (Rc::downgrade(&t), holder.clone());
+    t.on_main(move || {
+        let Some(t) = weak.upgrade() else { return };
+        if let Some(proc) = h.take() {
+            proc.force_exit();
+            t.set(false, "coffee", "Off");
+            return;
+        }
+        if util::is_test() {
+            t.set(true, "coffee", "Active (test)");
+            return;
+        }
+        let argv = [
+            "systemd-inhibit",
+            "--what=idle",
+            "--who=yamato",
+            "--why=Keep awake toggled",
+            "sleep",
+            "infinity",
+        ]
+        .map(std::ffi::OsStr::new);
+        match gio::Subprocess::newv(
+            &argv,
+            gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
+        ) {
+            Ok(proc) => {
+                h.replace(Some(proc));
+                t.set(true, "coffee", "Active");
+            }
+            Err(e) => log::warn!("keep awake: {e}"),
+        }
+    });
+    t
 }
 
 fn network(shell: &Shell) -> Rc<Tile> {
@@ -511,49 +558,38 @@ fn net_look(state: &NetState, wifi: bool) -> (bool, &'static str, String) {
 
 fn bluetooth(shell: &Shell) -> Rc<Tile> {
     let t = Tile::new("Bluetooth");
-    t.unavailable("bluetooth_disabled", "No adapter");
-    let adapter = Rc::new(RefCell::new(None::<gio::DBusProxy>));
-    let render = {
-        let (weak, adapter) = (Rc::downgrade(&t), adapter.clone());
-        Rc::new(move || {
-            let Some(t) = weak.upgrade() else { return };
-            let Some(on) = adapter.borrow().as_ref().map(|a| dbus::bool_prop(a, "Powered")) else { return };
-            t.button.remove_css_class("unavailable");
-            if !on {
-                return t.set(false, "bluetooth_disabled", "Off");
-            }
-            t.set(true, "bluetooth", "Not connected");
-            if glib::find_program_in_path("bluetoothctl").is_none() {
-                return;
-            }
-            let weak = Rc::downgrade(&t);
-            quick::run(&["bluetoothctl", "devices", "Connected"], move |ok, out| {
-                let Some(t) = weak.upgrade() else { return };
-                // "Device AA:BB:… Name"
-                let device = out
-                    .lines()
-                    .find_map(|l| l.strip_prefix("Device ").and_then(|r| r.split_once(' ')).map(|(_, n)| n.to_owned()));
-                if let (true, Some(name)) = (ok, device) {
-                    t.set(true, "bluetooth_connected", &name);
-                }
-            });
-        })
+    let Some(bt) = shell.get::<crate::features::bluetooth::Bluetooth>() else {
+        t.unavailable("bluetooth_disabled", "No adapter");
+        return t;
     };
-    let r = render.clone();
-    let a = adapter.clone();
-    dbus::watch(gio::BusType::System, "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", move |p| {
-        a.replace(Some(p.clone()));
-        r();
-    });
+    let weak = Rc::downgrade(&t);
+    let render = move |state: &crate::features::bluetooth::State| {
+        let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if !state.available {
+            t.unavailable("bluetooth_disabled", "No adapter");
+            return glib::ControlFlow::Continue;
+        }
+        t.button.remove_css_class("unavailable");
+        if !state.powered {
+            t.set(false, "bluetooth_disabled", "Off");
+        } else if let Some(dev) = state.devices.iter().find(|d| d.connected) {
+            t.set(true, "bluetooth_connected", &dev.name);
+        } else {
+            t.set(true, "bluetooth", "Not connected");
+        }
+        glib::ControlFlow::Continue
+    };
+    render(&bt.state());
+    bt.subscribe(render);
     t.on_main(move || {
-        if let Some(a) = adapter.borrow().as_ref() {
-            dbus::set_prop(a, "Powered", (!dbus::bool_prop(a, "Powered")).to_variant());
+        let state = bt.state();
+        if state.available {
+            bt.set_powered(!state.powered, |_| {});
         }
     });
     // Our own panel: blueman-manager also started blueman-applet, a second tray icon.
     let s = shell.clone();
     t.on_alt(move || open(&s, "bluetooth"));
-    t.on_refresh(move || render());
     t
 }
 
@@ -565,17 +601,21 @@ fn night_light(shell: &Shell) -> Rc<Tile> {
     }
     let weak = Rc::downgrade(&t);
     let refresh = t.on_refresh(move || {
-        if let Some(t) = weak.upgrade() {
-            let on = quick::night_running();
-            t.set(on, "night_sight_auto", if on { "Auto, Active" } else { "Auto, Inactive" });
-        }
+        let weak = weak.clone();
+        glib::spawn_future_local(async move {
+            let on = gio::spawn_blocking(quick::night_running).await.unwrap_or(false);
+            if let Some(t) = weak.upgrade() {
+                t.set(on, "night_sight_auto", if on { "Auto, Active" } else { "Auto, Inactive" });
+            }
+        });
     });
     refresh();
-    let s = shell.clone();
+    let (s, w, r) = (shell.clone(), Rc::downgrade(&t), refresh.clone());
     t.on_main(move || {
-        quick::set_night_light(&s, !quick::night_running());
+        let next = w.upgrade().is_some_and(|t| !t.button.has_css_class("on"));
+        quick::set_night_light(&s, next);
         // hyprsunset needs a moment to start or exit.
-        let r = refresh.clone();
+        let r = r.clone();
         glib::timeout_add_local_once(Duration::from_millis(300), move || r());
     });
     t
@@ -589,18 +629,23 @@ fn game_mode(shell: &Shell) -> Rc<Tile> {
     }
     let weak = Rc::downgrade(&t);
     let refresh = t.on_refresh(move || {
-        if let Some(t) = weak.upgrade() {
-            let on = quick::game_mode();
-            t.set(on, "gamepad", if on { "Active" } else { "Inactive" });
-        }
+        let weak = weak.clone();
+        glib::spawn_future_local(async move {
+            let on = gio::spawn_blocking(quick::game_mode).await.unwrap_or(false);
+            if let Some(t) = weak.upgrade() {
+                t.set(on, "gamepad", if on { "Active" } else { "Inactive" });
+            }
+        });
     });
     refresh();
-    let s = shell.clone();
+    let (s, w) = (shell.clone(), Rc::downgrade(&t));
     t.on_main(move || {
-        if let Err(e) = quick::set_game_mode(&s, !quick::game_mode()) {
+        let next = w.upgrade().is_some_and(|t| !t.button.has_css_class("on"));
+        if let Err(e) = quick::set_game_mode(&s, next) {
             log::warn!("game mode: {e}");
+        } else if let Some(t) = w.upgrade() {
+            t.set(next, "gamepad", if next { "Active" } else { "Inactive" });
         }
-        refresh();
     });
     t
 }
@@ -682,25 +727,41 @@ fn mic(shell: &Shell) -> Rc<Tile> {
     t
 }
 
-/// ii's dark mode: its wallpaper switcher regenerates the Material colours in the
-/// other mode; dark is read back from the background's lightness, as ii does.
-fn dark_mode() -> Rc<Tile> {
+/// Dark Mode: switches a style's day/night twin (kami <-> yoru) natively when one
+/// exists, otherwise triggers ii's wallpaper switcher to regenerate Material colours.
+fn dark_mode(shell: &Shell) -> Rc<Tile> {
     let t = Tile::new("Dark Mode");
     let script = glib::user_config_dir().join("quickshell/ii/scripts/colors/switchwall.sh");
     let colors = util::state_dir().with_file_name("quickshell/user/generated/colors.json");
-    if !script.is_file() {
-        t.unavailable("contrast", "No ii switchwall.sh");
-        return t;
-    }
     let weak = Rc::downgrade(&t);
-    let c = colors.clone();
+    let (c, s) = (colors.clone(), shell.clone());
     let refresh = t.on_refresh(move || {
-        if let Some(t) = weak.upgrade() {
-            let dark = is_dark(&c);
-            t.set(dark, "contrast", if dark { "Dark" } else { "Light" });
+        let Some(t) = weak.upgrade() else { return };
+        let cur = s.style().current();
+        if s.style().meta().pair.is_some() {
+            t.button.remove_css_class("unavailable");
+            let dark = cur == "yoru";
+            t.set(dark, "contrast", if dark { "Yoru (Dark)" } else { "Kami (Light)" });
+            return;
         }
+        if !script.is_file() {
+            t.unavailable("contrast", "No ii switchwall.sh");
+            return;
+        }
+        t.button.remove_css_class("unavailable");
+        let dark = is_dark(&c);
+        t.set(dark, "contrast", if dark { "Dark" } else { "Light" });
     });
     refresh();
+    let r = refresh.clone();
+    let w = Rc::downgrade(&t);
+    shell.style().connect_changed(move |_| {
+        if w.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        r();
+        glib::ControlFlow::Continue
+    });
     let file = gio::File::for_path(&colors);
     if let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
         let r = refresh.clone();
@@ -708,7 +769,16 @@ fn dark_mode() -> Rc<Tile> {
         // The monitor lives as long as the tile.
         unsafe { t.button.set_data("sbr-monitor", monitor) };
     }
+    let s = shell.clone();
+    let script = glib::user_config_dir().join("quickshell/ii/scripts/colors/switchwall.sh");
     t.on_main(move || {
+        if let Some(pair) = s.style().meta().pair.clone() {
+            let _ = s.style().apply(&pair);
+            return;
+        }
+        if !script.is_file() {
+            return;
+        }
         let mode = if is_dark(&colors) { "light" } else { "dark" };
         if util::is_test() {
             return log::info!("dark mode: test mode, not switching to {mode}");

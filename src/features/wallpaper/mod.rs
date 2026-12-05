@@ -73,6 +73,8 @@ struct State {
     thumbs: thumbs::Loader,
     /// (done, queued) for the progress bar.
     progress_count: Cell<(u32, u32)>,
+    /// Bumped on every folder load so stale async listings are ignored.
+    load_gen: Cell<u64>,
     dark: Cell<bool>,
     wallpaper: RefCell<String>,
     places: RefCell<Vec<(Option<PathBuf>, gtk::Button, gtk::Label)>>,
@@ -110,7 +112,11 @@ fn build(shell: &Shell) -> Panel {
         .child(&crumbs)
         .build();
     let address = gtk::Entry::builder().css_classes(["wps-address-entry"]).hexpand(true).build();
-    let address_stack = gtk::Stack::builder().hexpand(true).build();
+    let address_stack = gtk::Stack::builder()
+        .hexpand(true)
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(120)
+        .build();
     address_stack.add_named(&crumbs_scroll, Some("crumbs"));
     address_stack.add_named(&address, Some("entry"));
     address_bar.append(&address_stack);
@@ -183,6 +189,7 @@ fn build(shell: &Shell) -> Panel {
         failed: Default::default(),
         thumbs,
         progress_count: Cell::new((0, 0)),
+        load_gen: Cell::new(0),
         dark: Cell::new(true),
         wallpaper: Default::default(),
         places: Default::default(),
@@ -248,6 +255,14 @@ fn build(shell: &Shell) -> Panel {
             state.thumbs.unwant(&item.path.borrow());
             item.picture.set_paintable(gdk::Paintable::NONE);
             item.path.borrow_mut().clear();
+        }
+    });
+    let w = Rc::downgrade(&state);
+    factory.connect_teardown(move |_, obj| {
+        let Some(state) = w.upgrade() else { return };
+        let list_item = obj.downcast_ref::<gtk::ListItem>().expect("list item");
+        if let Some(child) = list_item.child() {
+            state.items.borrow_mut().retain(|i| i.root.upcast_ref::<gtk::Widget>() != &child);
         }
     });
 
@@ -355,9 +370,12 @@ fn build(shell: &Shell) -> Panel {
     panel.connect_closed(move || {
         let Some(s) = w.upgrade() else { return };
         // Drop the cells' textures and the cache: nothing is kept while closed.
+        s.load_gen.set(s.load_gen.get().wrapping_add(1));
         s.model.splice(0, s.model.n_items(), &[]);
         s.shown.borrow_mut().clear();
         s.textures.borrow_mut().clear();
+        s.progress_count.set((0, 0));
+        s.progress.set_visible(false);
     });
     panel
 }
@@ -435,22 +453,31 @@ impl State {
         *self.dir.borrow_mut() = dir;
         self.textures.borrow_mut().clear();
         self.failed.borrow_mut().clear();
+        self.progress_count.set((0, 0));
+        self.progress.set_visible(false);
         self.load();
     }
 
-    /// Re-reads the folder and redraws the address bar and the quick folders.
+    /// Re-reads the folder off the main thread and redraws the address bar and quick folders.
     fn load(&self) {
         let dir = self.dir.borrow().clone();
-        *self.listing.borrow_mut() = list(&dir);
         self.show_crumbs();
         for (path, button, glyph) in self.places.borrow().iter() {
             let on = path.as_deref() == Some(dir.as_path());
             set_class(button, "toggled", on);
             set_class(glyph, "fill", on);
         }
-        self.current.set(0);
-        self.refilter();
-        self.grid.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+        let generation = self.load_gen.get().wrapping_add(1);
+        self.load_gen.set(generation);
+        let weak = self.me.borrow().clone();
+        gtk::glib::spawn_future_local(async move {
+            let entries = gtk::gio::spawn_blocking(move || list(&dir)).await.unwrap_or_default();
+            let Some(s) = weak.upgrade().filter(|s| s.load_gen.get() == generation) else { return };
+            *s.listing.borrow_mut() = entries;
+            s.current.set(0);
+            s.refilter();
+            s.grid.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+        });
     }
 
     fn refilter(&self) {
@@ -589,7 +616,14 @@ impl State {
                     item.picture.set_paintable(Some(&texture));
                 }
                 if self.shown.borrow().iter().any(|e| e.path == path) {
-                    self.textures.borrow_mut().insert(path, texture);
+                    let mut cache = self.textures.borrow_mut();
+                    // Keep the in-memory thumbnail cache bounded when browsing huge folders.
+                    if cache.len() >= 96 {
+                        let visible: HashSet<String> =
+                            self.items.borrow().iter().map(|i| i.path.borrow().clone()).collect();
+                        cache.retain(|k, _| visible.contains(k));
+                    }
+                    cache.insert(path, texture);
                 }
             }
             thumbs::Outcome::Failed => {
@@ -695,16 +729,28 @@ impl State {
         let in_search = self.search.has_focus() || self.search.focus_child().is_some();
         let typed = !self.search.text().is_empty();
         match key {
+            gdk::Key::Escape if typed => {
+                self.search.set_text("");
+                return Stop;
+            }
             gdk::Key::Escape => return Proceed,
             gdk::Key::v | gdk::Key::V if ctrl => self.paste(in_search),
             gdk::Key::Up if alt => self.up(),
             gdk::Key::Left if alt => self.back(),
             gdk::Key::Right if alt => self.forward(),
-            gdk::Key::Left | gdk::Key::Right if in_search && typed => return Proceed,
+            gdk::Key::Left | gdk::Key::Right | gdk::Key::Home | gdk::Key::End if in_search && typed => return Proceed,
             gdk::Key::Left => self.move_current(-1),
             gdk::Key::Right => self.move_current(1),
             gdk::Key::Up => self.move_current(-i64::from(COLUMNS)),
             gdk::Key::Down => self.move_current(i64::from(COLUMNS)),
+            gdk::Key::Page_Up => self.move_current(-i64::from(COLUMNS * 3)),
+            gdk::Key::Page_Down => self.move_current(i64::from(COLUMNS * 3)),
+            gdk::Key::Home => self.set_current(0),
+            gdk::Key::End => {
+                let last = self.shown.borrow().len().saturating_sub(1) as u32;
+                self.set_current(last);
+                self.grid.scroll_to(last, gtk::ListScrollFlags::NONE, None);
+            }
             gdk::Key::Return | gdk::Key::KP_Enter => self.activate(self.current.get()),
             gdk::Key::l | gdk::Key::L if ctrl => self.edit_address(true),
             _ if in_search => return Proceed,

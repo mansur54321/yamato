@@ -62,6 +62,7 @@ impl Device {
 #[derive(Clone, Debug)]
 pub struct Stream {
     pub index: u32,
+    pub device_index: u32,
     pub app: String,
     /// Icon name or process binary; it may not exist in the icon theme.
     pub icon: Option<String>,
@@ -77,23 +78,24 @@ impl Stream {
     /// `None` for streams without a volume (e.g. passthrough).
     fn from_info(info: &SinkInputInfo) -> Option<Self> {
         info.has_volume.then(|| {
-            Self::new(info.index, info.name.as_deref(), &info.proplist, info.volume, info.mute, info.volume_writable)
+            Self::new(info.index, info.sink, info.name.as_deref(), &info.proplist, info.volume, info.mute, info.volume_writable)
         })
     }
 
     fn from_record(info: &SourceOutputInfo) -> Option<Self> {
         info.has_volume.then(|| {
-            Self::new(info.index, info.name.as_deref(), &info.proplist, info.volume, info.mute, info.volume_writable)
+            Self::new(info.index, info.source, info.name.as_deref(), &info.proplist, info.volume, info.mute, info.volume_writable)
         })
     }
 
-    fn new(index: u32, name: Option<&str>, props: &Proplist, channels: ChannelVolumes, mute: bool, writable: bool) -> Self {
+    fn new(index: u32, device_index: u32, name: Option<&str>, props: &Proplist, channels: ChannelVolumes, mute: bool, writable: bool) -> Self {
         let prop = |key: &str| props.get_str(key).filter(|s| !s.is_empty());
         let app = prop(properties::APPLICATION_NAME)
             .or_else(|| name.filter(|s| !s.is_empty()).map(str::to_owned))
             .unwrap_or_else(|| "Stream".to_owned());
         Self {
             index,
+            device_index,
             app,
             icon: prop(properties::APPLICATION_ICON_NAME).or_else(|| prop(properties::APPLICATION_PROCESS_BINARY)),
             title: prop(properties::MEDIA_NAME).unwrap_or_default(),
@@ -254,6 +256,13 @@ impl Audio {
             introspect.set_sink_input_mute(index, mute, Some(self.ack()));
             self.queue_emit();
         }
+    }
+
+    /// Moves a playback stream (sink input) to another output device by name.
+    pub fn move_sink_input(&self, index: u32, sink_name: &str) {
+        let Some(mut introspect) = self.introspect() else { return };
+        introspect.move_sink_input_by_name(index, sink_name, Some(self.ack()));
+        self.queue_emit();
     }
 
     pub fn set_default_sink(&self, name: &str) {

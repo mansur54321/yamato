@@ -20,6 +20,15 @@ struct Config {
     cycles: u32,
 }
 
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct PomoToml {
+    focus_min: u64,
+    break_min: u64,
+    long_break_min: u64,
+    cycles: u32,
+}
+
 impl Config {
     fn load() -> Config {
         let v = std::fs::read_to_string(glib::user_config_dir().join("illogical-impulse/config.json"))
@@ -28,11 +37,12 @@ impl Config {
             .map(|v| v["time"]["pomodoro"].clone())
             .unwrap_or_default();
         let get = |key: &str, default: u64| v[key].as_u64().filter(|&n| n > 0).unwrap_or(default);
+        let toml: PomoToml = crate::config::section("pomodoro");
         Config {
-            focus: get("focus", 1500),
-            brk: get("breakTime", 300),
-            long: get("longBreak", 900),
-            cycles: get("cyclesBeforeLongBreak", 4) as u32,
+            focus: if toml.focus_min > 0 { toml.focus_min * 60 } else { get("focus", 1500) },
+            brk: if toml.break_min > 0 { toml.break_min * 60 } else { get("breakTime", 300) },
+            long: if toml.long_break_min > 0 { toml.long_break_min * 60 } else { get("longBreak", 900) },
+            cycles: if toml.cycles > 0 { toml.cycles } else { get("cyclesBeforeLongBreak", 4) as u32 },
         }
     }
 }
@@ -51,6 +61,7 @@ pub struct Timers {
     sw_start: Cell<Instant>,
     sw_elapsed: Cell<Duration>,
     laps: RefCell<Vec<Duration>>,
+    changed: crate::util::Subscribers<()>,
 }
 
 impl Timers {
@@ -69,6 +80,7 @@ impl Timers {
             sw_start: Cell::new(Instant::now()),
             sw_elapsed: Cell::new(Duration::ZERO),
             laps: RefCell::default(),
+            changed: Default::default(),
         })
     }
 
@@ -100,13 +112,16 @@ impl Timers {
             } else {
                 format!("🔴 Focus: {} minutes", minutes(self.config.focus))
             };
-            self.shell.notify("Pomodoro", &message);
+            self.shell.notify_critical("Pomodoro", &message);
             if !self.is_break.get() {
                 self.cycle.set((self.cycle.get() + 1) % self.config.cycles.max(1));
             }
         }
         let elapsed = self.pomo_start.get().elapsed().as_secs();
-        self.pomo_left.set(self.lap_duration().saturating_sub(elapsed));
+        let left = self.lap_duration().saturating_sub(elapsed);
+        if self.pomo_left.replace(left) != left {
+            self.changed.emit(&());
+        }
     }
 
     fn toggle_pomodoro(self: &Rc<Self>) {
@@ -116,12 +131,13 @@ impl Timers {
             id.remove();
         }
         if !running {
+            self.changed.emit(&());
             return;
         }
         let done = self.lap_duration() - self.pomo_left.get();
         self.pomo_start.set(Instant::now() - Duration::from_secs(done));
         let weak = Rc::downgrade(self);
-        let id = glib::timeout_add_local(Duration::from_millis(200), move || match weak.upgrade() {
+        let id = glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
             Some(t) => {
                 t.refresh_pomodoro();
                 glib::ControlFlow::Continue
@@ -129,6 +145,7 @@ impl Timers {
             None => glib::ControlFlow::Break,
         });
         self.pomo_tick.replace(Some(id));
+        self.changed.emit(&());
     }
 
     fn reset_pomodoro(&self) {
@@ -140,6 +157,7 @@ impl Timers {
         self.cycle.set(0);
         self.pomo_start.set(Instant::now());
         self.pomo_left.set(self.config.focus);
+        self.changed.emit(&());
     }
 
     fn stopwatch(&self) -> Duration {
@@ -157,6 +175,7 @@ impl Timers {
             self.sw_start.set(Instant::now() - self.sw_elapsed.get());
             self.sw_running.set(true);
         }
+        self.changed.emit(&());
     }
 
     fn lap_or_reset(&self) {
@@ -166,6 +185,7 @@ impl Timers {
             self.sw_elapsed.set(Duration::ZERO);
             self.laps.borrow_mut().clear();
         }
+        self.changed.emit(&());
     }
 }
 
@@ -184,26 +204,54 @@ pub fn view(timers: &Rc<Timers>) -> gtk::Box {
     root.append(&tabs);
     root.append(&stack);
 
-    // Labels follow the timers only while the page is on screen.
-    let tick = Rc::new(RefCell::new(None::<glib::SourceId>));
-    let t = tick.clone();
-    root.connect_map(move |_| {
-        update_pomo();
-        update_sw();
-        let (p, s) = (update_pomo.clone(), update_sw.clone());
-        let id = glib::timeout_add_local(Duration::from_millis(30), move || {
-            p();
-            s();
-            glib::ControlFlow::Continue
-        });
-        if let Some(old) = t.replace(Some(id)) {
-            old.remove();
-        }
-    });
+    // Zero idle CPU: only run the 30ms display timer while the stopwatch is running
+    // AND this page is mapped; Pomodoro updates are pushed on state/second changes.
+    let sw_tick = Rc::new(RefCell::new(None::<glib::SourceId>));
+    let sync: Rc<dyn Fn()> = {
+        let (timers, root_weak, sw_tick, update_pomo, update_sw) =
+            (timers.clone(), root.downgrade(), sw_tick.clone(), update_pomo.clone(), update_sw.clone());
+        Rc::new(move || {
+            let mapped = root_weak.upgrade().is_some_and(|r| r.is_mapped());
+            if mapped {
+                update_pomo();
+                update_sw();
+            }
+            let want_sw = mapped && timers.sw_running.get();
+            if want_sw && sw_tick.borrow().is_none() {
+                let (s, t, tick_slot) = (update_sw.clone(), timers.clone(), sw_tick.clone());
+                let id = glib::timeout_add_local(Duration::from_millis(33), move || {
+                    s();
+                    if t.sw_running.get() {
+                        glib::ControlFlow::Continue
+                    } else {
+                        tick_slot.take();
+                        glib::ControlFlow::Break
+                    }
+                });
+                sw_tick.replace(Some(id));
+            } else if !want_sw
+                && let Some(id) = sw_tick.take()
+            {
+                id.remove();
+            }
+        })
+    };
+    let s = sync.clone();
+    root.connect_map(move |_| s());
+    let tick_unmap = sw_tick.clone();
     root.connect_unmap(move |_| {
-        if let Some(id) = tick.take() {
+        if let Some(id) = tick_unmap.take() {
             id.remove();
         }
+    });
+    let root_weak = root.downgrade();
+    let s = sync.clone();
+    timers.changed.add(move |_| {
+        if root_weak.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        s();
+        glib::ControlFlow::Continue
     });
     root
 }

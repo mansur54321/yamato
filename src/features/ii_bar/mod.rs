@@ -20,14 +20,16 @@ use gtk::{gdk, glib, pango, prelude::*};
 use gtk4_layer_shell::LayerShell;
 
 use crate::app::Shell;
+use crate::features::agenda::Ticker;
 use crate::features::audio::pulse::Audio;
+use crate::features::bluetooth::Bluetooth;
 use crate::features::media::mpris::{Media, Status as PlayStatus};
 use crate::features::network::{Link, Network, Status as NetStatus};
 use crate::features::notifications::{Event, Notifications};
 use crate::features::power::{Power, Screens};
 use crate::features::system::{Stats, stats};
 use crate::features::weather::Weather;
-use crate::{dbus, niri, util};
+use crate::{niri, util};
 use clipped::{Clipped, Spark};
 pub use workspaces::SuperNumbers;
 
@@ -151,31 +153,52 @@ fn scroll_hint(name: &str, tooltip: &str, halign: gtk::Align) -> gtk::Revealer {
         .build()
 }
 
-/// Runs `f` with whether the panel `name` is shown, now and whenever that changes.
-/// Panels are layer-shell windows with the namespace `yamato-<name>`.
-fn watch_panel(shell: &Shell, name: &str, f: impl Fn(bool) + 'static) {
+/// Runs `f` with whether the panel `name` is shown while `owner` lives, disconnecting
+/// handlers automatically when a bar is destroyed on monitor hotplug / rebuild.
+fn watch_panel(shell: &Shell, owner: &impl IsA<gtk::Widget>, name: &str, f: impl Fn(bool) + 'static) {
     let namespace = format!("yamato-{name}");
     let f = Rc::new(f);
+    let owner_weak = owner.as_ref().downgrade();
     let hook = {
-        let f = f.clone();
+        let (f, owner_weak) = (f.clone(), owner_weak.clone());
         move |window: &gtk::Window| {
-            if window.namespace().as_deref() != Some(namespace.as_str()) {
+            if owner_weak.upgrade().is_none() || window.namespace().as_deref() != Some(namespace.as_str()) {
                 return;
             }
             f(window.is_visible());
-            let f = f.clone();
-            window.connect_visible_notify(move |w| f(w.is_visible()));
+            let (f, ow) = (f.clone(), owner_weak.clone());
+            let id_slot = Rc::new(std::cell::RefCell::new(None::<glib::SignalHandlerId>));
+            let slot = id_slot.clone();
+            let id = window.connect_visible_notify(move |w| {
+                if ow.upgrade().is_none() {
+                    if let Some(id) = slot.borrow_mut().take() {
+                        w.disconnect(id);
+                    }
+                    return;
+                }
+                f(w.is_visible());
+            });
+            id_slot.replace(Some(id));
         }
     };
     let hook = Rc::new(hook);
     for window in shell.app().windows() {
         hook(&window);
     }
-    shell.app().connect_window_added(move |_, window| {
+    let id_slot = Rc::new(std::cell::RefCell::new(None::<glib::SignalHandlerId>));
+    let slot = id_slot.clone();
+    let id = shell.app().connect_window_added(move |app, window| {
+        if owner_weak.upgrade().is_none() {
+            if let Some(id) = slot.borrow_mut().take() {
+                app.disconnect(id);
+            }
+            return;
+        }
         // The namespace is set right after the window is created.
         let (hook, window) = (hook.clone(), window.clone());
         glib::idle_add_local_once(move || hook(&window));
     });
+    id_slot.replace(Some(id));
 }
 
 // ---- left area -------------------------------------------------------------
@@ -225,8 +248,12 @@ fn left_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         hint.set_reveal_child(on);
         set_class(&b, "hovered", on);
     });
-    let b = button.clone();
-    watch_panel(shell, "sidebar_left", move |open| set_class(&b, "toggled", open));
+    let b = button.downgrade();
+    watch_panel(shell, &button, "sidebar_left", move |open| {
+        if let Some(b) = b.upgrade() {
+            set_class(&b, "toggled", open);
+        }
+    });
     let s = shell.clone();
     on_area_press(&area, None, move || {
         let _ = s.toggle_panel("sidebar_left");
@@ -289,6 +316,12 @@ fn resources(shell: &Shell) -> gtk::Widget {
         row.set_visible(false);
         return row.upcast();
     };
+    util::set_pointer(&row);
+    shell.anchor_panel("system", &row);
+    let s = shell.clone();
+    util::on_press(&row, move || {
+        let _ = s.toggle_panel("system");
+    });
     // (icon, warning threshold %) as in Resources.qml.
     let items: Vec<(Clipped, gtk::Label, f64)> = [("memory", 95.0), ("swap_horiz", 85.0), ("planner_review", 90.0)]
         .into_iter()
@@ -362,33 +395,73 @@ fn media(shell: &Shell) -> gtk::Widget {
     row.add_controller(click);
 
     let weak = row.downgrade();
-    let update = Rc::new(move |media: &Media| {
-        if weak.upgrade().is_none() {
-            return glib::ControlFlow::Break;
-        }
-        match media.active() {
-            Some(p) => {
-                let line = if p.artist.is_empty() { p.title.clone() } else { format!("{} • {}", p.title, p.artist) };
-                text.set_label(&line);
-                text.set_visible(!line.is_empty());
-                glyph.set_label(if p.status == PlayStatus::Playing { "pause" } else { "music_note" });
-                ring.set_fraction(if p.length_us > 0 { p.position() as f64 / p.length_us as f64 } else { 0.0 });
+    let play_timer = Rc::new(std::cell::RefCell::new(None::<glib::SourceId>));
+    let update = Rc::new({
+        let (weak, play_timer) = (weak.clone(), play_timer.clone());
+        move |media: &Media| {
+            if weak.upgrade().is_none() {
+                if let Some(id) = play_timer.take() {
+                    id.remove();
+                }
+                return glib::ControlFlow::Break;
             }
-            None => {
-                text.set_visible(false);
-                glyph.set_label("music_note");
-                ring.set_fraction(0.0);
+            let playing = match media.active() {
+                Some(p) => {
+                    let line = if p.artist.is_empty() { p.title.clone() } else { format!("{} • {}", p.title, p.artist) };
+                    if text.label() != line {
+                        text.set_label(&line);
+                    }
+                    text.set_visible(!line.is_empty());
+                    let g = if p.status == PlayStatus::Playing { "pause" } else { "music_note" };
+                    if glyph.label() != g {
+                        glyph.set_label(g);
+                    }
+                    ring.set_fraction(if p.length_us > 0 { p.position() as f64 / p.length_us as f64 } else { 0.0 });
+                    p.status == PlayStatus::Playing
+                }
+                None => {
+                    text.set_visible(false);
+                    if glyph.label() != "music_note" {
+                        glyph.set_label("music_note");
+                    }
+                    ring.set_fraction(0.0);
+                    false
+                }
+            };
+            if !playing
+                && let Some(id) = play_timer.take()
+            {
+                id.remove();
             }
+            glib::ControlFlow::Continue
         }
-        glib::ControlFlow::Continue
     });
+    let ensure_timer = {
+        let (media, update, weak, play_timer) = (media.clone(), update.clone(), weak.clone(), play_timer.clone());
+        move || {
+            let playing = media.active().is_some_and(|p| p.status == PlayStatus::Playing);
+            if playing && play_timer.borrow().is_none() {
+                let (m, u, w, slot) = (media.clone(), update.clone(), weak.clone(), play_timer.clone());
+                let id = glib::timeout_add_seconds_local(1, move || {
+                    if w.upgrade().is_none() || !m.active().is_some_and(|p| p.status == PlayStatus::Playing) {
+                        slot.take();
+                        return glib::ControlFlow::Break;
+                    }
+                    u(&m)
+                });
+                play_timer.replace(Some(id));
+            }
+        }
+    };
     update(&media);
+    ensure_timer();
     let u = update.clone();
-    media.connect_changed(move |m| u(m));
-    // The position moves on its own while playing.
-    let m = media.clone();
-    glib::timeout_add_local(Duration::from_secs(1), move || {
-        if m.active().is_some_and(|p| p.status == PlayStatus::Playing) { update(&m) } else { glib::ControlFlow::Continue }
+    media.connect_changed(move |m| {
+        let flow = u(m);
+        if flow.is_continue() {
+            ensure_timer();
+        }
+        flow
     });
     row.upcast()
 }
@@ -416,7 +489,12 @@ fn clock_group(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Box {
         }
     };
     tick();
-    glib::timeout_add_seconds_local(1, tick);
+    // Subscribe to the minute-aligned ticker instead of waking every second for HH:MM.
+    if let Some(ticker) = shell.get::<Ticker>() {
+        ticker.connect(move |_| tick());
+    } else {
+        glib::timeout_add_seconds_local(60, tick);
+    }
 
     // The next event or timed task, shown only when one is within three hours.
     let next = crate::features::agenda::next_up(shell, monitor);
@@ -433,10 +511,16 @@ fn clock_group(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Box {
 fn mic_button(shell: &Shell) -> gtk::Widget {
     let glyph = util::icon("mic");
     let button = gtk::Button::builder().css_classes(["ii-util-button"]).child(&glyph).valign(gtk::Align::Center).build();
-    button.connect_clicked(|_| util::spawn_argv(&["wpctl", "set-mute", "@DEFAULT_SOURCE@", "toggle"]));
     let utils = gtk::Box::builder().css_classes(["ii-utils"]).spacing(4).build();
     utils.append(&button);
     if let Some(audio) = shell.get::<Audio>() {
+        let a = audio.clone();
+        button.connect_clicked(move |_| {
+            let state = a.state();
+            if let Some(src) = state.source.as_ref() {
+                a.set_source_mute(!src.mute);
+            }
+        });
         let weak = glyph.downgrade();
         let update = move |muted: bool| weak.upgrade().inspect(|g| g.set_label(if muted { "mic_off" } else { "mic" })).is_some();
         update(audio.state().source.as_ref().is_some_and(|s| s.mute));
@@ -524,8 +608,14 @@ fn net_speed() -> gtk::Widget {
         }
         let now = stats::net_bytes();
         let then = last.replace(now);
-        down.set_label(&speed(now.0.saturating_sub(then.0) as f64));
-        up.set_label(&speed(now.1.saturating_sub(then.1) as f64));
+        let d = speed(now.0.saturating_sub(then.0) as f64);
+        let u = speed(now.1.saturating_sub(then.1) as f64);
+        if down.label() != d {
+            down.set_label(&d);
+        }
+        if up.label() != u {
+            up.set_label(&u);
+        }
         glib::ControlFlow::Continue
     });
     row.upcast()
@@ -565,9 +655,17 @@ fn weather(shell: &Shell) -> gtk::Widget {
     group.set_visible(false);
     let Some(weather) = shell.get::<Weather>() else { return group.upcast() };
 
-    let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
-    let w = weather.clone();
-    click.connect_pressed(move |_, _, _, _| w.refresh_if_older(Duration::ZERO));
+    util::set_pointer(&group);
+    shell.anchor_panel("weather", &group);
+    let click = gtk::GestureClick::builder().button(0).build();
+    let (w, s) = (weather.clone(), shell.clone());
+    click.connect_pressed(move |g, _, _, _| match g.current_button() {
+        gdk::BUTTON_PRIMARY => {
+            let _ = s.toggle_panel("weather");
+        }
+        gdk::BUTTON_SECONDARY => w.refresh_if_older(Duration::ZERO),
+        _ => {}
+    });
     group.add_controller(click);
 
     let weak = group.downgrade();
@@ -597,7 +695,9 @@ fn right_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     let indicators = indicators(shell);
     let row = gtk::Box::builder().spacing(5).halign(gtk::Align::End).hexpand(true).build();
     // ii's DynamicIsland sits before the tray; presses on it are not the area's.
+    let rec = crate::features::quick::recording(shell, monitor);
     let island = afk::island();
+    row.append(&rec);
     row.append(&island);
     row.append(&tray);
     row.append(&toys::bird(shell));
@@ -611,23 +711,19 @@ fn right_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         hint.set_reveal_child(on);
         set_class(&i, "hovered", on);
     });
-    let i = indicators.clone();
-    watch_panel(shell, "sidebar_right", move |open| set_class(&i, "toggled", open));
+    let i = indicators.downgrade();
+    watch_panel(shell, &indicators, "sidebar_right", move |open| {
+        if let Some(i) = i.upgrade() {
+            set_class(&i, "toggled", open);
+        }
+    });
     let s = shell.clone();
     on_area_press(&area, Some(tray), move || {
         let _ = s.toggle_panel("sidebar_right");
     });
     let s = shell.clone();
     super::workspaces::on_scroll_steps(&area, move |step| {
-        let Some(audio) = s.get::<Audio>() else { return };
-        let state = audio.state();
-        let Some(sink) = state.sink() else { return };
-        let mut volume = sink.volume;
-        for _ in 0..step.unsigned_abs() {
-            let delta = if volume < 0.1 { 0.01 } else { 0.02 };
-            volume = (volume - delta * f64::from(step.signum())).clamp(0.0, 1.0);
-        }
-        audio.set_sink_volume(&sink.name, volume);
+        crate::features::audio::wheel(&s, -step);
     });
     area.upcast()
 }
@@ -678,7 +774,7 @@ fn indicators(shell: &Shell) -> gtk::Box {
 
     row.append(&notifications_indicator(shell));
     row.append(&network_indicator(shell));
-    row.append(&bluetooth_indicator());
+    row.append(&bluetooth_indicator(shell));
     button
 }
 
@@ -753,16 +849,22 @@ fn network_indicator(shell: &Shell) -> gtk::Widget {
     glyph.upcast()
 }
 
-fn bluetooth_indicator() -> gtk::Widget {
+fn bluetooth_indicator(shell: &Shell) -> gtk::Widget {
     let glyph = icon("bluetooth", "ii-indicator");
     glyph.add_css_class("ii-ind-bt");
     glyph.set_visible(false);
+    let Some(bt) = shell.get::<Bluetooth>() else { return glyph.upcast() };
     let weak = glyph.downgrade();
-    dbus::watch(gtk::gio::BusType::System, "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", move |proxy| {
-        if let Some(glyph) = weak.upgrade() {
-            glyph.set_visible(true);
-            glyph.set_label(if dbus::bool_prop(proxy, "Powered") { "bluetooth" } else { "bluetooth_disabled" });
+    let update = move |state: &crate::features::bluetooth::State| {
+        let Some(glyph) = weak.upgrade() else { return glib::ControlFlow::Break };
+        glyph.set_visible(state.available);
+        let name = if state.powered { "bluetooth" } else { "bluetooth_disabled" };
+        if glyph.label() != name {
+            glyph.set_label(name);
         }
-    });
+        glib::ControlFlow::Continue
+    };
+    update(&bt.state());
+    bt.subscribe(update);
     glyph.upcast()
 }

@@ -60,7 +60,7 @@
   border: none;
   box-shadow: none;
   border-radius: 9999px;
-  transition: border-radius 150ms ease, background 150ms ease;
+  transition: border-radius 150ms ease, background-color 150ms ease;
 }
 
 .sbr-toggle.on {
@@ -114,7 +114,7 @@
 }
 
 .sbr-toggles.editing .sbr-toggle {
-  outline: 1px dashed alpha(currentColor, 0.5);
+  outline: 1px dashed color-mix(in srgb, currentColor 50%, transparent);
   outline-offset: -2px;
 }
 
@@ -386,7 +386,7 @@
 .sbr-dialog-scrim {
   padding: 20px;
   border-radius: 17px;
-  background: alpha(black, 0.45);
+  background: color-mix(in srgb, black 45%, transparent);
 }
 
 .sbr-dialog {
@@ -455,7 +455,7 @@
 }
 
 .sbr-timer-button.reset {
-  background: alpha(var(--urgent), 0.3);
+  background: color-mix(in srgb, var(--urgent) 30%, transparent);
   color: var(--fg);
 }
 

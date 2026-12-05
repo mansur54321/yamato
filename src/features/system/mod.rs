@@ -49,11 +49,11 @@ impl Stats {
 
     fn sample(&self) {
         let mut load = self.load.get();
-        if let Some(now) = stats::cpu_times() {
-            if let Some(then) = self.last_cpu.replace(Some(now)) {
-                let (busy, total) = (now.0.saturating_sub(then.0), now.1.saturating_sub(then.1));
-                load.cpu = if total > 0 { busy as f64 * 100.0 / total as f64 } else { 0.0 };
-            }
+        if let Some(now) = stats::cpu_times()
+            && let Some(then) = self.last_cpu.replace(Some(now))
+        {
+            let (busy, total) = (now.0.saturating_sub(then.0), now.1.saturating_sub(then.1));
+            load.cpu = if total > 0 { busy as f64 * 100.0 / total as f64 } else { 0.0 };
         }
         if let Some(mem) = stats::memory() {
             load.mem = mem;
@@ -110,6 +110,7 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         values.push((pair, value));
     }
     shell.anchor_panel("system", &root);
+    util::set_pointer(&root);
     let s = shell.clone();
     util::on_press(&root, move || {
         if let Err(e) = s.toggle_panel("system") {
@@ -118,6 +119,7 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     });
 
     let weak = root.downgrade();
+    let last_tip = std::cell::RefCell::new(String::new());
     let render = move |l: &Load| {
         let Some(root) = weak.upgrade() else {
             return glib::ControlFlow::Break;
@@ -129,22 +131,30 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
             (stats::size(l.mem.swap_used), false, l.mem.swap_total > 0),
         ];
         for ((pair, value), (text, hot, shown)) in values.iter().zip(figures) {
-            value.set_label(&text);
-            pair.set_visible(shown);
+            if value.label() != text {
+                value.set_label(&text);
+            }
+            if pair.is_visible() != shown {
+                pair.set_visible(shown);
+            }
             if hot {
                 pair.add_css_class("urgent");
             } else {
                 pair.remove_css_class("urgent");
             }
         }
-        root.set_tooltip_text(Some(&format!(
+        let tip = format!(
             "CPU {:.0}%\nMemory {} of {} ({mem:.0}%)\nSwap {} of {}",
             l.cpu,
             stats::size(l.mem.used),
             stats::size(l.mem.total),
             stats::size(l.mem.swap_used),
             stats::size(l.mem.swap_total),
-        )));
+        );
+        if *last_tip.borrow() != tip {
+            root.set_tooltip_text(Some(&tip));
+            *last_tip.borrow_mut() = tip;
+        }
         glib::ControlFlow::Continue
     };
     render(&stats.load());

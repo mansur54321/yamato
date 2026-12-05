@@ -24,6 +24,28 @@ struct Gauge {
     meter: Meter,
 }
 
+struct FastSample {
+    up: Option<u64>,
+    loadavg: String,
+    cpu_mhz: Option<u64>,
+    temps: Vec<(String, f64)>,
+    net_bytes: (u64, u64),
+    procs: Vec<Proc>,
+    taken: Instant,
+}
+
+struct SlowSample {
+    disks: Vec<(String, u64, u64)>,
+    battery: Option<stats::BatteryHealth>,
+}
+
+struct ProcRow {
+    name: gtk::Label,
+    cpu: gtk::Label,
+    mem: gtk::Label,
+    pid: Cell<u32>,
+}
+
 struct View {
     root: gtk::Box,
     head: gtk::Label,
@@ -36,8 +58,11 @@ struct View {
     battery: gtk::Label,
     battery_section: gtk::Box,
     net: gtk::Label,
-    procs: gtk::Grid,
+    proc_rows: Vec<ProcRow>,
+    sort_by_mem: Cell<bool>,
+    sort_btn: gtk::Button,
     open: Cell<bool>,
+    sampling: Cell<bool>,
     timer: RefCell<Option<glib::SourceId>>,
     /// Ticks per pid at the previous sample, and when it was taken.
     last_procs: RefCell<(HashMap<u32, u64>, Option<Instant>)>,
@@ -45,7 +70,7 @@ struct View {
 }
 
 pub fn build(shell: &Shell) -> Panel {
-    let view = Rc::new(View::new());
+    let view = Rc::new(View::new(shell));
     let panel = Panel::new(shell, "system", Placement::TopLeft, Reveal::Down, &view.root);
     let stats = shell.get::<Stats>();
 
@@ -55,14 +80,14 @@ pub fn build(shell: &Shell) -> Panel {
         opened.last_procs.replace((HashMap::new(), None));
         opened.last_net.set(None);
         opened.slow();
-        opened.fast(s.as_deref());
+        opened.fast(s.clone());
         let weak = Rc::downgrade(&opened);
         let s = s.clone();
         let id = glib::timeout_add_local(PERIOD, move || {
             let Some(view) = weak.upgrade().filter(|v| v.open.get()) else {
                 return glib::ControlFlow::Break;
             };
-            view.fast(s.as_deref());
+            view.fast(s.clone());
             glib::ControlFlow::Continue
         });
         if let Some(old) = opened.timer.replace(Some(id)) {
@@ -80,7 +105,7 @@ pub fn build(shell: &Shell) -> Panel {
 }
 
 impl View {
-    fn new() -> Self {
+    fn new(shell: &Shell) -> Self {
         let head = label("", &["panel-title"]);
         let sub = label("", &["dim", "mono"]);
         let top = vbox(&["sys-head"]);
@@ -106,6 +131,54 @@ impl View {
         let battery = label("", &["mono"]);
         let net = label("", &["mono"]);
         let procs = gtk::Grid::builder().css_classes(["sys-procs"]).build();
+        // Pre-allocate the 6 process rows and update labels in place (0 widget churn).
+        let mut proc_rows = Vec::with_capacity(TOP);
+        for row in 0..TOP {
+            let name = label("", &[]);
+            name.set_hexpand(true);
+            name.set_ellipsize(pango::EllipsizeMode::End);
+            crate::util::set_pointer(&name);
+            let cpu_lbl = label("", &["sys-value", "mono"]);
+            cpu_lbl.set_xalign(1.0);
+            let mem_lbl = label("", &["sys-value", "mono"]);
+            mem_lbl.set_xalign(1.0);
+            let pid = Cell::new(0u32);
+            procs.attach(&name, 0, row as i32, 1, 1);
+            procs.attach(&cpu_lbl, 1, row as i32, 1, 1);
+            procs.attach(&mem_lbl, 2, row as i32, 1, 1);
+            proc_rows.push(ProcRow { name, cpu: cpu_lbl, mem: mem_lbl, pid });
+        }
+        for r in &proc_rows {
+            let pid_lbl = r.name.downgrade();
+            let s = shell.clone();
+            let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
+            click.connect_released(move |_, _, _, _| {
+                if let Some(lbl) = pid_lbl.upgrade()
+                    && let Some(tip) = lbl.tooltip_text()
+                    && let Some(pid) = tip.strip_prefix("PID ")
+                {
+                    crate::util::spawn_argv(&["wl-copy", "--", pid]);
+                    s.osd().show("写", &format!("Copied PID {pid}"), None);
+                }
+            });
+            r.name.add_controller(click);
+        }
+
+        let sort_btn = gtk::Button::builder()
+            .label("by CPU")
+            .focus_on_click(false)
+            .css_classes(["chip", "sys-sort"])
+            .build();
+        crate::util::set_pointer(&sort_btn);
+        let proc_head = gtk::Box::builder().build();
+        let proc_title = label("工程 · PROCESSES", &["section-title"]);
+        proc_title.set_hexpand(true);
+        proc_title.set_valign(gtk::Align::Center);
+        proc_head.append(&proc_title);
+        proc_head.append(&sort_btn);
+        let proc_section = vbox(&["panel-section"]);
+        proc_section.append(&proc_head);
+        proc_section.append(&procs);
 
         let root = vbox(&["sys-panel"]);
         root.append(&top);
@@ -115,9 +188,9 @@ impl View {
         let battery_section = section("電池 · BATTERY", &battery);
         root.append(&battery_section);
         root.append(&section("流量 · NETWORK", &net));
-        root.append(&section("工程 · PROCESSES", &procs));
+        root.append(&proc_section);
 
-        Self {
+        let view = Self {
             root,
             head,
             sub,
@@ -129,90 +202,146 @@ impl View {
             battery,
             battery_section,
             net,
-            procs,
+            proc_rows,
+            sort_by_mem: Cell::new(false),
+            sort_btn,
             open: Cell::new(false),
+            sampling: Cell::new(false),
             timer: RefCell::new(None),
             last_procs: RefCell::new((HashMap::new(), None)),
             last_net: Cell::new(None),
-        }
-    }
-
-    /// What changes slowly: read once per opening.
-    fn slow(&self) {
-        self.head.set_label(&stats::hostname());
-        while let Some(child) = self.disks.first_child() {
-            self.disks.remove(&child);
-        }
-        for (point, used, size) in stats::disks() {
-            let row = gtk::Box::builder().css_classes(["sys-disk"]).build();
-            let name = label(&point, &["sys-key"]);
-            name.set_ellipsize(pango::EllipsizeMode::Middle);
-            name.set_max_width_chars(14);
-            row.append(&name);
-            let meter = Meter::new();
-            meter.set_hexpand(true);
-            meter.set_valign(gtk::Align::Center);
-            meter.set_fraction(used as f64 / size as f64);
-            row.append(&meter);
-            let value = label(&format!("{} / {}", bytes(used), bytes(size)), &["sys-value", "mono"]);
-            value.set_xalign(1.0);
-            row.append(&value);
-            self.disks.append(&row);
-        }
-        match stats::battery_health() {
-            Some(b) => {
-                let mut parts = Vec::new();
-                if let Some(h) = b.health {
-                    parts.push(format!("wear: {h:.0}% of design capacity"));
-                }
-                if let (Some(full), Some(design)) = (b.full_wh, b.design_wh) {
-                    parts.push(format!("{full:.1} of {design:.1} Wh"));
-                }
-                if let Some(c) = b.cycles {
-                    parts.push(format!("{c} cycles"));
-                }
-                self.battery.set_label(&parts.join("\n"));
-                self.battery_section.set_visible(!parts.is_empty());
-            }
-            None => self.battery_section.set_visible(false),
-        }
-    }
-
-    /// Every two seconds while open.
-    fn fast(&self, stats: Option<&Stats>) {
-        let up = stats::uptime_secs().map(uptime).unwrap_or_default();
-        self.sub.set_label(&format!("{} · up {up} · load {}", stats::kernel(), stats::loadavg()));
-
-        if let Some(l) = stats.map(Stats::load) {
-            let mhz = stats::cpu_mhz().map(|m| format!(" · {:.1} GHz", m as f64 / 1000.0)).unwrap_or_default();
-            set_gauge(&self.cpu, l.cpu / 100.0, format!("{:.0}%{mhz}", l.cpu));
-            let m = l.mem;
-            set_gauge(&self.ram, pct(m.used, m.total) / 100.0, format!("{} / {}", stats::size(m.used), stats::size(m.total)));
-            set_gauge(
-                &self.swap,
-                pct(m.swap_used, m.swap_total) / 100.0,
-                format!("{} / {}", stats::size(m.swap_used), stats::size(m.swap_total)),
-            );
-        }
-
-        let temps: Vec<String> = stats::temperatures().iter().map(|(n, t)| format!("{n} {t:.0}°")).collect();
-        self.temps.set_label(&if temps.is_empty() { "—".into() } else { temps.join("   ") });
-
-        let now = Instant::now();
-        let bytes_now = stats::net_bytes();
-        self.net.set_label(&match self.last_net.replace(Some((bytes_now, now))) {
-            Some(((rx, tx), then)) => {
-                let secs = now.duration_since(then).as_secs_f64().max(0.1);
-                format!(
-                    "↓ {}   ↑ {}",
-                    stats::rate(bytes_now.0.saturating_sub(rx) as f64 / secs),
-                    stats::rate(bytes_now.1.saturating_sub(tx) as f64 / secs)
-                )
-            }
-            None => "↓ —   ↑ —".into(),
+        };
+        let sort_btn = view.sort_btn.clone();
+        // Wire sort toggle via button label state; `fast` reads `sort_by_mem` on next tick
+        // or immediately when toggled (stored on the widget name as a lightweight flag).
+        sort_btn.set_widget_name("cpu");
+        sort_btn.connect_clicked(move |btn| {
+            let mem = btn.widget_name() != "mem";
+            btn.set_widget_name(if mem { "mem" } else { "cpu" });
+            btn.set_label(if mem { "by RAM" } else { "by CPU" });
         });
+        view
+    }
 
-        self.render_procs(stats::processes(), now);
+    /// What changes slowly: read off the main thread once per opening.
+    fn slow(self: &Rc<Self>) {
+        self.head.set_label(&stats::hostname());
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let sample = gtk::gio::spawn_blocking(|| SlowSample {
+                disks: stats::disks(),
+                battery: stats::battery_health(),
+            })
+            .await
+            .ok();
+            let (Some(view), Some(sample)) = (weak.upgrade(), sample) else { return };
+            if !view.open.get() {
+                return;
+            }
+            while let Some(child) = view.disks.first_child() {
+                view.disks.remove(&child);
+            }
+            for (point, used, size) in sample.disks {
+                let row = gtk::Box::builder().css_classes(["sys-disk"]).build();
+                let name = label(&point, &["sys-key"]);
+                name.set_ellipsize(pango::EllipsizeMode::Middle);
+                name.set_max_width_chars(14);
+                row.append(&name);
+                let meter = Meter::new();
+                meter.set_hexpand(true);
+                meter.set_valign(gtk::Align::Center);
+                meter.set_fraction(used as f64 / size as f64);
+                row.append(&meter);
+                let value = label(&format!("{} / {}", bytes(used), bytes(size)), &["sys-value", "mono"]);
+                value.set_xalign(1.0);
+                row.append(&value);
+                view.disks.append(&row);
+            }
+            match sample.battery {
+                Some(b) => {
+                    let mut parts = Vec::new();
+                    if let Some(h) = b.health {
+                        parts.push(format!("wear: {h:.0}% of design capacity"));
+                    }
+                    if let (Some(full), Some(design)) = (b.full_wh, b.design_wh) {
+                        parts.push(format!("{full:.1} of {design:.1} Wh"));
+                    }
+                    if let Some(c) = b.cycles {
+                        parts.push(format!("{c} cycles"));
+                    }
+                    view.battery.set_label(&parts.join("\n"));
+                    view.battery_section.set_visible(!parts.is_empty());
+                }
+                None => view.battery_section.set_visible(false),
+            }
+        });
+    }
+
+    /// Every two seconds while open, reading /proc and hwmon off the main thread.
+    fn fast(self: &Rc<Self>, stats_svc: Option<Rc<Stats>>) {
+        if self.sampling.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let sample = gtk::gio::spawn_blocking(|| {
+                let mut temps = stats::temperatures();
+                if !temps.iter().any(|(n, _)| n == "GPU")
+                    && let Some(t) = stats::nvidia_temp()
+                {
+                    temps.push(("GPU".into(), t));
+                }
+                FastSample {
+                    up: stats::uptime_secs(),
+                    loadavg: stats::loadavg(),
+                    cpu_mhz: stats::cpu_mhz(),
+                    temps,
+                    net_bytes: stats::net_bytes(),
+                    procs: stats::processes(),
+                    taken: Instant::now(),
+                }
+            })
+            .await
+            .ok();
+            let Some(view) = weak.upgrade() else { return };
+            view.sampling.set(false);
+            let Some(sample) = sample.filter(|_| view.open.get()) else { return };
+
+            let up = sample.up.map(uptime).unwrap_or_default();
+            view.sub.set_label(&format!("{} · up {up} · load {}", stats::kernel(), sample.loadavg));
+
+            if let Some(l) = stats_svc.as_deref().map(Stats::load) {
+                let mhz = sample.cpu_mhz.map(|m| format!(" · {:.1} GHz", m as f64 / 1000.0)).unwrap_or_default();
+                set_gauge(&view.cpu, l.cpu / 100.0, format!("{:.0}%{mhz}", l.cpu));
+                let m = l.mem;
+                set_gauge(&view.ram, pct(m.used, m.total) / 100.0, format!("{} / {}", stats::size(m.used), stats::size(m.total)));
+                set_gauge(
+                    &view.swap,
+                    pct(m.swap_used, m.swap_total) / 100.0,
+                    format!("{} / {}", stats::size(m.swap_used), stats::size(m.swap_total)),
+                );
+            }
+
+            let temps: Vec<String> = sample.temps.iter().map(|(n, t)| format!("{n} {t:.0}°")).collect();
+            view.temps.set_label(&if temps.is_empty() { "—".into() } else { temps.join("   ") });
+
+            let now = sample.taken;
+            let bytes_now = sample.net_bytes;
+            view.net.set_label(&match view.last_net.replace(Some((bytes_now, now))) {
+                Some(((rx, tx), then)) => {
+                    let secs = now.duration_since(then).as_secs_f64().max(0.1);
+                    format!(
+                        "↓ {}   ↑ {}",
+                        stats::rate(bytes_now.0.saturating_sub(rx) as f64 / secs),
+                        stats::rate(bytes_now.1.saturating_sub(tx) as f64 / secs)
+                    )
+                }
+                None => "↓ —   ↑ —".into(),
+            });
+
+            view.sort_by_mem.set(view.sort_btn.widget_name() == "mem");
+            view.render_procs(sample.procs, now);
+        });
     }
 
     fn render_procs(&self, procs: Vec<Proc>, now: Instant) {
@@ -226,22 +355,38 @@ impl View {
                 (cpu, p)
             })
             .collect();
-        // By CPU once there is a previous sample, by memory on the first.
-        rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.rss.cmp(&a.1.rss)));
-        rows.truncate(TOP);
-        while let Some(child) = self.procs.first_child() {
-            self.procs.remove(&child);
+        if self.sort_by_mem.get() {
+            rows.sort_by(|a, b| b.1.rss.cmp(&a.1.rss).then(b.0.total_cmp(&a.0)));
+        } else {
+            rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.rss.cmp(&a.1.rss)));
         }
-        for (row, (cpu, p)) in rows.iter().enumerate() {
-            let row = row as i32;
-            let name = label(&p.name, &[]);
-            name.set_hexpand(true);
-            name.set_ellipsize(pango::EllipsizeMode::End);
-            self.procs.attach(&name, 0, row, 1, 1);
-            for (col, text) in [(1, format!("{cpu:.0}%")), (2, stats::size(p.rss))] {
-                let cell = label(&text, &["sys-value", "mono"]);
-                cell.set_xalign(1.0);
-                self.procs.attach(&cell, col, row, 1, 1);
+        rows.truncate(TOP);
+        for (slot, entry) in self.proc_rows.iter().zip(rows.iter().map(Some).chain(std::iter::repeat(None))) {
+            match entry {
+                Some((cpu, p)) => {
+                    if slot.name.label() != p.name {
+                        slot.name.set_label(&p.name);
+                    }
+                    if slot.pid.replace(p.pid) != p.pid {
+                        slot.name.set_tooltip_text(Some(&format!("PID {}", p.pid)));
+                    }
+                    let cpu_s = format!("{cpu:.0}%");
+                    if slot.cpu.label() != cpu_s {
+                        slot.cpu.set_label(&cpu_s);
+                    }
+                    let mem_s = stats::size(p.rss);
+                    if slot.mem.label() != mem_s {
+                        slot.mem.set_label(&mem_s);
+                    }
+                    slot.name.set_visible(true);
+                    slot.cpu.set_visible(true);
+                    slot.mem.set_visible(true);
+                }
+                None => {
+                    slot.name.set_visible(false);
+                    slot.cpu.set_visible(false);
+                    slot.mem.set_visible(false);
+                }
             }
         }
         *last = (procs.iter().map(|p| (p.pid, p.ticks)).collect(), Some(now));

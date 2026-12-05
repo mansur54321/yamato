@@ -19,17 +19,19 @@ const NAME: &str = "settings";
 const FORM_MAX_HEIGHT: i32 = 620;
 
 /// Bar modules `[bar] hide` can leave out, in populate_bar's order (features/mod.rs).
-const BAR_MODULES: [&str; 16] = [
+const BAR_MODULES: [&str; 18] = [
     "style_badge",
     "workspaces",
     "title",
     "clock",
+    "recording",
     "next_up",
     "media",
     "weather",
     "tray",
     "resources",
     "keyboard",
+    "vpn",
     "network",
     "volume",
     "battery",
@@ -111,6 +113,17 @@ fn groups() -> Vec<(&'static str, Vec<Field>)> {
             ],
         ),
         (
+            "夜 · NIGHT LIGHT & TIMER",
+            vec![
+                f("night", "temperature", "Night temperature", "kelvin (2000–6500)", Int, Value::Integer(5023)),
+                f("night", "from", "Night start", "HH:MM (24h)", Text, text("19:00")),
+                f("night", "to", "Night end", "HH:MM (24h)", Text, text("06:30")),
+                f("pomodoro", "focus_min", "Pomodoro focus", "minutes", Int, Value::Integer(25)),
+                f("pomodoro", "break_min", "Pomodoro break", "minutes", Int, Value::Integer(5)),
+                f("pomodoro", "long_break_min", "Long break", "minutes", Int, Value::Integer(15)),
+            ],
+        ),
+        (
             "予定 · AGENDA",
             vec![
                 f(
@@ -147,6 +160,7 @@ struct View {
     inputs: Vec<(Field, Input)>,
     note: gtk::Label,
     save: gtk::Button,
+    restart: gtk::Button,
 }
 
 pub fn init(shell: &Shell) {
@@ -167,19 +181,44 @@ fn build(shell: &Shell) -> Panel {
         opened.save.grab_focus();
     });
 
-    let (saving, s) = (view.clone(), shell.clone());
-    view.save.connect_clicked(move |_| match saving.store(&config_path()) {
-        Ok(false) => saving.show_note("Nothing changed.", false),
-        Ok(true) if util::is_test() => saving.show_note("Saved; test mode, not restarting.", false),
-        Ok(true) => {
-            if util::restart_self() {
-                let _ = s.close_panel(NAME);
-            } else {
-                saving.show_note("Saved; restart yamato to apply.", false);
+    let do_save = {
+        let (saving, s) = (view.clone(), shell.clone());
+        Rc::new(move || match saving.store(&config_path()) {
+            Ok((false, _)) => saving.show_note("Nothing changed.", false),
+            Ok((true, bar_changed)) => {
+                crate::config::reload();
+                if bar_changed {
+                    s.rebuild_bars();
+                }
+                saving.show_note("Saved and applied live.", false);
             }
+            Err(e) => saving.show_note(&e, true),
+        })
+    };
+    let on_save = do_save.clone();
+    view.save.connect_clicked(move |_| on_save());
+
+    let (restarting, s) = (view.clone(), shell.clone());
+    view.restart.connect_clicked(move |_| {
+        if util::is_test() {
+            restarting.show_note("Test mode: not restarting.", false);
+        } else if util::restart_self() {
+            let _ = s.close_panel(NAME);
+        } else {
+            restarting.show_note("Not running under systemd; restart yamato manually.", false);
         }
-        Err(e) => saving.show_note(&e, true),
     });
+
+    // Ctrl+S saves and applies immediately.
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        if mods.contains(gtk::gdk::ModifierType::CONTROL_MASK) && matches!(key, gtk::gdk::Key::s | gtk::gdk::Key::S) {
+            do_save();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    panel.window().add_controller(keys);
     panel
 }
 
@@ -202,7 +241,8 @@ impl View {
             .build();
         // One width for the label column across the sections.
         let names = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
-        let styles = chips_box();
+        let styles = chips_box(3);
+        styles.set_homogeneous(true);
         form.append(&section("型 · STYLE", &[row(&names, "Style", "switches at once", &styles)]));
 
         let mut inputs = Vec::new();
@@ -225,12 +265,29 @@ impl View {
         let note = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["set-note"]).build();
         note.set_visible(false);
         let open = gtk::Button::builder().label("Open config.toml").css_classes(["chip", "set-button"]).build();
+        util::set_pointer(&open);
         open.connect_clicked(|_| {
-            util::spawn_argv(&["xdg-open", &config_path().to_string_lossy()]);
+            let path = config_path();
+            if !path.exists() {
+                let _ = util::write_atomic(&path, b"# yamato configuration\n");
+            }
+            util::spawn_argv(&["xdg-open", &path.to_string_lossy()]);
         });
-        let save = gtk::Button::builder().label("Save & restart").css_classes(["chip", "set-button", "set-save"]).build();
+        let restart = gtk::Button::builder()
+            .label("Restart shell")
+            .tooltip_text("Full restart of yamato's systemd unit")
+            .css_classes(["chip", "set-button"])
+            .build();
+        util::set_pointer(&restart);
+        let save = gtk::Button::builder()
+            .label("Save & apply")
+            .tooltip_text("Write config.toml and apply live (Ctrl+S)")
+            .css_classes(["chip", "set-button", "set-save"])
+            .build();
+        util::set_pointer(&save);
         let foot = gtk::Box::builder().css_classes(["set-foot"]).halign(gtk::Align::End).build();
         foot.append(&open);
+        foot.append(&restart);
         foot.append(&save);
 
         let root = gtk::Box::builder()
@@ -241,29 +298,42 @@ impl View {
         root.append(&scroll);
         root.append(&note);
         root.append(&foot);
-        Self { root, styles, inputs, note, save }
+        Self { root, styles, inputs, note, save, restart }
     }
 
     /// Style chips, rebuilt on open: styles come and go on disk.
-    fn fill_styles(&self, shell: &Shell) {
+    fn fill_styles(self: &Rc<Self>, shell: &Shell) {
         while let Some(child) = self.styles.first_child() {
             self.styles.remove(&child);
         }
         let style = shell.style();
         let current = style.current();
+        let dir = crate::style::styles_dir();
         let mut group: Option<gtk::ToggleButton> = None;
         for name in style.list() {
-            let chip = chip(&name);
+            let emblem = std::fs::read_to_string(dir.join(&name).join("meta.toml"))
+                .ok()
+                .and_then(|t| toml::from_str::<crate::style::Meta>(&t).ok())
+                .map(|m| m.emblem)
+                .filter(|e| !e.is_empty());
+            let label = match emblem {
+                Some(e) => format!("{e} {name}"),
+                None => name.clone(),
+            };
+            let chip = chip(&label);
             chip.set_active(name == current);
             chip.set_group(group.as_ref());
             group.get_or_insert_with(|| chip.clone());
-            let s = shell.clone();
+            let (s, view_weak) = (shell.clone(), Rc::downgrade(self));
             chip.connect_toggled(move |chip| {
                 if chip.is_active()
                     && s.style().current() != name
                     && let Err(e) = s.style().apply(&name)
                 {
                     log::warn!("settings: style {name}: {e}");
+                    if let Some(v) = view_weak.upgrade() {
+                        v.show_note(&e, true);
+                    }
                 }
             });
             self.styles.append(&chip);
@@ -283,23 +353,30 @@ impl View {
         Ok(())
     }
 
-    /// Writes the form into config.toml; Ok(false) when nothing changed.
-    fn store(&self, path: &Path) -> Result<bool, String> {
+    /// Writes the form into config.toml; returns `(any_changed, bar_changed)`.
+    fn store(&self, path: &Path) -> Result<(bool, bool), String> {
         let mut values = Vec::new();
         for (field, input) in &self.inputs {
-            values.push((field, get(field.kind, input).map_err(|e| format!("{}: {e}", field.label))?));
+            let val = get(field.kind, input).map_err(|e| format!("{}: {e}", field.label))?;
+            validate(field, &val).map_err(|e| format!("{}: {e}", field.label))?;
+            values.push((field, val));
         }
         let mut table = read_table(path)?;
         let mut changed = false;
+        let mut bar_changed = false;
         for (field, value) in values {
-            changed |= apply(&mut table, field, value)?;
+            let c = apply(&mut table, field, value)?;
+            changed |= c;
+            if c && field.section == "bar" {
+                bar_changed = true;
+            }
         }
         if !changed {
-            return Ok(false);
+            return Ok((false, false));
         }
         let text = toml::to_string(&table).map_err(|e| e.to_string())?;
         write(path, &text)?;
-        Ok(true)
+        Ok((true, bar_changed))
     }
 
     fn show_note(&self, text: &str, error: bool) {
@@ -323,7 +400,51 @@ fn read_table(path: &Path) -> Result<toml::Table, String> {
     }
 }
 
-/// The old file to config.toml.bak, the new one written beside it and renamed in.
+/// Semantic bounds check before writing config.toml.
+fn validate(field: &Field, value: &Value) -> Result<(), String> {
+    match (field.section, field.key, value) {
+        ("audio", "step", Value::Integer(n)) if !(1..=25).contains(n) => {
+            Err("must be between 1 and 25".into())
+        }
+        ("audio", "max_volume", Value::Integer(n)) if !(50..=200).contains(n) => {
+            Err("must be between 50 and 200".into())
+        }
+        ("media", "max_chars", Value::Integer(n)) if !(8..=120).contains(n) => {
+            Err("must be between 8 and 120".into())
+        }
+        ("overlay", "clickthrough_opacity", Value::Float(x)) if !(0.0..=1.0).contains(x) => {
+            Err("must be between 0 and 1".into())
+        }
+        ("weather", "lat", Value::Float(x)) if !(-90.0..=90.0).contains(x) => {
+            Err("must be between -90 and 90".into())
+        }
+        ("weather", "lon", Value::Float(x)) if !(-180.0..=180.0).contains(x) => {
+            Err("must be between -180 and 180".into())
+        }
+        ("night", "temperature", Value::Integer(n)) if !(2000..=6500).contains(n) => {
+            Err("must be between 2000 and 6500 K".into())
+        }
+        ("night", "from" | "to", Value::String(s)) => {
+            let ok = s.trim().split_once(':').is_some_and(|(h, m)| {
+                h.parse::<u32>().is_ok_and(|h| h < 24) && m.parse::<u32>().is_ok_and(|m| m < 60)
+            });
+            if !ok { Err("expected HH:MM".into()) } else { Ok(()) }
+        }
+        ("pomodoro", "focus_min" | "break_min" | "long_break_min", Value::Integer(n)) if !(1..=180).contains(n) => {
+            Err("must be between 1 and 180 minutes".into())
+        }
+        ("agenda", "rank_thresholds", Value::Array(arr)) => {
+            let nums: Vec<i64> = arr.iter().filter_map(Value::as_integer).collect();
+            if nums.len() != 7 || nums[0] < 1 || !nums.windows(2).all(|w| w[0] < w[1]) {
+                return Err("need 7 strictly rising positive numbers".into());
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The old file to config.toml.bak, the new one written atomically via `util::write_atomic`.
 fn write(path: &Path, text: &str) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     if let Some(dir) = path.parent() {
@@ -332,9 +453,7 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     if path.exists() {
         std::fs::copy(path, path.with_extension("toml.bak")).map_err(err)?;
     }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(err)?;
-    std::fs::rename(&tmp, path).map_err(err)
+    util::write_atomic(path, text.as_bytes()).map_err(err)
 }
 
 /// Sets one key: written when the file has it or the value differs from the
@@ -369,7 +488,7 @@ fn input(field: &Field) -> (gtk::Widget, Input) {
             (switch.clone().upcast(), Input::Switch(switch))
         }
         Kind::Choice(options) => {
-            let flow = chips_box();
+            let flow = chips_box(4);
             let mut chips = Vec::new();
             for (value, label) in options {
                 let chip = chip(label);
@@ -380,7 +499,7 @@ fn input(field: &Field) -> (gtk::Widget, Input) {
             (flow.upcast(), Input::Chips(chips))
         }
         Kind::Modules => {
-            let flow = chips_box();
+            let flow = chips_box(4);
             let chips: Vec<_> = BAR_MODULES
                 .iter()
                 .map(|name| {
@@ -495,10 +614,10 @@ fn row(group: &gtk::SizeGroup, label: &str, hint: &str, widget: &impl IsA<gtk::W
     row
 }
 
-fn chips_box() -> gtk::FlowBox {
+fn chips_box(max_per_line: u32) -> gtk::FlowBox {
     gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
-        .max_children_per_line(5)
+        .max_children_per_line(max_per_line)
         // A FlowBox takes its gaps from properties, not from CSS border-spacing.
         .row_spacing(6)
         .column_spacing(6)
@@ -507,7 +626,9 @@ fn chips_box() -> gtk::FlowBox {
 }
 
 fn chip(label: &str) -> gtk::ToggleButton {
-    gtk::ToggleButton::builder().label(label).focus_on_click(false).css_classes(["chip", "set-chip"]).build()
+    let b = gtk::ToggleButton::builder().label(label).focus_on_click(false).css_classes(["chip", "set-chip"]).build();
+    util::set_pointer(&b);
+    b
 }
 
 #[cfg(test)]
@@ -585,5 +706,17 @@ mod tests {
         std::fs::write(&path, "[bar\n").unwrap();
         assert!(read_table(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn validates_numeric_bounds() {
+        assert!(validate(&field("step"), &Value::Integer(0)).is_err());
+        assert!(validate(&field("step"), &Value::Integer(5)).is_ok());
+        assert!(validate(&field("max_volume"), &Value::Integer(500)).is_err());
+        assert!(validate(&field("max_volume"), &Value::Integer(150)).is_ok());
+        assert!(validate(&field("clickthrough_opacity"), &Value::Float(1.5)).is_err());
+        assert!(validate(&field("lat"), &Value::Float(95.0)).is_err());
+        assert!(validate(&field("rank_thresholds"), &Value::Array(vec![Value::Integer(1); 7])).is_err());
+        assert!(validate(&field("rank_thresholds"), &field("rank_thresholds").default).is_ok());
     }
 }

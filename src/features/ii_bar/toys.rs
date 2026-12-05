@@ -27,24 +27,40 @@ pub fn follow_style(shell: &Shell, owner: &impl IsA<gtk::Widget>, show: impl Fn(
     });
 }
 
-/// A two-line mono label redrawn by `draw` every `every` while it is mapped.
+/// A two-line mono label redrawn by `draw` every `every` ONLY while it is mapped
+/// (0 wakeups when hidden or when the style has `cat = false`).
 fn sprite(class: &str, every: Duration, draw: impl Fn() -> String + 'static) -> gtk::Label {
     let label = gtk::Label::builder()
         .css_classes(["ii-toy", class])
         .justify(gtk::Justification::Left)
         .valign(gtk::Align::Center)
         .build();
+    let draw = Rc::new(draw);
     label.set_label(&draw());
-    let weak = label.downgrade();
-    glib::timeout_add_local(every, move || {
-        let Some(label) = weak.upgrade() else { return glib::ControlFlow::Break };
-        if label.is_mapped() {
-            let text = draw();
-            if label.label() != text {
-                label.set_label(&text);
-            }
+    let timer: Rc<std::cell::RefCell<Option<glib::SourceId>>> = Rc::default();
+    let (t_map, d_map) = (timer.clone(), draw.clone());
+    label.connect_map(move |l| {
+        let text = d_map();
+        if l.label() != text {
+            l.set_label(&text);
         }
-        glib::ControlFlow::Continue
+        if t_map.borrow().is_none() {
+            let (weak, d) = (l.downgrade(), d_map.clone());
+            let id = glib::timeout_add_local(every, move || {
+                let Some(label) = weak.upgrade() else { return glib::ControlFlow::Break };
+                let text = d();
+                if label.label() != text {
+                    label.set_label(&text);
+                }
+                glib::ControlFlow::Continue
+            });
+            t_map.replace(Some(id));
+        }
+    });
+    label.connect_unmap(move |_| {
+        if let Some(id) = timer.take() {
+            id.remove();
+        }
     });
     label
 }
@@ -200,7 +216,7 @@ pub fn weather_sprite(code: Rc<Cell<Option<(u8, bool)>>>) -> gtk::Label {
         let Some((code, day)) = code.get() else { return String::new() };
         let frames = weather_frames(code, day);
         // Thunder flashes once in a while; the rest change every frame.
-        let i = if (95..=99).contains(&code) { usize::from(t % 6 != 0) } else { (t % 2) as usize };
+        let i = if (95..=99).contains(&code) { usize::from(!t.is_multiple_of(6)) } else { (t % 2) as usize };
         let [top, bottom] = frames[i];
         format!("{top}\n{bottom}")
     })

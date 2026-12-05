@@ -71,12 +71,12 @@ fn parse_progress(journal: &str) -> Progress {
 }
 
 struct Island {
-    revealer: gtk::Revealer,
-    button: gtk::Button,
-    icon: gtk::Label,
-    label: gtk::Label,
-    popover: gtk::Popover,
-    body: gtk::Box,
+    revealer: glib::WeakRef<gtk::Revealer>,
+    button: glib::WeakRef<gtk::Button>,
+    icon: glib::WeakRef<gtk::Label>,
+    label: glib::WeakRef<gtk::Label>,
+    popover: glib::WeakRef<gtk::Popover>,
+    body: glib::WeakRef<gtk::Box>,
     status: RefCell<Status>,
     progress: RefCell<Progress>,
     mtime: Cell<Option<SystemTime>>,
@@ -99,16 +99,20 @@ pub fn island() -> gtk::Widget {
         .child(&button)
         .build();
 
+    if !data_file("").is_dir() {
+        return revealer.upcast();
+    }
+
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).width_request(300).build();
     let popover = gtk::Popover::builder().css_classes(["ii-popup"]).child(&body).has_arrow(false).build();
     popover.set_parent(&button);
     let island = Rc::new(Island {
-        revealer: revealer.clone(),
-        button: button.clone(),
-        icon,
-        label,
-        popover: popover.clone(),
-        body,
+        revealer: revealer.downgrade(),
+        button: button.downgrade(),
+        icon: icon.downgrade(),
+        label: label.downgrade(),
+        popover: popover.downgrade(),
+        body: body.downgrade(),
         status: RefCell::default(),
         progress: RefCell::default(),
         mtime: Cell::new(None),
@@ -118,14 +122,20 @@ pub fn island() -> gtk::Widget {
     let i = island.clone();
     button.connect_clicked(move |_| {
         i.rebuild();
-        i.popover.popup();
+        if let Some(p) = i.popover.upgrade() {
+            p.popup();
+        }
     });
 
     let weak = Rc::downgrade(&island);
     poll(&weak);
     glib::timeout_add_local(PERIOD, move || {
+        let Some(isl) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if isl.revealer.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
         poll(&weak);
-        if weak.upgrade().is_some() { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+        glib::ControlFlow::Continue
     });
     revealer.upcast()
 }
@@ -179,13 +189,22 @@ impl Island {
     }
 
     fn apply(self: &Rc<Self>) {
+        let (Some(revealer), Some(button), Some(icon), Some(label), Some(popover)) = (
+            self.revealer.upgrade(),
+            self.button.upgrade(),
+            self.icon.upgrade(),
+            self.label.upgrade(),
+            self.popover.upgrade(),
+        ) else {
+            return;
+        };
         let updating = self.status.borrow().state == "updating";
         let failed = self.failed();
-        self.revealer.set_reveal_child(updating || failed);
+        revealer.set_reveal_child(updating || failed);
         for (class, on) in [("updating", updating), ("failed", failed)] {
-            if on { self.button.add_css_class(class) } else { self.button.remove_css_class(class) }
+            if on { button.add_css_class(class) } else { button.remove_css_class(class) }
         }
-        self.icon.set_label(if failed { "error" } else { "sync" });
+        icon.set_label(if failed { "error" } else { "sync" });
         let progress = self.progress.borrow();
         let text = if failed {
             "Update failed".to_string()
@@ -194,18 +213,19 @@ impl Island {
         } else {
             "Updating…".to_string()
         };
-        self.label.set_label(&text);
+        label.set_label(&text);
         drop(progress);
         if !updating && !failed {
-            self.popover.popdown();
-        } else if self.popover.is_visible() {
+            popover.popdown();
+        } else if popover.is_visible() {
             self.rebuild();
         }
     }
 
     fn rebuild(self: &Rc<Self>) {
-        while let Some(child) = self.body.first_child() {
-            self.body.remove(&child);
+        let (Some(body), Some(popover)) = (self.body.upgrade(), self.popover.upgrade()) else { return };
+        while let Some(child) = body.first_child() {
+            body.remove(&child);
         }
         let status = self.status.borrow().clone();
         let progress = self.progress.borrow().clone();
@@ -214,10 +234,10 @@ impl Island {
         let header = gtk::Box::builder().spacing(8).css_classes(["ii-popup-header"]).build();
         header.append(&util::icon(if failed { "error" } else { "sync" }));
         header.append(&gtk::Label::new(Some(if failed { "Update failed" } else { "System update" })));
-        self.body.append(&header);
+        body.append(&header);
         let note = |text: &str, class: &str| {
             let label = gtk::Label::builder().label(text).wrap(true).xalign(0.0).css_classes([class]).build();
-            self.body.append(&label);
+            body.append(&label);
             label
         };
         let at = Local.timestamp_opt(status.since, 0).single().map(|t| t.format("%d.%m %H:%M").to_string());
@@ -228,7 +248,7 @@ impl Island {
         } else {
             let fraction = if progress.total > 0 { f64::from(progress.done) / f64::from(progress.total) } else { 0.0 };
             let bar = gtk::ProgressBar::builder().fraction(fraction.min(1.0)).css_classes(["ii-afk-progress"]).build();
-            self.body.append(&bar);
+            body.append(&bar);
             let count = if progress.total > 0 { progress.total } else { status.pending };
             note(&format!("Started {at} · {count} packages"), "dim");
             let current = if progress.current.is_empty() { "Downloading and checking packages…" } else { &progress.current };
@@ -237,24 +257,29 @@ impl Island {
 
         let buttons = gtk::Box::builder().spacing(6).halign(gtk::Align::End).build();
         let log = gtk::Button::builder().label("Open log").css_classes(["ii-afk-action"]).build();
-        let p = self.popover.clone();
+        let p = popover.downgrade();
         log.connect_clicked(move |_| {
-            p.popdown();
+            if let Some(p) = p.upgrade() {
+                p.popdown();
+            }
             let path = data_file("update.log");
             util::spawn_argv(&["kitty", "-1", "less", "+G", &path.to_string_lossy()]);
         });
         buttons.append(&log);
         if failed {
             let dismiss = gtk::Button::builder().label("Dismiss").css_classes(["ii-afk-action"]).build();
-            let i = self.clone();
+            let i = Rc::downgrade(self);
             dismiss.connect_clicked(move |_| {
+                let Some(i) = i.upgrade() else { return };
                 i.dismissed.set(i.status.borrow().since);
-                i.popover.popdown();
+                if let Some(p) = i.popover.upgrade() {
+                    p.popdown();
+                }
                 i.apply();
             });
             buttons.append(&dismiss);
         }
-        self.body.append(&buttons);
+        body.append(&buttons);
     }
 }
 

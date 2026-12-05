@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::OnceLock;
 
 use gtk::{glib, prelude::*};
 
@@ -11,11 +11,11 @@ use crate::features::system::Stats;
 
 /// quickshell ii's `resources.historyLength`.
 const POINTS: usize = 60;
-const PERIOD: Duration = Duration::from_secs(2);
 
 pub const TABS: [(&str, &str); 3] = [("planner_review", "CPU"), ("memory", "RAM"), ("swap_horiz", "Swap")];
 
-/// Percent samples per tab, gathered from the start so the graph is full on opening.
+/// Percent samples per tab, gathered from the shared `Stats` ticker so no second
+/// timer wakes the main loop.
 #[derive(Default)]
 pub struct History {
     points: RefCell<[VecDeque<f64>; 3]>,
@@ -26,10 +26,7 @@ pub struct History {
 impl History {
     pub fn start(stats: Rc<Stats>) -> Rc<Self> {
         let history = Rc::new(Self::default());
-        let weak = Rc::downgrade(&history);
-        glib::timeout_add_local(PERIOD, move || {
-            let Some(history) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let load = stats.load();
+        let record = |history: &History, load: crate::features::system::Load| {
             let m = load.mem;
             let pct = |part: u64, whole: u64| if whole == 0 { 0.0 } else { part as f64 * 100.0 / whole as f64 };
             {
@@ -43,6 +40,12 @@ impl History {
                 *history.total.borrow_mut() = [m.total, m.swap_total];
             }
             history.changed.emit(&());
+        };
+        record(&history, stats.load());
+        let weak = Rc::downgrade(&history);
+        stats.connect(move |load| {
+            let Some(history) = weak.upgrade() else { return glib::ControlFlow::Break };
+            record(&history, *load);
             glib::ControlFlow::Continue
         });
         history
@@ -58,8 +61,15 @@ fn of(tab: usize, total: [u64; 2]) -> String {
 }
 
 fn max_ghz() -> Option<f64> {
-    let khz: f64 = std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq").ok()?.trim().parse().ok()?;
-    Some(khz / 1e6)
+    static MAX: OnceLock<Option<f64>> = OnceLock::new();
+    *MAX.get_or_init(|| {
+        let khz: f64 = std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        Some(khz / 1e6)
+    })
 }
 
 pub fn page(history: &Rc<History>, tab: usize) -> gtk::Widget {

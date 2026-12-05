@@ -163,7 +163,12 @@ fn header(shell: &Shell, quick: &Rc<toggles::QuickPanel>) -> (gtk::Box, gtk::Lab
     });
 
     let s = shell.clone();
-    button("restart_alt", "Reload Hyprland & yamato").connect_clicked(move |_| reload(&s));
+    let reload_tip = match shell.niri().backend() {
+        crate::niri::Backend::Hyprland => "Reload Hyprland & yamato",
+        crate::niri::Backend::Niri => "Reload yamato",
+        crate::niri::Backend::None => "Reload",
+    };
+    button("restart_alt", reload_tip).connect_clicked(move |_| reload(&s));
     let s = shell.clone();
     button("settings", "Settings").connect_clicked(move |_| {
         let _ = s.close_panel(NAME);

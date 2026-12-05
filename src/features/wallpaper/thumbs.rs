@@ -136,7 +136,9 @@ fn make(path: &Path, uri: &str, mtime: u64, cached: &Path) -> Option<Pixbuf> {
     let pixbuf = Pixbuf::from_file_at_scale(path, SIZE.min(width), SIZE.min(height), true).ok()?;
     let dir = cached.parent()?;
     if std::fs::create_dir_all(dir).is_ok() {
-        let tmp = cached.with_extension(format!("yamato-{}.png", std::process::id()));
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = cached.with_extension(format!("yamato-{}-{seq}.tmp", std::process::id()));
         let mtime = mtime.to_string();
         let options = [("tEXt::Thumb::URI", uri), ("tEXt::Thumb::MTime", mtime.as_str())];
         match pixbuf.savev(&tmp, "png", &options) {

@@ -23,7 +23,7 @@ use gtk::gdk;
 
 use crate::app::Shell;
 use crate::util;
-use clock::Ticker;
+pub(crate) use clock::Ticker;
 pub(crate) use data::Agenda;
 pub use notes::board as paper_notes;
 use dt::DevilTrigger;
@@ -39,23 +39,40 @@ pub fn init(shell: &Shell) {
     let (a, t) = (agenda.clone(), ticker);
     shell.register_panel("agenda", move |shell| panel::build(shell, &a, &t));
 
+    let a_cmd = agenda.clone();
     shell.register_command(
         "agenda",
         "[refresh|fake]  data status; refresh fetches now; fake shows sample data (test mode only)",
         move |_, args| match args {
-            [] => Ok(agenda.status_line()),
+            [] => Ok(a_cmd.status_line()),
             [verb] if verb == "refresh" => {
-                agenda.refresh();
-                Ok(agenda.status_line())
+                a_cmd.refresh();
+                Ok(a_cmd.status_line())
             }
             [verb] if verb == "fake" => {
                 if !util::is_test() {
                     return Err("agenda fake works only in test mode".into());
                 }
-                agenda.load_fake();
-                Ok(agenda.status_line())
+                a_cmd.load_fake();
+                Ok(a_cmd.status_line())
             }
             _ => Err("usage: agenda [refresh|fake]".into()),
+        },
+    );
+    shell.register_command(
+        "todo",
+        "add <text>  add a task due today",
+        move |_, args| match args {
+            [verb, rest @ ..] if verb == "add" => {
+                let text = rest.join(" ");
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err("usage: todo add <text>".into());
+                }
+                agenda.add_task(text);
+                Ok(format!("added: {text}"))
+            }
+            _ => Err("usage: todo add <text>".into()),
         },
     );
     shell.register_command(

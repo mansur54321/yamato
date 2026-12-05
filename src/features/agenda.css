@@ -139,7 +139,7 @@ window {
   min-height: 26px;
   border: 1px solid var(--line);
   border-radius: var(--radius-small);
-  transition: background 120ms ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 .agenda-today-button:hover {
@@ -170,7 +170,7 @@ calday {
   min-height: 32px;
   border-radius: var(--radius-small);
   color: var(--accent);
-  transition: background 120ms ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 calday > label {
@@ -285,7 +285,7 @@ colormark {
   min-width: 24px;
   min-height: 24px;
   color: var(--fg-dim);
-  transition: color 120ms ease-out, background 120ms ease-out;
+  transition: color 120ms ease-out, background-color 120ms ease-out;
 }
 
 .agenda-done:hover,

@@ -1,14 +1,19 @@
 //! Readings from /proc and /sys. Each function reads a few small files; the
 //! callers decide how often.
 
-use std::collections::HashMap;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// Jiffies from the aggregate `cpu` line of /proc/stat: (busy, total).
+/// Reads only the first line instead of the entire file (which carries thousands
+/// of bytes of per-IRQ counters).
 pub fn cpu_times() -> Option<(u64, u64)> {
-    let stat = fs::read_to_string("/proc/stat").ok()?;
-    parse_cpu(stat.lines().next()?)
+    let file = fs::File::open("/proc/stat").ok()?;
+    let mut line = String::with_capacity(128);
+    BufReader::new(file).read_line(&mut line).ok()?;
+    parse_cpu(&line)
 }
 
 fn parse_cpu(line: &str) -> Option<(u64, u64)> {
@@ -16,14 +21,18 @@ fn parse_cpu(line: &str) -> Option<(u64, u64)> {
     if fields.next()? != "cpu" {
         return None;
     }
-    let v: Vec<u64> = fields.filter_map(|f| f.parse().ok()).collect();
-    if v.len() < 5 {
-        return None;
+    let mut total = 0u64;
+    let mut idle = 0u64;
+    let mut count = 0usize;
+    for field in fields.take(8) {
+        let v: u64 = field.parse().ok()?;
+        total += v;
+        if count == 3 || count == 4 {
+            idle += v;
+        }
+        count += 1;
     }
-    // user nice system idle iowait irq softirq steal; guest is already in user.
-    let total: u64 = v.iter().take(8).sum();
-    let idle = v[3] + v[4];
-    Some((total - idle, total))
+    (count >= 5).then_some((total - idle, total))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,17 +49,25 @@ pub fn memory() -> Option<Memory> {
 }
 
 fn parse_meminfo(text: &str) -> Option<Memory> {
-    let mut map = HashMap::new();
+    let (mut total, mut available, mut swap_total, mut swap_free) = (None, None, None, None);
     for line in text.lines() {
-        if let Some((key, rest)) = line.split_once(':') {
-            let kib = rest.split_whitespace().next().and_then(|n| n.parse::<u64>().ok());
-            map.insert(key, kib.unwrap_or(0));
+        let Some((key, rest)) = line.split_once(':') else { continue };
+        let val = || rest.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        match key {
+            "MemTotal" => total = Some(val()),
+            "MemAvailable" => available = Some(val()),
+            "SwapTotal" => swap_total = Some(val()),
+            "SwapFree" => swap_free = Some(val()),
+            _ => continue,
+        }
+        if total.is_some() && available.is_some() && swap_total.is_some() && swap_free.is_some() {
+            break;
         }
     }
-    let total = *map.get("MemTotal")?;
-    let available = *map.get("MemAvailable")?;
-    let swap_total = map.get("SwapTotal").copied().unwrap_or(0);
-    let swap_free = map.get("SwapFree").copied().unwrap_or(0);
+    let total = total?;
+    let available = available?;
+    let swap_total = swap_total.unwrap_or(0);
+    let swap_free = swap_free.unwrap_or(0);
     Some(Memory {
         total,
         used: total.saturating_sub(available),
@@ -90,11 +107,20 @@ pub fn loadavg() -> String {
 }
 
 pub fn kernel() -> String {
-    fs::read_to_string("/proc/sys/kernel/osrelease").map(|t| t.trim().to_owned()).unwrap_or_default()
+    static KERNEL: OnceLock<String> = OnceLock::new();
+    KERNEL
+        .get_or_init(|| {
+            fs::read_to_string("/proc/sys/kernel/osrelease").map(|t| t.trim().to_owned()).unwrap_or_default()
+        })
+        .clone()
 }
 
 pub fn hostname() -> String {
-    fs::read_to_string("/proc/sys/kernel/hostname").map(|t| t.trim().to_owned()).unwrap_or_default()
+    static HOST: OnceLock<String> = OnceLock::new();
+    HOST.get_or_init(|| {
+        fs::read_to_string("/proc/sys/kernel/hostname").map(|t| t.trim().to_owned()).unwrap_or_default()
+    })
+    .clone()
 }
 
 /// Average current CPU frequency in MHz, from cpufreq.
@@ -125,6 +151,7 @@ pub fn temperatures() -> Vec<(String, f64)> {
             "iwlwifi_1" | "iwlwifi" => "Wi-Fi",
             "amdgpu" | "nouveau" => "GPU",
             "pch_cannonlake" | "pch_tigerlake" | "pch_alderlake" => "PCH",
+            "nct6775" | "it87" | "asus-ec-sensors" | "thinkpad" | "dell_smm" => "Board",
             "BAT0" | "BAT1" => "Battery",
             _ => continue,
         };
@@ -134,6 +161,22 @@ pub fn temperatures() -> Vec<(String, f64)> {
         }
     }
     out
+}
+
+/// NVIDIA proprietary GPU temperature via `nvidia-smi` (call only on a worker thread).
+pub fn nvidia_temp() -> Option<f64> {
+    static HAS_SMI: OnceLock<bool> = OnceLock::new();
+    if !*HAS_SMI.get_or_init(|| gtk::glib::find_program_in_path("nvidia-smi").is_some()) {
+        return None;
+    }
+    let out = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse::<f64>().ok()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -212,15 +255,23 @@ fn parse_net_dev(text: &str) -> (u64, u64) {
     for line in text.lines().skip(2) {
         let Some((iface, rest)) = line.split_once(':') else { continue };
         let iface = iface.trim();
-        // Tunnel traffic is already counted on the link it rides.
-        if iface == "lo" || iface.starts_with("wg") || iface.starts_with("tun") || iface.starts_with("CloudflareWARP")
+        // Tunnel and container bridge traffic is already counted on the physical link.
+        if iface == "lo"
+            || iface.starts_with("wg")
+            || iface.starts_with("tun")
+            || iface.starts_with("CloudflareWARP")
+            || iface.starts_with("docker")
+            || iface.starts_with("br-")
+            || iface.starts_with("veth")
+            || iface.starts_with("virbr")
+            || iface.starts_with("tailscale")
         {
             continue;
         }
-        let v: Vec<u64> = rest.split_whitespace().filter_map(|n| n.parse().ok()).collect();
-        if v.len() >= 9 {
-            rx += v[0];
-            tx += v[8];
+        let mut nums = rest.split_whitespace().filter_map(|n| n.parse::<u64>().ok());
+        if let (Some(r), Some(t)) = (nums.next(), nums.nth(7)) {
+            rx += r;
+            tx += t;
         }
     }
     (rx, tx)
@@ -256,12 +307,12 @@ fn parse_stat(pid: u32, stat: &str) -> Option<Proc> {
     // The name is in parentheses and may itself contain spaces and parentheses.
     let open = stat.find('(')?;
     let close = stat.rfind(')')?;
-    let name = stat[open + 1..close].to_owned();
-    let rest: Vec<&str> = stat[close + 2..].split_whitespace().collect();
+    let name = stat.get(open + 1..close)?.to_owned();
+    let mut fields = stat.get(close + 2..)?.split_whitespace();
     // After the name: state(0) … utime(11) stime(12) … rss(21), in pages.
-    let utime: u64 = rest.get(11)?.parse().ok()?;
-    let stime: u64 = rest.get(12)?.parse().ok()?;
-    let rss: u64 = rest.get(21)?.parse().ok()?;
+    let utime: u64 = fields.nth(11)?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    let rss: u64 = fields.nth(8)?.parse().ok()?;
     Some(Proc { pid, name, ticks: utime + stime, rss })
 }
 
@@ -297,11 +348,14 @@ mod tests {
         let line = "42 (Web (Content)) S 1 42 42 0 -1 4194560 0 0 0 0 30 12 0 0 20 0 9 0 100 2000000 512 18446744073709551615";
         let p = parse_stat(42, line).unwrap();
         assert_eq!((p.name.as_str(), p.ticks, p.rss), ("Web (Content)", 42, 512));
+        // Truncated /proc/pid/stat must never panic.
+        assert_eq!(parse_stat(1, "1 (x)"), None);
+        assert_eq!(parse_stat(1, "1 (x) "), None);
     }
 
     #[test]
     fn net_dev_skips_loopback_and_tunnels() {
-        let text = "h1\nh2\n    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n  wlan0: 2000 9 0 0 0 0 0 0 300 4 0 0 0 0 0 0\n   wg0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0\n";
+        let text = "h1\nh2\n    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n  wlan0: 2000 9 0 0 0 0 0 0 300 4 0 0 0 0 0 0\n   wg0: 50 1 0 0 0 0 0 0 50 1 0 0 0 0 0 0\n docker0: 999 0 0 0 0 0 0 0 888 0 0 0 0 0 0 0\n  vethab12: 777 0 0 0 0 0 0 0 666 0 0 0 0 0 0 0\n tailscale0: 111 0 0 0 0 0 0 0 222 0 0 0 0 0 0 0\n";
         assert_eq!(parse_net_dev(text), (2000, 300));
     }
 }

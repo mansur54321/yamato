@@ -52,9 +52,19 @@ pub struct Day {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Forecast {
     pub temp: f64,
+    #[serde(default)]
+    pub feels_like: Option<f64>,
+    #[serde(default)]
+    pub humidity: Option<u8>,
+    #[serde(default)]
+    pub wind_kmh: Option<f64>,
     pub code: u8,
     pub is_day: bool,
     pub days: Vec<Day>,
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
 }
 
 impl Forecast {
@@ -113,6 +123,9 @@ struct Raw {
 #[derive(Deserialize)]
 struct RawCurrent {
     temperature_2m: Option<f64>,
+    apparent_temperature: Option<f64>,
+    relative_humidity_2m: Option<f64>,
+    wind_speed_10m: Option<f64>,
     weather_code: Option<f64>,
     is_day: Option<f64>,
 }
@@ -145,7 +158,17 @@ fn parse(raw: Raw) -> Result<Forecast, Failure> {
             Some(Day { date: *date, min: (*min)?, max: (*max)?, code: code((*code_value)?) })
         })
         .collect();
-    Ok(Forecast { temp, code: code(weather_code), is_day: current.is_day.is_none_or(|d| d >= 0.5), days })
+    Ok(Forecast {
+        temp,
+        feels_like: current.apparent_temperature,
+        humidity: current.relative_humidity_2m.map(|h| h.clamp(0.0, 100.0).round() as u8),
+        wind_kmh: current.wind_speed_10m,
+        code: code(weather_code),
+        is_day: current.is_day.is_none_or(|d| d >= 0.5),
+        days,
+        lat: None,
+        lon: None,
+    })
 }
 
 enum Request {
@@ -162,7 +185,7 @@ fn fetch(agent: &ureq::Agent, lat: f64, lon: f64) -> Result<Forecast, Failure> {
     // The location is the user's: it goes in the request only, never in a log line.
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}\
-         &current=temperature_2m,weather_code,is_day\
+         &current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day\
          &daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto"
     );
     let raw: Raw = agent
@@ -170,13 +193,23 @@ fn fetch(agent: &ureq::Agent, lat: f64, lon: f64) -> Result<Forecast, Failure> {
         .call()
         .and_then(|mut response| response.body_mut().read_json())
         .map_err(|e| net::describe(&e))?;
-    parse(raw)
+    let mut forecast = parse(raw)?;
+    forecast.lat = Some(lat);
+    forecast.lon = Some(lon);
+    Ok(forecast)
 }
 
 fn worker(lat: f64, lon: f64) -> impl FnMut(Request) -> Reply + Send + 'static {
     let agent = net::agent();
     move |request| match request {
-        Request::LoadCache => Reply::Cached(net::load_cache(CACHE)),
+        Request::LoadCache => {
+            let cached: Option<Forecast> = net::load_cache(CACHE);
+            // Ignore cache saved for a different configured location.
+            let valid = cached.filter(|f| {
+                f.lat.is_none_or(|a| (a - lat).abs() < 0.05) && f.lon.is_none_or(|b| (b - lon).abs() < 0.05)
+            });
+            Reply::Cached(valid)
+        }
         Request::Fetch => {
             let result = fetch(&agent, lat, lon);
             if let Ok(forecast) = &result {
@@ -325,12 +358,17 @@ pub fn weather(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         .visible(false)
         .build();
     shell.anchor_panel("weather", &button);
-    let shell = shell.clone();
+    util::set_pointer(&button);
+    let s = shell.clone();
     util::on_press(&button, move || {
-        if let Err(e) = shell.toggle_panel("weather") {
+        if let Err(e) = s.toggle_panel("weather") {
             log::warn!("weather: {e}");
         }
     });
+    let rclick = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    let w_refresh = service.clone();
+    rclick.connect_pressed(move |_, _, _, _| w_refresh.refresh_if_older(Duration::ZERO));
+    button.add_controller(rclick);
 
     let render = glib::clone!(
         #[weak]
@@ -374,8 +412,21 @@ pub fn panel_block(shell: &Shell) -> gtk::Widget {
     let title = gtk::Label::builder()
         .label("天気 · WEATHER")
         .css_classes(["section-title"])
+        .hexpand(true)
         .xalign(0.0)
         .build();
+    let refresh_btn = gtk::Button::builder()
+        .child(&util::icon("refresh"))
+        .css_classes(["icon-button"])
+        .tooltip_text("Refresh weather")
+        .focus_on_click(false)
+        .build();
+    util::set_pointer(&refresh_btn);
+    let w_btn = service.clone();
+    refresh_btn.connect_clicked(move |_| w_btn.refresh_if_older(Duration::ZERO));
+    let head_row = gtk::Box::builder().build();
+    head_row.append(&title);
+    head_row.append(&refresh_btn);
     let big_glyph = gtk::Label::builder().css_classes(["weather-big-glyph", "display"]).build();
     let big_temp = gtk::Label::builder().css_classes(["weather-big-temp", "pixel"]).build();
     let summary = gtk::Label::builder().css_classes(["weather-summary"]).xalign(0.0).build();
@@ -396,7 +447,7 @@ pub fn panel_block(shell: &Shell) -> gtk::Widget {
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["panel-section", "weather-block"])
         .build();
-    block.append(&title);
+    block.append(&head_row);
     block.append(&now);
     block.append(&days);
     block.append(&note);
@@ -439,11 +490,21 @@ pub fn panel_block(shell: &Shell) -> gtk::Widget {
             big_temp.set_label(&temperature(f.temp));
             summary.set_label(&format!("{} · {}", service.name, describe(f.code, f.is_day)));
             let today = Local::now().date_naive();
-            match f.day(today) {
-                Some(d) => range.set_label(&format!("min {} · max {}", temperature(d.min), temperature(d.max))),
-                None => range.set_label(""),
+            let mut meta = Vec::new();
+            if let Some(d) = f.day(today) {
+                meta.push(format!("{} / {}", temperature(d.min), temperature(d.max)));
             }
-            range.set_visible(f.day(today).is_some());
+            if let Some(feels) = f.feels_like {
+                meta.push(format!("feels {}", temperature(feels)));
+            }
+            if let Some(hum) = f.humidity {
+                meta.push(format!("{hum}%"));
+            }
+            if let Some(wind) = f.wind_kmh {
+                meta.push(format!("{wind:.0} km/h"));
+            }
+            range.set_label(&meta.join(" · "));
+            range.set_visible(!meta.is_empty());
             for day in f.days.iter().filter(|d| d.date > today).take(FORECAST_DAYS) {
                 days.append(&day_column(day));
             }

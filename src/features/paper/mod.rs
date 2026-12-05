@@ -25,7 +25,7 @@ const SHEET_H: f64 = 1200.0;
 const SPAN: f64 = 9.0;
 const EVERY: Duration = Duration::from_secs(600);
 const FADE_MS: u32 = 2500;
-const FRAME: Duration = Duration::from_millis(66);
+const FRAME: Duration = Duration::from_millis(100);
 
 static CLOUDS: [&str; 3] = [
     "   .--.\n .(    ).\n(___.__)__)",
@@ -41,10 +41,12 @@ pub fn init(shell: &Shell) {
     let shown: Rc<RefCell<Option<(PathBuf, String)>>> = Rc::default();
     let since = Rc::new(Cell::new(Instant::now()));
 
+    let scene_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     // Builds the walls for the current style, or removes them; a style with the
     // same sheets (kami and yoru) keeps them, so the switch does not blink.
     let rebuild = {
-        let (shell, walls, shown, since) = (shell.clone(), walls.clone(), shown.clone(), since.clone());
+        let (shell, walls, shown, since, scene_timer) =
+            (shell.clone(), walls.clone(), shown.clone(), since.clone(), scene_timer.clone());
         move |force: bool| {
             let dir = shell.style().meta().sheets.as_deref().and_then(|d| d.canonicalize().ok());
             let same = matches!((&dir, &*shown.borrow()), (Some(d), Some((old, _))) if d == old);
@@ -56,6 +58,9 @@ pub fn init(shell: &Shell) {
             }
             let Some(dir) = dir else {
                 shown.take();
+                if let Some(id) = scene_timer.take() {
+                    id.remove();
+                }
                 return;
             };
             let scene = match &*shown.borrow() {
@@ -65,6 +70,9 @@ pub fn init(shell: &Shell) {
             let Some(scene) = scene else {
                 log::warn!("paper: no sheets in {}", dir.display());
                 shown.take();
+                if let Some(id) = scene_timer.take() {
+                    id.remove();
+                }
                 return;
             };
             if !same {
@@ -72,6 +80,26 @@ pub fn init(shell: &Shell) {
             }
             *walls.borrow_mut() = shell.monitors().iter().map(|m| Wall::new(&shell, m, &dir, &scene)).collect();
             shown.replace(Some((dir, scene)));
+            if scene_timer.borrow().is_none() {
+                let (walls, shown, since) = (walls.clone(), shown.clone(), since.clone());
+                let id = glib::timeout_add_seconds_local(60, move || {
+                    let Some((dir, scene)) = shown.borrow().clone() else {
+                        return glib::ControlFlow::Break;
+                    };
+                    if since.get().elapsed() < EVERY && scene.starts_with(kind()) {
+                        return glib::ControlFlow::Continue;
+                    }
+                    if let Some(next) = pick(&dir, Some(&scene)) {
+                        for wall in walls.borrow().iter() {
+                            wall.show(&dir, &next, true);
+                        }
+                        shown.replace(Some((dir, next)));
+                    }
+                    since.set(Instant::now());
+                    glib::ControlFlow::Continue
+                });
+                scene_timer.replace(Some(id));
+            }
         }
     };
     let rebuild = Rc::new(rebuild);
@@ -91,24 +119,6 @@ pub fn init(shell: &Shell) {
                 wall.follow(&s);
             }
         }
-        glib::ControlFlow::Continue
-    });
-
-    // A new scene every EVERY, and at once when day turns to night or back.
-    glib::timeout_add_seconds_local(60, move || {
-        let Some((dir, scene)) = shown.borrow().clone() else {
-            return glib::ControlFlow::Continue;
-        };
-        if since.get().elapsed() < EVERY && scene.starts_with(kind()) {
-            return glib::ControlFlow::Continue;
-        }
-        if let Some(next) = pick(&dir, Some(&scene)) {
-            for wall in walls.borrow().iter() {
-                wall.show(&dir, &next, true);
-            }
-            shown.replace(Some((dir, next)));
-        }
-        since.set(Instant::now());
         glib::ControlFlow::Continue
     });
 }
@@ -233,41 +243,57 @@ impl Wall {
         }
     }
 
-    /// Puts `scene` up, fading from the one shown when `fade`.
+    /// Puts `scene` up, decoding PNGs off the main thread and fading in when `fade`.
     fn show(&self, dir: &Path, scene: &str, fade: bool) {
         let (dir, _, _) = sheets_for(dir, self.size);
         for (stack, which) in self.stacks.iter().zip(["far", "near"]) {
-            let picture = gtk::Picture::builder()
-                .content_fit(gtk::ContentFit::Fill)
-                .can_shrink(true)
-                .build();
-            match gdk::Texture::from_filename(dir.join(format!("{scene}.{which}.png"))) {
-                Ok(texture) => {
-                    let (w, h) = (texture.width() as f64 * self.k, texture.height() as f64 * self.k);
-                    picture.set_size_request(w.ceil() as i32, h.ceil() as i32);
-                    picture.set_paintable(Some(&texture));
-                }
-                Err(e) => log::warn!("paper: {scene}.{which}.png: {e}"),
-            }
-            let page = layer(&picture, &self.at);
-            let old = stack.visible_child();
-            stack.add_child(&page);
-            stack.set_transition_type(if fade {
-                gtk::StackTransitionType::Crossfade
-            } else {
-                gtk::StackTransitionType::None
-            });
-            stack.set_visible_child(&page);
-            if let Some(old) = old {
-                let stack = stack.downgrade();
-                glib::timeout_add_local_once(Duration::from_millis(FADE_MS as u64 + 200), move || {
-                    if let Some(stack) = stack.upgrade()
-                        && old.parent().as_ref() == Some(stack.upcast_ref())
-                    {
-                        stack.remove(&old);
+            let path = dir.join(format!("{scene}.{which}.png"));
+            let stack_weak = stack.downgrade();
+            let at = self.at.clone();
+            let k = self.k;
+            let label = format!("{scene}.{which}.png");
+            glib::spawn_future_local(async move {
+                let decoded = gtk::gio::spawn_blocking(move || {
+                    let pb = gtk::gdk_pixbuf::Pixbuf::from_file(&path).ok()?;
+                    Some((pb.read_pixel_bytes(), pb.width(), pb.height(), pb.rowstride() as usize, pb.has_alpha()))
+                })
+                .await
+                .ok()
+                .flatten();
+                let Some(stack) = stack_weak.upgrade() else { return };
+                let picture = gtk::Picture::builder()
+                    .content_fit(gtk::ContentFit::Fill)
+                    .can_shrink(true)
+                    .build();
+                match decoded {
+                    Some((bytes, w, h, stride, alpha)) => {
+                        let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+                        let texture: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &bytes, stride).into();
+                        picture.set_size_request((w as f64 * k).ceil() as i32, (h as f64 * k).ceil() as i32);
+                        picture.set_paintable(Some(&texture));
                     }
+                    None => log::warn!("paper: failed to load {label}"),
+                }
+                let page = layer(&picture, &at);
+                let old = stack.visible_child();
+                stack.add_child(&page);
+                stack.set_transition_type(if fade {
+                    gtk::StackTransitionType::Crossfade
+                } else {
+                    gtk::StackTransitionType::None
                 });
-            }
+                stack.set_visible_child(&page);
+                if let Some(old) = old {
+                    let stack = stack.downgrade();
+                    glib::timeout_add_local_once(Duration::from_millis(FADE_MS as u64 + 200), move || {
+                        if let Some(stack) = stack.upgrade()
+                            && old.parent().as_ref() == Some(stack.upcast_ref())
+                        {
+                            stack.remove(&old);
+                        }
+                    });
+                }
+            });
         }
     }
 }
@@ -369,10 +395,15 @@ impl Sky {
         let weak = window.downgrade();
         let mut last = Instant::now();
         let mut flap = 0.0;
+        let mut was_night: Option<bool> = None;
         let mut next_event = glib::random_double_range(3.0, 8.0);
         glib::timeout_add_local(FRAME, move || {
-            if weak.upgrade().is_none() {
+            let Some(win) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
+            };
+            if !win.is_visible() {
+                last = Instant::now();
+                return glib::ControlFlow::Continue;
             }
             let dt = last.elapsed().as_secs_f64().min(0.5);
             last = Instant::now();
@@ -382,17 +413,23 @@ impl Sky {
                 flap = 0.0;
             }
             let night = kind() == "night-";
-            if flip {
+            let mode_changed = was_night.replace(night) != Some(night);
+            if mode_changed {
+                for star in &twinkles {
+                    star.set_visible(night);
+                }
+                for s in &sprites {
+                    if s.life.is_none() {
+                        s.label.set_visible(!night);
+                    }
+                }
+            }
+            if flip && night {
                 for (i, star) in twinkles.iter().enumerate() {
-                    let o = if !night {
-                        0.0
-                    } else if glib::random_int_range(0, 3) == 0 || star.opacity() == 0.0 {
-                        glib::random_double_range(0.15, 1.0)
-                    } else {
-                        star.opacity()
-                    };
-                    star.set_opacity(o);
-                    if night && glib::random_int_range(0, 40) == 0 {
+                    if glib::random_int_range(0, 3) == 0 || star.opacity() == 0.0 {
+                        star.set_opacity(glib::random_double_range(0.15, 1.0));
+                    }
+                    if glib::random_int_range(0, 40) == 0 {
                         star.set_label(TWINKLES[(i + glib::random_int_range(1, 3) as usize) % TWINKLES.len()]);
                     }
                 }
@@ -414,6 +451,9 @@ impl Sky {
                 sprites.push(sprite);
             }
             sprites.retain_mut(|s| {
+                if s.life.is_none() && night {
+                    return true;
+                }
                 s.x += s.speed * dt;
                 if let Some(life) = s.life.as_mut() {
                     *life -= dt;
@@ -426,8 +466,7 @@ impl Sky {
                     // Clouds wrap round, fading out near the ends of the sky.
                     let span = width - 320.0;
                     s.x = s.x.rem_euclid(span);
-                    let shown = if night { 0.0 } else { 1.0 };
-                    s.label.set_opacity(shown * fade_ends(s.x.min(span - s.x), 120.0));
+                    s.label.set_opacity(fade_ends(s.x.min(span - s.x), 120.0));
                 }
                 if flip && s.frames.len() > 1 {
                     let i = s.frames.iter().position(|f| *f == s.label.label()).unwrap_or(0);

@@ -125,12 +125,14 @@ pub fn populate_bar(
         (
             right,
             &[
+                ("recording", quick::recording),
                 ("next_up", agenda::next_up),
                 ("media", media::media),
                 ("weather", weather::weather),
                 ("tray", tray::tray),
                 ("resources", system::resources),
                 ("keyboard", workspaces::keyboard),
+                ("vpn", network::vpn),
                 ("network", network::network),
                 ("volume", audio::volume),
                 ("battery", power::battery),

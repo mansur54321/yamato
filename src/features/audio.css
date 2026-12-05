@@ -54,6 +54,18 @@ audio-slider:disabled,
   border-spacing: 6px;
 }
 
+.audio-route {
+  padding: 1px 7px;
+  font-size: 0.8em;
+  color: var(--fg-dim);
+}
+
+.audio-route:hover {
+  background: var(--hover);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .audio-empty {
   padding: 4px 0;
 }
