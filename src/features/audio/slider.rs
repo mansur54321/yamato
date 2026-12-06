@@ -121,6 +121,18 @@ impl Slider {
         slider
     }
 
+    /// A new upper end and wheel/key step (settings changed); redrawn at once.
+    pub fn set_range(&self, max: f64, step: f64) {
+        let imp = self.imp();
+        if imp.max.get() == max && imp.step.get() == step {
+            return;
+        }
+        imp.max.set(max);
+        imp.step.set(step);
+        self.update_property(&[gtk::accessible::Property::ValueMax(max * 100.0)]);
+        self.queue_draw();
+    }
+
     /// Shows an outside value; held back while the user drags or just changed it.
     pub fn set_value(&self, value: f64) {
         let imp = self.imp();

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gtk::{gio, glib, prelude::*};
 
-pub use agent::PromptInfo;
+pub use agent::{Input, PromptInfo};
 use agent::Agent;
 use crate::app::Shell;
 use crate::util::Subscribers;
@@ -137,8 +137,9 @@ impl Bluetooth {
         self.agent.subscribe(f);
     }
 
-    pub fn respond_prompt(&self, accept: bool) {
-        self.agent.respond(accept);
+    /// See `Agent::respond`: false keeps a request whose typed answer is not valid.
+    pub fn respond_prompt(&self, accept: bool, text: &str) -> bool {
+        self.agent.respond(accept, text)
     }
 
     pub fn state(&self) -> State {
@@ -196,6 +197,13 @@ impl Bluetooth {
                         State::default()
                     }
                 };
+                // A pairing the other side started ends without a Pair call of ours:
+                // its code goes once the device is paired.
+                if let Some(p) = bt.agent.prompt().filter(|p| !p.interactive)
+                    && state.devices.iter().any(|d| d.path == p.device_path && d.paired)
+                {
+                    bt.agent.finish(&p.device_path);
+                }
                 if *bt.state.borrow() != state {
                     bt.state.replace(state.clone());
                     bt.subscribers.emit(&state);
@@ -260,6 +268,8 @@ impl Bluetooth {
         let target = path.clone();
         self.call(&target, DEVICE, "Pair", None, true, move |r| {
             let Some(bt) = weak.upgrade() else { return };
+            // Paired or not, a code shown for this pairing has served.
+            bt.agent.finish(&path);
             if let Err(e) = r {
                 return done(Err(e));
             }

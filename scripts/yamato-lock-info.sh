@@ -105,7 +105,28 @@ EOF
     bars=(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
     cava -p "$config" > "$fifo" 2>/dev/null &
     cava_pid=$!
-    while IFS= read -r line; do
+    # Runs for as long as a lock is up, not as long as whoever started it: a
+    # yamato-lock killed with the lock still up keeps its spectrum, and one killed
+    # outright leaves nothing running once the lock is gone. The lock gets a few
+    # seconds to appear first; once seen, its end is the end.
+    exec 3< "$fifo"
+    started=$SECONDS
+    checked=-1
+    seen=
+    while :; do
+        if ((SECONDS != checked)); then
+            checked=$SECONDS
+            if pgrep -u "$UID" -x hyprlock >/dev/null; then
+                seen=1
+            elif [[ -n $seen ]] || ((SECONDS - started > 5)); then
+                break
+            fi
+            kill -0 "$cava_pid" 2>/dev/null || break
+        fi
+        IFS= read -r -t 1 -u 3 line
+        rc=$?
+        ((rc > 128)) && continue
+        ((rc == 0)) || break
         line=${line//;/}
         # Silence draws nothing; one space keeps the file from reading as "not yet".
         if [[ $line =~ ^0*$ ]]; then
@@ -114,7 +135,7 @@ EOF
             for i in 0 1 2 3 4 5 6 7; do line=${line//$i/${bars[i]}}; done
         fi
         printf '%s\n' "$line" > "$frame.tmp.$$" && mv -f "$frame.tmp.$$" "$frame"
-    done < "$fifo"
+    done
     ;;
 type)
     # Lines in the mood of Serial Experiments Lain.

@@ -27,7 +27,7 @@ const FORECAST_DAYS: usize = 3;
 /// ASCII: PixelMplus12 has no U+2212, and a fallback glyph smears the digits after it.
 const MINUS: char = '-';
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(default)]
 struct Config {
     lat: f64,
@@ -221,7 +221,12 @@ fn worker(lat: f64, lon: f64) -> impl FnMut(Request) -> Reply + Send + 'static {
 }
 
 pub struct Weather {
-    name: String,
+    name: RefCell<String>,
+    /// The worker for the configured place; replaced when the place changes.
+    requests: RefCell<async_channel::Sender<Request>>,
+    config: RefCell<Config>,
+    /// Bumped with every new worker: a reply from an older one is dropped.
+    generation: Cell<u64>,
     forecast: RefCell<Option<Forecast>>,
     /// Cached data, or the last fetch failed.
     stale: Cell<bool>,
@@ -234,17 +239,16 @@ impl Weather {
     fn new(config: Config) -> Rc<Self> {
         let weather = Rc::new_cyclic(|weak: &Weak<Weather>| {
             let w = weak.clone();
-            let requests = net::spawn_worker("weather", worker(config.lat, config.lon), move |reply| {
-                if let Some(weather) = w.upgrade() {
-                    weather.on_reply(reply);
+            let poller = Poller::new(EVERY, move || {
+                if let Some(w) = w.upgrade() {
+                    let _ = w.requests.borrow().try_send(Request::Fetch);
                 }
             });
-            let _ = requests.try_send(Request::LoadCache);
-            let poller = Poller::new(EVERY, move || {
-                let _ = requests.try_send(Request::Fetch);
-            });
             Weather {
-                name: config.name,
+                name: RefCell::new(config.name.clone()),
+                requests: RefCell::new(Self::worker_for(weak.clone(), &config, 0)),
+                config: RefCell::new(config),
+                generation: Cell::new(0),
                 forecast: RefCell::new(None),
                 stale: Cell::new(false),
                 poller,
@@ -252,8 +256,34 @@ impl Weather {
                 changed: Subscribers::default(),
             }
         });
+        let _ = weather.requests.borrow().try_send(Request::LoadCache);
         weather.poller.fetch_now();
         weather
+    }
+
+    fn worker_for(weak: Weak<Weather>, config: &Config, generation: u64) -> async_channel::Sender<Request> {
+        net::spawn_worker("weather", worker(config.lat, config.lon), move |reply| {
+            if let Some(weather) = weak.upgrade().filter(|w| w.generation.get() == generation) {
+                weather.on_reply(reply);
+            }
+        })
+    }
+
+    /// `[weather]` changed: another place gets its own worker and a fetch now.
+    fn configure(self: &Rc<Self>, config: Config) {
+        if *self.config.borrow() == config {
+            return;
+        }
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
+        self.name.replace(config.name.clone());
+        self.requests.replace(Self::worker_for(Rc::downgrade(self), &config, generation));
+        self.config.replace(config);
+        self.forecast.replace(None);
+        self.stale.set(false);
+        self.changed.emit(&());
+        let _ = self.requests.borrow().try_send(Request::LoadCache);
+        self.poller.fetch_now();
     }
 
     fn on_reply(&self, reply: Reply) {
@@ -302,13 +332,13 @@ impl Weather {
         match self.forecast.borrow().as_ref() {
             Some(f) => format!(
                 "{}: {} {}, {} ({state})",
-                self.name,
+                self.name.borrow(),
                 glyph(f.code),
                 temperature(f.temp),
                 describe(f.code, f.is_day)
             ),
-            None if self.stale.get() => format!("{}: no data", self.name),
-            None => format!("{}: loading", self.name),
+            None if self.stale.get() => format!("{}: no data", self.name.borrow()),
+            None => format!("{}: loading", self.name.borrow()),
         }
     }
 }
@@ -316,6 +346,14 @@ impl Weather {
 pub fn init(shell: &Shell) {
     let weather = Weather::new(config::section::<Config>("weather"));
     shell.provide(weather.clone());
+    let w = Rc::downgrade(&weather);
+    config::connect_changed(move || match w.upgrade() {
+        Some(w) => {
+            w.configure(config::section::<Config>("weather"));
+            glib::ControlFlow::Continue
+        }
+        None => glib::ControlFlow::Break,
+    });
     shell.register_command("weather", "[refresh]  current weather; refresh fetches now", move |_, args| {
         match args {
             [] => {}
@@ -390,7 +428,7 @@ pub fn weather(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
             temp.set_label(&temperature(f.temp));
             button.set_tooltip_text(Some(&format!(
                 "{} · {}, {}",
-                service.name,
+                service.name.borrow(),
                 describe(f.code, f.is_day),
                 temperature(f.temp)
             )));
@@ -488,7 +526,7 @@ pub fn panel_block(shell: &Shell) -> gtk::Widget {
             now.set_visible(true);
             big_glyph.set_label(glyph(f.code));
             big_temp.set_label(&temperature(f.temp));
-            summary.set_label(&format!("{} · {}", service.name, describe(f.code, f.is_day)));
+            summary.set_label(&format!("{} · {}", service.name.borrow(), describe(f.code, f.is_day)));
             let today = Local::now().date_naive();
             let mut meta = Vec::new();
             if let Some(d) = f.day(today) {

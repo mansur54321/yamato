@@ -19,7 +19,9 @@ pub(crate) mod widgets;
 
 use std::process::ExitCode;
 
-use gtk::gdk;
+use std::rc::Rc;
+
+use gtk::{gdk, glib};
 
 use crate::app::Shell;
 use crate::util;
@@ -35,6 +37,20 @@ pub fn init(shell: &Shell) {
     shell.provide(ticker.clone());
     shell.provide(agenda.clone());
     shell.provide(dt.clone());
+
+    // `[agenda]` changed: new thresholds count at once, new calendars are fetched.
+    let weak = Rc::downgrade(&agenda);
+    let calendars = std::cell::RefCell::new(google_calendars());
+    crate::config::connect_changed(move || {
+        let Some(agenda) = weak.upgrade() else { return glib::ControlFlow::Break };
+        agenda.set_thresholds(rank::thresholds());
+        let now = google_calendars();
+        if *calendars.borrow() != now {
+            calendars.replace(now);
+            agenda.refresh();
+        }
+        glib::ControlFlow::Continue
+    });
 
     let (a, t) = (agenda.clone(), ticker);
     shell.register_panel("agenda", move |shell| panel::build(shell, &a, &t));
@@ -106,4 +122,13 @@ pub fn rank(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         (Some(agenda), Some(dt)) => rank::module(shell, &agenda, &dt),
         _ => util::placeholder("rank"),
     }
+}
+
+fn google_calendars() -> Vec<String> {
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Agenda {
+        google_calendars: Vec<String>,
+    }
+    crate::config::section::<Agenda>("agenda").google_calendars
 }

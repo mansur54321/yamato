@@ -66,7 +66,7 @@ pub struct Next {
 
 pub struct Agenda {
     shell: Shell,
-    thresholds: Vec<u32>,
+    thresholds: RefCell<Vec<u32>>,
     today: Cell<NaiveDate>,
     todoist: Source<todoist::Snapshot>,
     google: Source<google::Snapshot>,
@@ -117,7 +117,7 @@ impl Agenda {
             });
             Agenda {
                 shell: shell.clone(),
-                thresholds,
+                thresholds: RefCell::new(thresholds),
                 today: Cell::new(today),
                 todoist: Source::new(todoist_poll),
                 google: Source::new(google_poll),
@@ -365,7 +365,7 @@ impl Agenda {
     }
 
     pub fn rank(&self) -> Option<usize> {
-        rank::rank_for(self.completed(), &self.thresholds)
+        rank::rank_for(self.completed(), &self.thresholds.borrow())
     }
 
     pub fn next_up(&self, now: DateTime<Local>) -> Option<Next> {
@@ -412,6 +412,14 @@ impl Agenda {
     pub fn refresh(&self) {
         self.todoist.poller.fetch_now();
         self.google.poller.fetch_now();
+    }
+
+    /// `[agenda] rank_thresholds` changed: the rank is counted again.
+    pub fn set_thresholds(&self, thresholds: Vec<u32>) {
+        if *self.thresholds.borrow() != thresholds {
+            self.thresholds.replace(thresholds);
+            self.changed.emit(&());
+        }
     }
 
     /// The panel shows `view`'s month: widen the fetch when the cache does not cover it.

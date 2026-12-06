@@ -443,21 +443,19 @@ fn make(kind: &str, shell: &Shell) -> Option<Rc<Tile>> {
     Some(tile)
 }
 
-/// Keep Awake (Caffeine): holds a systemd idle inhibitor while active and releases
-/// it cleanly when turned off or when yamato exits.
+/// Keep Awake (Caffeine): an idle inhibitor lock from logind, held as the file
+/// descriptor `Inhibit` returns. Closing it releases the lock, and so does yamato's
+/// end however it ends (a crash, a restart with `KillMode=process`): no process is
+/// left holding it, and the tile shows exactly what yamato holds.
 fn idle_inhibitor() -> Rc<Tile> {
     let t = Tile::new("Keep Awake");
-    if glib::find_program_in_path("systemd-inhibit").is_none() {
-        t.unavailable("coffee", "No systemd-inhibit");
-        return t;
-    }
     t.set(false, "coffee", "Off");
-    let holder: Rc<RefCell<Option<gio::Subprocess>>> = Rc::default();
-    let (weak, h) = (Rc::downgrade(&t), holder.clone());
+    let held: Rc<RefCell<Option<std::os::fd::OwnedFd>>> = Rc::default();
+    let asking = Rc::new(Cell::new(false));
+    let (weak, h) = (Rc::downgrade(&t), held.clone());
     t.on_main(move || {
         let Some(t) = weak.upgrade() else { return };
-        if let Some(proc) = h.take() {
-            proc.force_exit();
+        if h.take().is_some() {
             t.set(false, "coffee", "Off");
             return;
         }
@@ -465,27 +463,57 @@ fn idle_inhibitor() -> Rc<Tile> {
             t.set(true, "coffee", "Active (test)");
             return;
         }
-        let argv = [
-            "systemd-inhibit",
-            "--what=idle",
-            "--who=yamato",
-            "--why=Keep awake toggled",
-            "sleep",
-            "infinity",
-        ]
-        .map(std::ffi::OsStr::new);
-        match gio::Subprocess::newv(
-            &argv,
-            gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
-        ) {
-            Ok(proc) => {
-                h.replace(Some(proc));
-                t.set(true, "coffee", "Active");
-            }
-            Err(e) => log::warn!("keep awake: {e}"),
+        if asking.replace(true) {
+            return;
         }
+        let (weak, h, asking) = (Rc::downgrade(&t), h.clone(), asking.clone());
+        inhibit_idle(move |fd| {
+            asking.set(false);
+            let Some(t) = weak.upgrade() else { return };
+            match fd {
+                Ok(fd) => {
+                    h.replace(Some(fd));
+                    t.set(true, "coffee", "Active");
+                }
+                Err(e) => {
+                    log::warn!("keep awake: {e}");
+                    t.set(false, "coffee", "Failed");
+                }
+            }
+        });
     });
     t
+}
+
+/// logind's `Inhibit("idle", …, "block")`: the lock lasts while the returned fd is open.
+fn inhibit_idle(done: impl FnOnce(Result<std::os::fd::OwnedFd, String>) + 'static) {
+    gio::bus_get(gio::BusType::System, gio::Cancellable::NONE, move |bus| {
+        let bus = match bus {
+            Ok(b) => b,
+            Err(e) => return done(Err(e.to_string())),
+        };
+        let args = ("idle", "yamato", "Keep Awake is on", "block").to_variant();
+        bus.call_with_unix_fd_list(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Inhibit",
+            Some(&args),
+            Some(glib::VariantTy::new("(h)").expect("type")),
+            gio::DBusCallFlags::NONE,
+            5_000,
+            gio::UnixFDList::NONE,
+            gio::Cancellable::NONE,
+            move |reply| {
+                let fd = reply.map_err(|e| e.to_string()).and_then(|(value, fds)| {
+                    let index = value.child_value(0).get::<glib::variant::Handle>().map(|h| h.0).unwrap_or(0);
+                    let fds = fds.ok_or("logind sent no file descriptor")?;
+                    fds.get(index).map_err(|e| e.to_string())
+                });
+                done(fd);
+            },
+        );
+    });
 }
 
 fn network(shell: &Shell) -> Rc<Tile> {
@@ -882,5 +910,33 @@ mod tests {
     #[test]
     fn edit_mode_packs_in_order() {
         assert_eq!(pack(&[2, 2, 2, 1], 5, false), [(0, 0, 2), (2, 0, 2), (0, 1, 2), (2, 1, 1)]);
+    }
+}
+
+#[cfg(test)]
+mod keep_awake_tests {
+    /// Takes logind's idle lock for a moment and checks it is listed while the fd
+    /// is open and gone once it is closed. Touches the real logind, so on demand:
+    /// `cargo test -- --ignored keep_awake`.
+    #[test]
+    #[ignore]
+    fn keep_awake_lock_follows_the_fd() {
+        let listed = || {
+            let out = std::process::Command::new("systemd-inhibit").args(["--list", "--no-pager"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).lines().any(|l| l.contains("Keep Awake is on"))
+        };
+        let ctx = gtk::glib::MainContext::default();
+        let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let g = got.clone();
+        super::inhibit_idle(move |fd| *g.borrow_mut() = Some(fd));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while got.borrow().is_none() && std::time::Instant::now() < until {
+            ctx.iteration(true);
+        }
+        let fd = got.borrow_mut().take().expect("logind answered").expect("logind gave a lock");
+        assert!(listed(), "the lock is listed while held");
+        drop(fd);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!listed(), "closing the fd releases it");
     }
 }

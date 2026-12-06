@@ -520,7 +520,11 @@ pub fn worker() -> impl FnMut(Request) -> Reply + Send + 'static {
     let mut session = Session { agent: net::agent(), access: None, calendars, service: None };
     move |request| match request {
         Request::LoadCache => Reply::Cached(net::load_cache(CACHE)),
-        Request::Fetch(from, to) => match session.fetch(from, to) {
+        Request::Fetch(from, to) => match {
+            // The list may have changed in config.toml since the last fetch.
+            session.calendars = crate::config::section_fresh::<Config>("agenda").google_calendars;
+            session.fetch(from, to)
+        } {
             Ok(snapshot) => {
                 net::save_cache(CACHE, &snapshot);
                 Reply::Fetched(Ok(snapshot))

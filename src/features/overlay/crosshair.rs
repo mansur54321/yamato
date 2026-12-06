@@ -209,8 +209,13 @@ impl Default for Config {
     }
 }
 
+/// `[crosshair] code` as configured now.
+pub fn code() -> String {
+    crate::config::section::<Config>("crosshair").code
+}
+
 pub fn build() -> gtk::Widget {
-    let crosshair = Crosshair::parse(&crate::config::section::<Config>("crosshair").code);
+    let crosshair = Crosshair::parse(&code());
     let side = crosshair.size();
     let area = gtk::DrawingArea::builder()
         .content_width(side)

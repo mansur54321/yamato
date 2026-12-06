@@ -37,6 +37,15 @@ pub fn connect_changed(f: impl Fn() -> glib::ControlFlow + 'static) {
     CHANGED.with(|subs| subs.add(move |_| f()));
 }
 
+/// `[name]` read from disk now, for a worker thread: the cached table above is
+/// per thread and only the main thread's is reloaded.
+pub fn section_fresh<T: DeserializeOwned + Default>(name: &str) -> T {
+    match load().get(name) {
+        Some(value) => value.clone().try_into().unwrap_or_default(),
+        None => T::default(),
+    }
+}
+
 /// Reads table `[name]`. A missing or invalid table yields `T::default()`; put
 /// `#[serde(default)]` on `T` so a partially filled table keeps the other defaults.
 pub fn section<T: DeserializeOwned + Default>(name: &str) -> T {

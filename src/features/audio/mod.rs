@@ -302,6 +302,16 @@ impl LevelRow {
             .build();
         mute.connect_clicked(move |_| on_mute());
         let slider = Slider::new(cfg.max_volume as f64 / 100.0, cfg.step as f64 / 100.0);
+        // `[audio]` changed: the limit and the step follow without a restart.
+        let weak = slider.downgrade();
+        config::connect_changed(move || match weak.upgrade() {
+            Some(slider) => {
+                let cfg = Config::load();
+                slider.set_range(cfg.max_volume as f64 / 100.0, cfg.step as f64 / 100.0);
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
         slider.set_hexpand(true);
         slider.set_valign(gtk::Align::Center);
         slider.update_property(&[gtk::accessible::Property::Label(label)]);
@@ -457,7 +467,6 @@ fn short_device(desc: &str) -> String {
 
 struct Mixer {
     audio: Rc<Audio>,
-    cfg: Config,
     root: gtk::Box,
     open: Cell<bool>,
     output: LevelRow,
@@ -564,7 +573,6 @@ impl Mixer {
 
         Rc::new(Mixer {
             audio,
-            cfg,
             root,
             open: Cell::new(false),
             output,
@@ -687,7 +695,7 @@ impl Mixer {
     }
 
     fn update_apps(&self, streams: &[Stream], sinks: &[Device]) {
-        sync_app_rows(&self.audio, self.cfg, &self.apps, &mut self.app_rows.borrow_mut(), streams, sinks, false);
+        sync_app_rows(&self.audio, Config::load(), &self.apps, &mut self.app_rows.borrow_mut(), streams, sinks, false);
     }
 }
 
@@ -726,7 +734,6 @@ fn sync_app_rows(
 /// recording) and the choice of the default output (input) below them.
 struct OverlayPage {
     audio: Rc<Audio>,
-    cfg: Config,
     record: bool,
     apps: gtk::Box,
     app_rows: RefCell<Vec<AppRow>>,
@@ -767,7 +774,6 @@ pub fn overlay_page(audio: &Rc<Audio>, record: bool) -> gtk::Widget {
 
     let page = Rc::new(OverlayPage {
         audio: audio.clone(),
-        cfg: Config::load(),
         record,
         apps,
         app_rows: RefCell::default(),
@@ -795,7 +801,7 @@ pub fn overlay_page(audio: &Rc<Audio>, record: bool) -> gtk::Widget {
 impl OverlayPage {
     fn refresh(&self, state: &AudioState) {
         let streams = if self.record { &state.records } else { &state.streams };
-        sync_app_rows(&self.audio, self.cfg, &self.apps, &mut self.app_rows.borrow_mut(), streams, &state.sinks, self.record);
+        sync_app_rows(&self.audio, Config::load(), &self.apps, &mut self.app_rows.borrow_mut(), streams, &state.sinks, self.record);
         self.empty.set_visible(streams.is_empty());
         self.empty.set_label(if state.connected { "No applications" } else { "Sound server unavailable" });
 

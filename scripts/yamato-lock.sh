@@ -45,10 +45,10 @@ lock_vars || true
 # it shows is kept fresh for as long as the lock is up. A lock without those
 # labels (the fallback one) gets no cava: on a laptop it would only burn battery.
 export PATH=$HOME/.local/bin:$PATH
+# cava-run ends by itself once no hyprlock runs, so this script's own end (an
+# unlock, or a kill with the lock still up) needs no cleanup.
 if grep -q 'lock-extras\|lock-player' "$cfg" 2>/dev/null; then
     yamato-lock-info cava-run &
-    cava=$!
-    trap 'kill "$cava" 2>/dev/null || true' EXIT
 fi
 if ! hyprlock -c "$cfg"; then
     [[ $cfg != "$fallback" && -s $fallback ]] && hyprlock -c "$fallback"

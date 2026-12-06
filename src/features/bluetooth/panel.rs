@@ -24,6 +24,8 @@ struct View {
     prompt_box: gtk::Box,
     prompt_title: gtk::Label,
     prompt_code: gtk::Label,
+    prompt_entry: gtk::Entry,
+    prompt_confirm: gtk::Button,
     prompt_actions: gtk::Box,
     known_section: gtk::Box,
     known: gtk::Box,
@@ -131,16 +133,40 @@ impl View {
         let prompt_title = label("", &["bt-prompt-title"]);
         prompt_title.set_wrap(true);
         let prompt_code = label("", &["bt-prompt-code", "mono", "accent"]);
+        let prompt_entry = gtk::Entry::builder().css_classes(["net-dns-entry", "bt-prompt-entry", "mono"]).visible(false).build();
         let confirm = gtk::Button::builder().label("Confirm").css_classes(["chip", "bt-confirm"]).build();
         let reject = gtk::Button::builder().label("Reject").css_classes(["chip", "bt-reject"]).build();
         util::set_pointer(&confirm);
         util::set_pointer(&reject);
         if let Some(bt_c) = bt.clone() {
-            confirm.connect_clicked(move |_| bt_c.respond_prompt(true));
+            let entry = prompt_entry.clone();
+            confirm.connect_clicked(move |_| {
+                if bt_c.respond_prompt(true, &entry.text()) {
+                    entry.set_text("");
+                }
+            });
         }
         if let Some(bt_r) = bt.clone() {
-            reject.connect_clicked(move |_| bt_r.respond_prompt(false));
+            let entry = prompt_entry.clone();
+            reject.connect_clicked(move |_| {
+                bt_r.respond_prompt(false, "");
+                entry.set_text("");
+            });
         }
+        // Confirm only once what is typed is a valid answer; Enter confirms.
+        if let Some(bt_v) = bt.clone() {
+            let c = confirm.clone();
+            prompt_entry.connect_changed(move |entry| {
+                let input = bt_v.prompt().and_then(|p| p.input);
+                c.set_sensitive(input.is_none_or(|i| i.reply(&entry.text()).is_some()));
+            });
+        }
+        let c = confirm.clone();
+        prompt_entry.connect_activate(move |_| {
+            if c.is_sensitive() {
+                c.emit_clicked();
+            }
+        });
         let prompt_actions = gtk::Box::builder().css_classes(["bt-prompt-actions"]).build();
         prompt_actions.append(&confirm);
         prompt_actions.append(&reject);
@@ -151,6 +177,7 @@ impl View {
             .build();
         prompt_box.append(&prompt_title);
         prompt_box.append(&prompt_code);
+        prompt_box.append(&prompt_entry);
         prompt_box.append(&prompt_actions);
 
         let known = list();
@@ -180,6 +207,8 @@ impl View {
             prompt_box,
             prompt_title,
             prompt_code,
+            prompt_entry,
+            prompt_confirm: confirm,
             prompt_actions,
             known_section,
             known,
@@ -218,6 +247,20 @@ impl View {
             None => self.prompt_code.set_visible(false),
         }
         self.prompt_actions.set_visible(p.interactive);
+        let typing = p.input.is_some();
+        if typing && !WidgetExt::is_visible(&self.prompt_entry) {
+            self.prompt_entry.set_text("");
+            self.prompt_entry.set_placeholder_text(Some(match p.input {
+                Some(crate::features::bluetooth::Input::Passkey) => "6 digits",
+                _ => "PIN",
+            }));
+            let entry = self.prompt_entry.clone();
+            glib::idle_add_local_once(move || {
+                entry.grab_focus();
+            });
+        }
+        self.prompt_entry.set_visible(typing);
+        self.prompt_confirm.set_sensitive(p.input.is_none_or(|i| i.reply(&self.prompt_entry.text()).is_some()));
         self.prompt_box.set_visible(true);
     }
 

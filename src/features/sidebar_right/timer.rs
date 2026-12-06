@@ -13,6 +13,7 @@ use gtk::{glib, prelude::*};
 use crate::app::Shell;
 use crate::features::power::set_class;
 
+#[derive(Clone, Copy, PartialEq)]
 struct Config {
     focus: u64,
     brk: u64,
@@ -49,7 +50,7 @@ impl Config {
 
 pub struct Timers {
     shell: Shell,
-    config: Config,
+    config: Cell<Config>,
     pomo_running: Cell<bool>,
     is_break: Cell<bool>,
     cycle: Cell<u32>,
@@ -67,10 +68,10 @@ pub struct Timers {
 impl Timers {
     pub fn new(shell: &Shell) -> Rc<Self> {
         let config = Config::load();
-        Rc::new(Timers {
+        let timers = Rc::new(Timers {
             shell: shell.clone(),
             pomo_left: Cell::new(config.focus),
-            config,
+            config: Cell::new(config),
             pomo_running: Cell::new(false),
             is_break: Cell::new(false),
             cycle: Cell::new(0),
@@ -81,20 +82,34 @@ impl Timers {
             sw_elapsed: Cell::new(Duration::ZERO),
             laps: RefCell::default(),
             changed: Default::default(),
-        })
+        });
+        // `[pomodoro]` changed: new lengths from the next phase; a timer that has
+        // not started yet shows the new focus length at once.
+        let weak = Rc::downgrade(&timers);
+        crate::config::connect_changed(move || {
+            let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let fresh = Config::load();
+            let old = t.config.replace(fresh);
+            if old != fresh && !t.pomo_running.get() && !t.is_break.get() && t.pomo_left.get() == old.focus {
+                t.pomo_left.set(fresh.focus);
+                t.changed.emit(&());
+            }
+            glib::ControlFlow::Continue
+        });
+        timers
     }
 
     fn long_break(&self) -> bool {
-        self.is_break.get() && self.cycle.get() + 1 == self.config.cycles
+        self.is_break.get() && self.cycle.get() + 1 == self.config.get().cycles
     }
 
     fn lap_duration(&self) -> u64 {
         if self.long_break() {
-            self.config.long
+            self.config.get().long
         } else if self.is_break.get() {
-            self.config.brk
+            self.config.get().brk
         } else {
-            self.config.focus
+            self.config.get().focus
         }
     }
 
@@ -106,15 +121,15 @@ impl Timers {
             self.pomo_start.set(Instant::now());
             let minutes = |s: u64| s / 60;
             let message = if self.long_break() {
-                format!("🌿 Long break: {} minutes", minutes(self.config.long))
+                format!("🌿 Long break: {} minutes", minutes(self.config.get().long))
             } else if self.is_break.get() {
-                format!("☕ Break: {} minutes", minutes(self.config.brk))
+                format!("☕ Break: {} minutes", minutes(self.config.get().brk))
             } else {
-                format!("🔴 Focus: {} minutes", minutes(self.config.focus))
+                format!("🔴 Focus: {} minutes", minutes(self.config.get().focus))
             };
             self.shell.notify_critical("Pomodoro", &message);
             if !self.is_break.get() {
-                self.cycle.set((self.cycle.get() + 1) % self.config.cycles.max(1));
+                self.cycle.set((self.cycle.get() + 1) % self.config.get().cycles.max(1));
             }
         }
         let elapsed = self.pomo_start.get().elapsed().as_secs();
@@ -156,7 +171,7 @@ impl Timers {
         self.is_break.set(false);
         self.cycle.set(0);
         self.pomo_start.set(Instant::now());
-        self.pomo_left.set(self.config.focus);
+        self.pomo_left.set(self.config.get().focus);
         self.changed.emit(&());
     }
 
@@ -326,7 +341,7 @@ fn pomodoro(timers: &Rc<Timers>) -> (gtk::Box, Rc<dyn Fn()>) {
         time.set_label(&format!("{:02}:{:02}", left / 60, left % 60));
         phase.set_label(if t.long_break() { "Long break" } else if t.is_break.get() { "Break" } else { "Focus" });
         cycle.set_label(&(t.cycle.get() + 1).to_string());
-        start.set_label(if running { "Pause" } else if left == t.config.focus { "Start" } else { "Resume" });
+        start.set_label(if running { "Pause" } else if left == t.config.get().focus { "Start" } else { "Resume" });
         set_class(&start, "running", running);
         reset.set_sensitive(left < lap || t.cycle.get() > 0 || t.is_break.get());
         let value = left as f64 / lap.max(1) as f64;

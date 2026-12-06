@@ -270,28 +270,27 @@ impl Wifi {
         }
     }
 
-    /// Without a password NetworkManager uses the saved profile or an open network;
-    /// when a password is supplied, pass it via a 0600 `passwd-file` in XDG_RUNTIME_DIR
-    /// instead of `argv` so it never leaks into `/proc/<pid>/cmdline`.
+    /// Without a password NetworkManager uses the saved profile or an open network.
+    /// With one, the password goes through a 0600 file in XDG_RUNTIME_DIR, never
+    /// `argv` (anyone can read `/proc/<pid>/cmdline`). nmcli takes such a file only
+    /// in `connection up`, not in `device wifi connect`: the network's saved profile
+    /// is brought up with it, or one is made first and dropped again if that fails.
     fn connect(self: &Rc<Self>, ssid: &str, password: Option<&str>) {
         let device = self.device.borrow().clone();
-        let secret_file = password.and_then(|pw| {
-            let path = gtk::glib::user_runtime_dir().join(format!("yamato-wifi-psk-{}.tmp", std::process::id()));
-            let payload = format!("802-11-wireless-security.psk:{pw}\n");
-            crate::util::write_atomic(&path, payload.as_bytes()).ok().map(|()| path)
-        });
-        let secret_str = secret_file.as_ref().map(|p| p.to_string_lossy().into_owned());
-        let mut argv = vec!["nmcli"];
-        if let Some(path) = secret_str.as_deref() {
-            argv.extend(["passwd-file", path]);
+        let Some(password) = password else {
+            return self.run(ssid, &["nmcli", "device", "wifi", "connect", ssid, "ifname", &device]);
+        };
+        let security = self.aps.borrow().iter().find(|a| a.ssid == ssid).map(|a| a.security.clone()).unwrap_or_default();
+        let Some(key_mgmt) = key_mgmt(&security) else {
+            return self.show_note(&format!("{ssid}: {security} networks are not supported here"));
+        };
+        let path = gtk::glib::user_runtime_dir().join(format!("yamato-wifi-psk-{}", std::process::id()));
+        if let Err(e) = crate::util::write_atomic(&path, passwd_file(password).as_bytes()) {
+            return self.show_note(&format!("{ssid}: {e}"));
         }
-        argv.extend(["device", "wifi", "connect", ssid, "ifname", &device]);
-        if secret_file.is_none()
-            && let Some(pw) = password
-        {
-            argv.extend(["password", pw]);
-        }
-        self.run_with_cleanup(ssid, &argv, secret_file);
+        let file = path.to_string_lossy().into_owned();
+        let argv = ["sh", "-c", CONNECT_WITH_FILE, "yamato-wifi", ssid, &device, &file, key_mgmt];
+        self.run_with_cleanup(ssid, &argv, Some(path));
     }
 
     fn run(self: &Rc<Self>, ssid: &str, argv: &[&str]) {
@@ -333,6 +332,53 @@ impl Wifi {
         self.note.set_label(text);
         self.note.set_visible(true);
     }
+}
+
+/// `$1` SSID, `$2` interface, `$3` passwd-file, `$4` key-mgmt. Exits as `nmcli
+/// connection up` does, its message on stdout. The SSID is compared in full
+/// (`-e no`: no `\:` escapes), so a profile named differently is still found.
+const CONNECT_WITH_FILE: &str = r#"
+ssid=$1 dev=$2 file=$3 mgmt=$4
+uuid=
+for u in $(nmcli -e no -g UUID,TYPE connection show | sed -n 's/:802-11-wireless$//p'); do
+    if [ "$(nmcli -e no -g 802-11-wireless.ssid connection show uuid "$u")" = "$ssid" ]; then
+        uuid=$u
+        break
+    fi
+done
+made=
+if [ -z "$uuid" ]; then
+    out=$(nmcli connection add type wifi con-name "$ssid" ifname "$dev" ssid "$ssid" wifi-sec.key-mgmt "$mgmt" 2>&1) || {
+        echo "$out"
+        exit 1
+    }
+    uuid=$(printf '%s\n' "$out" | sed -n 's/.*(\([0-9a-f-]\{36\}\)).*/\1/p' | tail -n 1)
+    [ -n "$uuid" ] || { echo "$out"; exit 1; }
+    made=1
+fi
+nmcli connection up uuid "$uuid" ifname "$dev" passwd-file "$file" && exit 0
+status=$?
+[ -n "$made" ] && nmcli connection delete uuid "$uuid" >/dev/null 2>&1
+exit $status
+"#;
+
+/// The key management a new profile needs for nmcli's SECURITY; `None` for what a
+/// password alone cannot join (802.1X, WEP).
+fn key_mgmt(security: &str) -> Option<&'static str> {
+    let has = |what: &str| security.split_whitespace().any(|s| s == what);
+    if security.contains("802.1X") || has("WEP") {
+        None
+    } else if has("WPA3") && !has("WPA2") && !has("WPA1") {
+        Some("sae")
+    } else {
+        Some("wpa-psk")
+    }
+}
+
+/// nmcli's passwd-file line for a WPA key. A newline would end the value early;
+/// a WPA key cannot hold one anyway.
+fn passwd_file(password: &str) -> String {
+    format!("802-11-wireless-security.psk:{}\n", password.replace(['\n', '\r'], ""))
 }
 
 fn glib_program(name: &str) -> Option<std::path::PathBuf> {
@@ -431,6 +477,22 @@ fn signal_icon(strength: u8) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_management_for_security() {
+        assert_eq!(key_mgmt("WPA2"), Some("wpa-psk"));
+        assert_eq!(key_mgmt("WPA1 WPA2"), Some("wpa-psk"));
+        assert_eq!(key_mgmt("WPA2 WPA3"), Some("wpa-psk"));
+        assert_eq!(key_mgmt("WPA3"), Some("sae"));
+        assert_eq!(key_mgmt("WPA2 802.1X"), None);
+        assert_eq!(key_mgmt("WEP"), None);
+    }
+
+    #[test]
+    fn passwd_file_is_one_line() {
+        assert_eq!(passwd_file("a:b c"), "802-11-wireless-security.psk:a:b c\n");
+        assert_eq!(passwd_file("x\ny"), "802-11-wireless-security.psk:xy\n");
+    }
 
     #[test]
     fn terse_escapes() {

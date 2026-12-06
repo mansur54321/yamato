@@ -117,3 +117,8 @@
   border-color: var(--urgent);
   color: var(--urgent);
 }
+
+/* Confirm waits for a valid PIN or passkey. */
+.bt-confirm:disabled {
+  opacity: 0.4;
+}

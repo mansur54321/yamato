@@ -49,7 +49,7 @@ const CLICK_SLOP: f64 = 4.0;
 const LOW_BATTERY: f64 = 20.0;
 
 /// `[overlay]` in config.toml.
-#[derive(serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Deserialize)]
 #[serde(default)]
 struct Config {
     /// A file or an http(s) URL.
@@ -82,7 +82,9 @@ struct Drag {
 struct Overlay {
     me: Weak<Overlay>,
     shell: Shell,
-    cfg: Config,
+    cfg: RefCell<Config>,
+    /// `[crosshair] code` the crosshair widget was drawn from.
+    crosshair_code: RefCell<String>,
     window: gtk::Window,
     root: gtk::Overlay,
     canvas: gtk::Fixed,
@@ -185,7 +187,8 @@ impl Overlay {
         let overlay = Rc::new_cyclic(|me| Overlay {
             me: me.clone(),
             shell: shell.clone(),
-            cfg,
+            cfg: RefCell::new(cfg),
+            crosshair_code: RefCell::new(crosshair::code()),
             window,
             root,
             canvas,
@@ -206,7 +209,42 @@ impl Overlay {
         });
         overlay.build_taskbar();
         overlay.connect_input();
+        let weak = Rc::downgrade(&overlay);
+        crate::config::connect_changed(move || match weak.upgrade() {
+            Some(o) => {
+                o.reconfigure();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
         overlay
+    }
+
+    /// `[overlay]` or `[crosshair]` changed: the scrim and the opacity follow at
+    /// once, and a widget drawn from a changed value is built again where it is.
+    fn reconfigure(&self) {
+        let fresh: Config = crate::config::section("overlay");
+        let code = crosshair::code();
+        let old = self.cfg.replace(fresh.clone());
+        let old_code = self.crosshair_code.replace(code.clone());
+        if fresh.darken_screen {
+            self.root.add_css_class("dark");
+        } else {
+            self.root.remove_css_class("dark");
+        }
+        let mut stale = Vec::new();
+        if old.floating_image != fresh.floating_image {
+            stale.push("floatingImage");
+        }
+        if old_code != code {
+            stale.push("crosshair");
+        }
+        for id in stale {
+            if let Some(frame) = self.frames.borrow_mut().remove(id) {
+                self.canvas.remove(&frame.outer);
+            }
+        }
+        self.sync();
     }
 
     fn build_taskbar(self: &Rc<Self>) {
@@ -444,7 +482,7 @@ impl Overlay {
             set_class(&frame.click, "on", !place.clickthrough);
             let through = self.clickthrough(kind);
             let dim = !open && place.pinned && through && kind.id != "crosshair";
-            frame.outer.set_opacity(if dim { self.cfg.clickthrough_opacity.clamp(0.0, 1.0) } else { 1.0 });
+            frame.outer.set_opacity(if dim { self.cfg.borrow().clickthrough_opacity.clamp(0.0, 1.0) } else { 1.0 });
             any |= shown;
             clickable |= shown && !open && !through;
         }
@@ -607,7 +645,7 @@ impl Overlay {
             "floatingImage" => {
                 let weak = self.me.clone();
                 let save_debounce: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
-                image::build(&self.cfg.floating_image, self.state.borrow().image_scale, move |scale| {
+                image::build(&self.cfg.borrow().floating_image.clone(), self.state.borrow().image_scale, move |scale| {
                     if let Some(o) = weak.upgrade() {
                         o.state.borrow_mut().image_scale = scale;
                         if let Some(id) = save_debounce.take() {
