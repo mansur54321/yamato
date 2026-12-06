@@ -210,26 +210,28 @@ const LIGHTS: [Light; 16] = {
         Light { x, y, radius, depth, alpha, warmth }
     }
     [
-        l(0.01, 0.62, 0.030, 0.9, 0.55, 1.0),
-        l(0.07, 0.80, 0.042, 1.0, 0.50, 0.8),
-        l(0.15, 0.95, 0.034, 0.8, 0.45, 1.0),
-        l(0.04, 0.42, 0.018, 0.4, 0.40, 0.6),
-        l(0.11, 0.70, 0.016, 0.3, 0.35, 1.0),
-        l(0.21, 0.88, 0.020, 0.5, 0.40, 0.7),
-        l(0.27, 0.99, 0.026, 0.7, 0.40, 1.0),
-        l(0.42, 0.98, 0.022, 0.6, 0.35, 0.8),
-        l(0.66, 0.97, 0.028, 0.8, 0.40, 1.0),
-        l(0.75, 0.93, 0.020, 0.5, 0.40, 0.7),
-        l(0.83, 0.80, 0.040, 1.0, 0.50, 1.0),
-        l(0.90, 0.58, 0.028, 0.7, 0.45, 0.8),
-        l(0.97, 0.36, 0.034, 0.9, 0.55, 1.0),
-        l(0.93, 0.92, 0.024, 0.6, 0.40, 1.0),
-        l(0.86, 0.47, 0.014, 0.3, 0.35, 0.6),
-        l(0.99, 0.75, 0.022, 0.5, 0.45, 0.9),
+        l(0.01, 0.62, 0.030, 0.85, 0.55, 1.0),
+        l(0.07, 0.80, 0.046, 1.00, 0.50, 0.8),
+        l(0.15, 0.95, 0.034, 0.75, 0.45, 1.0),
+        l(0.04, 0.42, 0.014, 0.05, 0.35, 0.6),
+        l(0.11, 0.70, 0.012, 0.00, 0.30, 1.0),
+        l(0.21, 0.88, 0.018, 0.20, 0.40, 0.7),
+        l(0.27, 0.99, 0.026, 0.60, 0.40, 1.0),
+        l(0.42, 0.98, 0.020, 0.30, 0.35, 0.8),
+        l(0.66, 0.97, 0.028, 0.70, 0.40, 1.0),
+        l(0.75, 0.93, 0.016, 0.10, 0.40, 0.7),
+        l(0.83, 0.80, 0.044, 1.00, 0.50, 1.0),
+        l(0.90, 0.58, 0.026, 0.55, 0.45, 0.8),
+        l(0.97, 0.36, 0.036, 0.90, 0.55, 1.0),
+        l(0.93, 0.92, 0.022, 0.40, 0.40, 1.0),
+        l(0.86, 0.47, 0.012, 0.00, 0.30, 0.6),
+        l(0.99, 0.75, 0.020, 0.25, 0.45, 0.9),
     ]
 };
-/// How far the nearest light drifts for the pointer at a screen edge, px.
-const DRIFT: f32 = 46.0;
+/// How far a light at depth 1 drifts for the pointer at a screen edge, px.
+const DRIFT: f32 = 80.0;
+/// The depth that stays put; nearer lights move against the pointer, farther with it.
+const FOCUS: f32 = 0.35;
 
 mod snow_imp {
     use super::*;
@@ -240,8 +242,10 @@ mod snow_imp {
         pub time: Cell<f32>,
         pub snow: Cell<bool>,
         pub bokeh: Cell<bool>,
-        /// The pointer relative to the screen's centre, -1…1, eased towards `aim`.
+        /// The pointer relative to the screen's centre, -1…1, eased towards `aim`:
+        /// quickly for the near lights, slowly for the far ones.
         pub look: Cell<(f32, f32)>,
+        pub look_slow: Cell<(f32, f32)>,
         pub aim: Cell<(f32, f32)>,
     }
 
@@ -260,11 +264,15 @@ mod snow_imp {
             if self.bokeh.get() {
                 let obj = self.obj();
                 let (w, h) = (obj.width() as f32, obj.height() as f32);
-                let (lx, ly) = self.look.get();
+                let ((fx, fy), (sx, sy)) = (self.look.get(), self.look_slow.get());
                 for l in LIGHTS {
-                    // Near lights move against the pointer more: the eye looks past them.
-                    let x = l.x * w - lx * DRIFT * l.depth;
-                    let y = l.y * h - ly * DRIFT * 0.6 * l.depth;
+                    // Parallax around a focal plane at depth 0.35: lights nearer than
+                    // it slide against the pointer, the far ones a little with it, so
+                    // they pass each other. Near ones also react sooner.
+                    let (lx, ly) = (sx + (fx - sx) * l.depth, sy + (fy - sy) * l.depth);
+                    let shift = (l.depth - FOCUS) * DRIFT;
+                    let x = l.x * w - lx * shift;
+                    let y = l.y * h - ly * shift * 0.6;
                     let r = l.radius * w;
                     let pulse = 0.9 + 0.1 * (t * 0.3 + l.x * 7.0).sin();
                     let (cr, cg, cb) = (1.0, 0.62 + 0.18 * (1.0 - l.warmth), 0.30 + 0.25 * (1.0 - l.warmth));
@@ -332,9 +340,13 @@ impl Snow {
         let imp = self.imp();
         imp.time.set(imp.time.get() + dt);
         // Ease the lights towards where the pointer is: a calm half-second follow.
-        let ((lx, ly), (ax, ay)) = (imp.look.get(), imp.aim.get());
-        let k = 1.0 - (-dt * 5.0).exp();
-        imp.look.set((lx + (ax - lx) * k, ly + (ay - ly) * k));
+        let ease = |cell: &Cell<(f32, f32)>, rate: f32| {
+            let ((x, y), (ax, ay)) = (cell.get(), imp.aim.get());
+            let k = 1.0 - (-dt * rate).exp();
+            cell.set((x + (ax - x) * k, y + (ay - y) * k));
+        };
+        ease(&imp.look, 6.0);
+        ease(&imp.look_slow, 1.8);
         let (w, h) = (self.width() as f32, self.height() as f32);
         for f in imp.flakes.borrow_mut().iter_mut() {
             f.y += f.speed * dt;
