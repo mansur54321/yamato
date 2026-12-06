@@ -65,21 +65,21 @@ fn layer_window(shell: &Shell, monitor: &gdk::Monitor, name: &str, child: &impl 
     window
 }
 
-/// Redraws `widget` at most `fps` times a second; `step` gets the seconds since
-/// the last frame.
+/// Redraws `widget` `fps` times a second; `step` gets the seconds since the last
+/// frame. A timer, not a tick callback: the frame clock ticks at the monitor's
+/// rate (200 Hz here) and every tick wakes the shell. A widget the compositor
+/// does not show is not drawn, so a hidden one costs only the timer.
 fn animate(widget: &gtk::Widget, fps: u32, step: impl Fn(f32) + 'static) {
-    let every = Duration::from_secs_f64(1.0 / f64::from(fps));
     let last = Cell::new(Instant::now());
-    widget.add_tick_callback(move |widget, _| {
+    let weak = widget.downgrade();
+    glib::timeout_add_local(Duration::from_secs_f64(1.0 / f64::from(fps)), move || {
+        let Some(widget) = weak.upgrade() else { return glib::ControlFlow::Break };
         let now = Instant::now();
-        let dt = now.duration_since(last.get());
-        if dt < every {
-            return glib::ControlFlow::Continue;
-        }
-        last.set(now);
         // After a pause the world does not jump ahead.
-        step(dt.as_secs_f32().min(0.1));
-        widget.queue_draw();
+        step(now.duration_since(last.replace(now)).as_secs_f32().min(0.1));
+        if widget.is_mapped() {
+            widget.queue_draw();
+        }
         glib::ControlFlow::Continue
     });
 }

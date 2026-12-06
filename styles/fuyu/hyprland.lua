@@ -5,8 +5,8 @@
 hl.config({
     general = {
         gaps_in = 5,
-        -- top, right, bottom, left: the garland's bulbs hang in the top gap.
-        gaps_out = "24 10 10 10",
+        -- The garland's bulbs hang in the top gap.
+        gaps_out = { top = 24, right = 10, bottom = 10, left = 10 },
         border_size = 2,
         col = {
             active_border = { colors = { "rgba(f4b860ff)", "rgba(e26a5cff)" }, angle = 135 },
