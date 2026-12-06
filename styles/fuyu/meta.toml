@@ -1,6 +1,6 @@
 # 冬 Fuyu: a winter evening indoors. Cocoa glass, cream text, candle amber,
-# cranberry and pine; warm bulbs hang under the bar and a light snow falls
-# behind the windows (features/winter).
+# cranberry and pine; warm bulbs hang under the bar, a light snow falls behind
+# the windows and soft lights drift with the pointer (features/winter).
 title = "冬 Fuyu"
 emblem = "冬"
 wallpaper = "walls/room.jpg"
@@ -10,6 +10,7 @@ radius = 14.0
 bar_radius = 0.0
 garland = true
 snow = true
+bokeh = true
 pair = "yuki"
 
 # Unhurried springs: everything settles softly, no wobble.

@@ -58,6 +58,8 @@ pub struct Meta {
     pub garland: bool,
     /// Light snow over the wallpaper, under the windows (features/winter).
     pub snow: bool,
+    /// Soft out-of-focus lights over the wallpaper that drift with the pointer.
+    pub bokeh: bool,
     /// A directory of parallax sheets (`<scene>.far.png` + `<scene>.near.png`)
     /// that the paper feature draws as a live wallpaper; resolved like `wallpaper`.
     pub sheets: Option<PathBuf>,
@@ -81,6 +83,7 @@ impl Default for Meta {
             cat: false,
             garland: false,
             snow: false,
+            bokeh: false,
             sheets: None,
             pair: None,
         }

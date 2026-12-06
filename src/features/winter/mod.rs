@@ -5,7 +5,9 @@
 //! desktop does. The garland twinkles at 12 frames a second, the snow falls at
 //! 30; both are driven by the frame clock, which the compositor stops while
 //! they are hidden (a fullscreen window over them, a sleeping monitor).
-//! `yamato msg winter [on|off|toggle]` switches both for the session.
+//! `bokeh = true` adds big soft out-of-focus lights in front of the wallpaper
+//! that drift with the pointer, the near ones further, as if seen in depth.
+//! `yamato msg winter [on|off|toggle]` switches all of them for the session.
 
 use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
@@ -189,6 +191,46 @@ pub struct Flake {
     phase: f32,
 }
 
+/// One out-of-focus light: where it sits (fractions of the screen), how big
+/// (fraction of the screen's width), how near (0 far … 1 near) and how bright.
+#[derive(Clone, Copy)]
+pub struct Light {
+    x: f32,
+    y: f32,
+    radius: f32,
+    depth: f32,
+    alpha: f32,
+    warmth: f32,
+}
+
+/// Lights at the lower edges, like the candle-lit room's own: a few near and big,
+/// more far and small; none over the middle of the screen.
+const LIGHTS: [Light; 16] = {
+    const fn l(x: f32, y: f32, radius: f32, depth: f32, alpha: f32, warmth: f32) -> Light {
+        Light { x, y, radius, depth, alpha, warmth }
+    }
+    [
+        l(0.01, 0.62, 0.030, 0.9, 0.55, 1.0),
+        l(0.07, 0.80, 0.042, 1.0, 0.50, 0.8),
+        l(0.15, 0.95, 0.034, 0.8, 0.45, 1.0),
+        l(0.04, 0.42, 0.018, 0.4, 0.40, 0.6),
+        l(0.11, 0.70, 0.016, 0.3, 0.35, 1.0),
+        l(0.21, 0.88, 0.020, 0.5, 0.40, 0.7),
+        l(0.27, 0.99, 0.026, 0.7, 0.40, 1.0),
+        l(0.42, 0.98, 0.022, 0.6, 0.35, 0.8),
+        l(0.66, 0.97, 0.028, 0.8, 0.40, 1.0),
+        l(0.75, 0.93, 0.020, 0.5, 0.40, 0.7),
+        l(0.83, 0.80, 0.040, 1.0, 0.50, 1.0),
+        l(0.90, 0.58, 0.028, 0.7, 0.45, 0.8),
+        l(0.97, 0.36, 0.034, 0.9, 0.55, 1.0),
+        l(0.93, 0.92, 0.024, 0.6, 0.40, 1.0),
+        l(0.86, 0.47, 0.014, 0.3, 0.35, 0.6),
+        l(0.99, 0.75, 0.022, 0.5, 0.45, 0.9),
+    ]
+};
+/// How far the nearest light drifts for the pointer at a screen edge, px.
+const DRIFT: f32 = 46.0;
+
 mod snow_imp {
     use super::*;
 
@@ -196,6 +238,11 @@ mod snow_imp {
     pub struct Snow {
         pub flakes: RefCell<Vec<Flake>>,
         pub time: Cell<f32>,
+        pub snow: Cell<bool>,
+        pub bokeh: Cell<bool>,
+        /// The pointer relative to the screen's centre, -1…1, eased towards `aim`.
+        pub look: Cell<(f32, f32)>,
+        pub aim: Cell<(f32, f32)>,
     }
 
     #[glib::object_subclass]
@@ -210,6 +257,31 @@ mod snow_imp {
     impl WidgetImpl for Snow {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let t = self.time.get();
+            if self.bokeh.get() {
+                let obj = self.obj();
+                let (w, h) = (obj.width() as f32, obj.height() as f32);
+                let (lx, ly) = self.look.get();
+                for l in LIGHTS {
+                    // Near lights move against the pointer more: the eye looks past them.
+                    let x = l.x * w - lx * DRIFT * l.depth;
+                    let y = l.y * h - ly * DRIFT * 0.6 * l.depth;
+                    let r = l.radius * w;
+                    let pulse = 0.9 + 0.1 * (t * 0.3 + l.x * 7.0).sin();
+                    let (cr, cg, cb) = (1.0, 0.62 + 0.18 * (1.0 - l.warmth), 0.30 + 0.25 * (1.0 - l.warmth));
+                    let a = l.alpha * pulse;
+                    let stops = [
+                        gsk::ColorStop::new(0.0, gdk::RGBA::new(cr, cg, cb, a * 0.75)),
+                        gsk::ColorStop::new(0.72, gdk::RGBA::new(cr, cg, cb, a * 0.62)),
+                        gsk::ColorStop::new(0.9, gdk::RGBA::new(cr, cg, cb, a * 0.7)),
+                        gsk::ColorStop::new(1.0, gdk::RGBA::new(cr, cg, cb, 0.0)),
+                    ];
+                    let area = graphene::Rect::new(x - r, y - r, 2.0 * r, 2.0 * r);
+                    snapshot.append_radial_gradient(&area, &graphene::Point::new(x, y), r, r, 0.0, 1.0, &stops);
+                }
+            }
+            if !self.snow.get() {
+                return;
+            }
             for f in self.flakes.borrow().iter() {
                 let x = f.x + f.sway * (t * 0.35 + f.phase).sin();
                 let rect = graphene::Rect::new(x, f.y, f.size, f.size);
@@ -259,6 +331,10 @@ impl Snow {
     fn step(&self, dt: f32) {
         let imp = self.imp();
         imp.time.set(imp.time.get() + dt);
+        // Ease the lights towards where the pointer is: a calm half-second follow.
+        let ((lx, ly), (ax, ay)) = (imp.look.get(), imp.aim.get());
+        let k = 1.0 - (-dt * 5.0).exp();
+        imp.look.set((lx + (ax - lx) * k, ly + (ay - ly) * k));
         let (w, h) = (self.width() as f32, self.height() as f32);
         for f in imp.flakes.borrow_mut().iter_mut() {
             f.y += f.speed * dt;
@@ -268,6 +344,27 @@ impl Snow {
             }
         }
     }
+}
+
+/// Points the snow layer's lights at the pointer on `monitor` (Hyprland's
+/// `cursorpos`, asked 20 times a second while the layer lives; elsewhere they stay).
+fn follow_pointer(snow: &Snow, monitor: &gdk::Monitor) {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let weak = snow.downgrade();
+    let geo = monitor.geometry();
+    glib::timeout_add_local(Duration::from_millis(50), move || {
+        let Some(snow) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let Ok(reply) = crate::hypr::request("j/cursorpos") else { return glib::ControlFlow::Continue };
+        let Ok(pos) = serde_json::from_str::<serde_json::Value>(&reply) else { return glib::ControlFlow::Continue };
+        let (Some(x), Some(y)) = (pos["x"].as_f64(), pos["y"].as_f64()) else { return glib::ControlFlow::Continue };
+        let (w, h) = (f64::from(geo.width().max(1)), f64::from(geo.height().max(1)));
+        let fx = ((x - f64::from(geo.x())) / w * 2.0 - 1.0).clamp(-1.0, 1.0) as f32;
+        let fy = ((y - f64::from(geo.y())) / h * 2.0 - 1.0).clamp(-1.0, 1.0) as f32;
+        snow.imp().aim.set((fx, fy));
+        glib::ControlFlow::Continue
+    });
 }
 
 // ---- feature --------------------------------------------------------------------
@@ -289,13 +386,18 @@ pub fn init(shell: &Shell) {
                 }
             }
             let meta = shell.style().meta();
-            if !enabled.get() || !(meta.garland || meta.snow) {
+            if !enabled.get() || !(meta.garland || meta.snow || meta.bokeh) {
                 return;
             }
             let mut windows = Vec::new();
             for monitor in shell.monitors() {
-                if meta.snow {
+                if meta.snow || meta.bokeh {
                     let snow = Snow::new();
+                    snow.imp().snow.set(meta.snow);
+                    snow.imp().bokeh.set(meta.bokeh);
+                    if meta.bokeh {
+                        follow_pointer(&snow, &monitor);
+                    }
                     let window = layer_window(&shell, &monitor, "yamato-snow", &snow);
                     window.set_exclusive_zone(-1);
                     for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
