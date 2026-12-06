@@ -485,8 +485,11 @@ fn restore_wallpaper(path: PathBuf, fps: u32, attempts: u32) {
         }
         if process.is_successful() {
             let shown = result.ok().and_then(|(out, _)| out).unwrap_or_default();
+            // awww-daemon runs with --no-cache, so it starts empty and the last
+            // picture appears here, growing from the middle of the screen.
             if !shown.contains("image:") {
-                set_wallpaper(&path, "none", 0.0, fps);
+                let last = last_awww_image().unwrap_or(path);
+                set_wallpaper(&last, "grow", 1.6, fps);
             }
         } else if attempts > 0 {
             glib::timeout_add_local_once(Duration::from_millis(250), move || {
@@ -494,6 +497,25 @@ fn restore_wallpaper(path: PathBuf, fps: u32, attempts: u32) {
             });
         }
     });
+}
+
+/// The picture awww showed last, from its cache (`~/.cache/awww/<version>/<output>`
+/// holds `<resize> <filter> <path>`): the newest entry whose file is still there.
+fn last_awww_image() -> Option<PathBuf> {
+    let root = glib::user_cache_dir().join("awww");
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .filter(|d| d.path().is_dir())
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+        .collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries.into_iter().find_map(|(_, file)| {
+        let text = std::fs::read_to_string(file).ok()?;
+        let path = PathBuf::from(text.trim().splitn(3, ' ').nth(2)?);
+        path.is_file().then_some(path)
+    })
 }
 
 fn run_awww(argv: Vec<String>, request: u64, attempts: u32) {

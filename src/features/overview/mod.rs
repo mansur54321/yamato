@@ -12,6 +12,7 @@
 //! toggleClipboard / toggleEmojis.
 
 mod grid;
+mod rates;
 mod search;
 
 use std::cell::{Cell, RefCell};
@@ -85,6 +86,9 @@ struct State {
     /// the icon up and decodes it again for every row of every search.
     icons: RefCell<HashMap<String, gtk::IconPaintable>>,
     math: RefCell<String>,
+    rates: RefCell<Option<rates::Rates>>,
+    rates_loading: Cell<bool>,
+    rates_failed: Cell<bool>,
     math_timer: RefCell<Option<glib::SourceId>>,
     math_proc: RefCell<Option<gio::Subprocess>>,
     math_gen: Cell<u64>,
@@ -251,6 +255,9 @@ fn build(shell: &Shell) -> Panel {
         images: RefCell::default(),
         icons: RefCell::default(),
         math: RefCell::default(),
+        rates: RefCell::default(),
+        rates_loading: Cell::new(false),
+        rates_failed: Cell::new(false),
         math_timer: RefCell::default(),
         math_proc: RefCell::default(),
         math_gen: Cell::new(0),
@@ -409,6 +416,9 @@ impl State {
         if text.starts_with(search::CLIPBOARD) && !self.clips_loaded.replace(true) {
             self.load_clips();
         }
+        if rates::amount(&text).is_some() {
+            self.load_rates();
+        }
         if search::wants_math(&text) {
             self.schedule_math(&text);
         } else {
@@ -461,6 +471,8 @@ impl State {
         let clips = self.clips.borrow();
         let math = self.math.borrow();
         let scripts = self.scripts.borrow();
+        let rates = self.rates.borrow();
+        let rates_note = if self.rates_failed.get() { "Rates unavailable (National Bank of Kazakhstan)" } else { "Loading today's rates…" };
         let src = search::Sources {
             apps: &apps,
             windows: &windows,
@@ -468,6 +480,8 @@ impl State {
             clips: &clips,
             emojis: &self.emojis,
             math: &math,
+            rates: rates.as_ref(),
+            rates_note,
             scripts: &scripts,
         };
         search::query(text, &src)
@@ -1017,6 +1031,40 @@ impl State {
         });
     }
 
+    /// Today's rates from the cache, else fetched once on a worker; the list is
+    /// shown again when they arrive.
+    fn load_rates(self: &Rc<Self>) {
+        let today = chrono::Local::now().format("%d.%m.%Y").to_string();
+        let fresh = self.rates.borrow().as_ref().is_some_and(|r| r.date == today);
+        if fresh || self.rates_loading.get() {
+            return;
+        }
+        if let Some(cached) = rates::cached() {
+            self.rates.replace(Some(cached));
+            return;
+        }
+        self.rates_loading.set(true);
+        self.rates_failed.set(false);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(rates::fetch).await.unwrap_or_else(|_| Err("worker panicked".into()));
+            let Some(s) = weak.upgrade() else { return };
+            s.rates_loading.set(false);
+            match result {
+                Ok(r) => {
+                    s.rates.replace(Some(r));
+                }
+                Err(e) => {
+                    log::warn!("currency rates: {e}");
+                    s.rates_failed.set(true);
+                }
+            }
+            if rates::amount(&s.text()).is_some() {
+                s.render(s.selected());
+            }
+        });
+    }
+
     fn schedule_math(self: &Rc<Self>, text: &str) {
         if let Some(id) = self.math_timer.take() {
             id.remove();
@@ -1092,6 +1140,9 @@ impl State {
 
 /// ii's search icon for the prefix the query starts with.
 fn prefix_icon(text: &str) -> &'static str {
+    if rates::amount(text).is_some() {
+        return "currency_exchange";
+    }
     match text.chars().next().map(String::from).as_deref() {
         Some(search::ACTION) => "settings_suggest",
         Some(search::APP) => "apps",
@@ -1197,6 +1248,8 @@ mod tests {
         assert_eq!(prefix_icon(":"), "add_reaction");
         assert_eq!(prefix_icon("firefox"), "search");
         assert_eq!(prefix_icon(""), "search");
+        assert_eq!(prefix_icon("$12"), "currency_exchange");
+        assert_eq!(prefix_icon("$ls"), "terminal");
     }
 
     #[test]

@@ -22,6 +22,18 @@ save_ii_wallpaper() {
     fi
 }
 
+# The pointer on its monitor in awww's terms: pixels from the left and from
+# the bottom of that monitor.
+transition_pos() {
+    local cursor x y
+    cursor=$(hyprctl cursorpos 2>/dev/null) || return 1
+    x=${cursor%%,*} y=${cursor##*, }
+    hyprctl monitors -j 2>/dev/null | jq -er --argjson x "$x" --argjson y "$y" '
+        map(select($x >= .x and $y >= .y and $x < .x + .width / .scale and $y < .y + .height / .scale))
+        | first
+        | "\((($x - .x) * .scale) | round),\((.height - ($y - .y) * .scale) | round)"'
+}
+
 # apply IMAGE [switchwall args…]
 apply() {
     local image=$1
@@ -34,7 +46,14 @@ apply() {
             fps=$(hyprctl monitors -j 2>/dev/null | jq -r '[.[].refreshRate | round] | max // 60' 2>/dev/null) || fps=60
         fi
         [[ $fps =~ ^[0-9]+$ ]] && ((fps >= 30 && fps <= 360)) || fps=60
-        awww img "$image" --transition-type fade --transition-fps "$fps"
+        # The new picture grows as a circle from the pointer (from the middle
+        # where there is no Hyprland to ask), easing out at the screen's edges.
+        local pos=center
+        if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+            pos=$(transition_pos) || pos=center
+        fi
+        awww img "$image" --transition-type grow --transition-pos "$pos" \
+            --transition-duration 1.2 --transition-bezier .22,1,.36,1 --transition-fps "$fps"
         # The path in ii's config is the wallpaper yamato puts back for styles
         # without their own; under ii the switcher also recolours the style.
         local style

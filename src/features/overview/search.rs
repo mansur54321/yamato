@@ -207,6 +207,10 @@ pub struct Sources<'a> {
     pub clips: &'a [String],
     pub emojis: &'a [&'static str],
     pub math: &'a str,
+    /// Today's tenge rates for `$<amount>`; `None` while loading or after a failure.
+    pub rates: Option<&'a super::rates::Rates>,
+    /// What to say instead of conversions when `rates` is `None`.
+    pub rates_note: &'a str,
     /// User scripts: (action name, path).
     pub scripts: &'a [(String, String)],
 }
@@ -240,6 +244,8 @@ pub fn wants_math(query: &str) -> bool {
         && !query.starts_with(EMOJIS)
         && !query.starts_with(WINDOW)
         && !query.starts_with(ACTION)
+        // `$100` is the currency converter; qalc would only echo "$100".
+        && super::rates::amount(query).is_none()
         && (query.starts_with(MATH) || query.bytes().any(|b| b.is_ascii_digit()))
 }
 
@@ -360,9 +366,15 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     let starts_web = query.starts_with(WEB);
 
     let mut out = Vec::new();
+    // `$` and a number: the amount in dollars, euros and yuan as tenge, and as
+    // tenge in each of them; the usual actions follow below.
+    let amount = super::rates::amount(query);
+    if let Some(amount) = amount {
+        out.extend(currency_items(amount, src.rates, src.rates_note));
+    }
     if starts_number || starts_math {
         out.push(math.clone());
-    } else if starts_shell {
+    } else if starts_shell && amount.is_none() {
         out.push(command.clone());
     } else if starts_web {
         out.push(web.clone());
@@ -411,6 +423,31 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     }
     if !starts_web {
         out.push(web);
+    }
+    out
+}
+
+/// The converter's rows for `amount`: three currencies to tenge, then tenge to each.
+pub fn currency_items(amount: f64, rates: Option<&super::rates::Rates>, note: &str) -> Vec<Item> {
+    use super::rates::{format, CURRENCIES};
+    let Some(rates) = rates else {
+        return vec![Item::new(note, "Currency", "", Icon::Material("currency_exchange"), Run::Copy(String::new()))];
+    };
+    let kind = format!("Currency · NBK {}", rates.date);
+    let row = |text: String, value: f64| {
+        let mut item = Item::new(text, &kind, "Copy", Icon::Material("currency_exchange"), Run::Copy(format(value).replace('\u{202f}', "")));
+        item.mono = true;
+        item
+    };
+    let amount_text = format(amount);
+    let mut out = Vec::new();
+    for (code, sign) in CURRENCIES {
+        let kzt = amount * rates.kzt[code];
+        out.push(row(format!("{sign}{amount_text} {code} = {} ₸", format(kzt)), kzt));
+    }
+    for (code, sign) in CURRENCIES {
+        let value = amount / rates.kzt[code];
+        out.push(row(format!("{amount_text} ₸ = {sign}{} {code}", format(value)), value));
     }
     out
 }
@@ -528,11 +565,33 @@ mod tests {
     use super::*;
 
     fn src<'a>(clips: &'a [String], emojis: &'a [&'static str], frec: &'a HashMap<String, u32>) -> Sources<'a> {
-        Sources { apps: &[], windows: &[], frecency: frec, clips, emojis, math: "4", scripts: &[] }
+        Sources { apps: &[], windows: &[], frecency: frec, clips, emojis, math: "4", rates: None, rates_note: "", scripts: &[] }
     }
 
     fn kinds(items: &[Item]) -> Vec<String> {
         items.iter().map(|i| i.kind.clone()).collect()
+    }
+
+    #[test]
+    fn dollar_amount_converts_first() {
+        let frec = HashMap::new();
+        let s = src(&[], &[], &frec);
+        let rates = super::super::rates::Rates {
+            date: "06.12.2026".into(),
+            kzt: [("USD", 500.0), ("EUR", 550.0), ("CNY", 70.0)].map(|(k, v)| (k.to_owned(), v)).into_iter().collect(),
+        };
+        let with = Sources { rates: Some(&rates), ..s };
+        let items = query("$100", &with);
+        let names: Vec<&str> = items.iter().take(6).map(|i| i.name.as_str()).collect();
+        assert_eq!(names[0], "$100 USD = 50\u{202f}000 ₸");
+        assert_eq!(names[2], "¥100 CNY = 7\u{202f}000 ₸");
+        assert_eq!(names[3], "100 ₸ = $0.2 USD");
+        assert_eq!(names[4], "100 ₸ = €0.1818 EUR");
+        assert_eq!(kinds(&items[6..]), ["Web search"]);
+        assert!(!wants_math("$100"));
+        // Without rates a single row says why; `$ls` stays a command.
+        assert_eq!(query("$100", &s)[0].kind, "Currency");
+        assert_eq!(kinds(&query("$ls", &s)), ["Command", "Web search"]);
     }
 
     #[test]
