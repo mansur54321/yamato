@@ -23,6 +23,7 @@ pub mod system;
 pub mod tray;
 pub mod wallpaper;
 pub mod weather;
+pub mod winter;
 pub mod workspaces;
 
 use gtk::{gdk, prelude::*};
@@ -76,6 +77,7 @@ pub fn init(shell: &Shell) {
     overlay::init(shell);
     wallpaper::init(shell);
     paper::init(shell);
+    winter::init(shell);
     sidebar_right::init(shell);
     sidebar_left::init(shell);
     ii_bar::init(shell);

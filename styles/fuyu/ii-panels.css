@@ -1,0 +1,291 @@
+/* 冬 Fuyu: the panels that come from quickshell ii (right sidebar, wallpaper
+   picker, overview) keep ii's layout and take Fuyu's glass: lit tiles with an
+   amber rim where ii fills a pill with the accent colour. */
+
+/* ---- right sidebar ------------------------------------------------------ */
+
+.sbr-toggle {
+  border-radius: 13px;
+  background: rgba(244, 184, 96, 0.05);
+  transition: background-color 130ms ease-out, color 130ms ease-out, transform 80ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sbr-toggle:hover {
+  background: var(--hover);
+}
+
+.sbr-toggle:active {
+  transform: scale(0.97);
+}
+
+.sbr-toggle.on,
+.sbr-toggle.expanded.alt.on {
+  border-radius: 13px;
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.sbr-toggle.expanded.alt.on {
+  color: var(--fg);
+}
+
+.sbr-toggle.on:hover {
+  background: rgba(244, 184, 96, 0.19);
+}
+
+.sbr-header-button {
+  border-radius: var(--radius-small);
+}
+
+/* Timer: tabs and buttons as lit tiles, not an underline and filled pills. */
+.sbr-subtab {
+  border-radius: var(--radius-small);
+  border-bottom: none;
+}
+
+.sbr-timer-button {
+  border-radius: 13px;
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.sbr-timer-button.running {
+  background: rgba(244, 184, 96, 0.05);
+  color: var(--fg);
+  box-shadow: none;
+}
+
+.sbr-timer-button.reset {
+  background: rgba(239, 93, 80, 0.14);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px rgba(239, 93, 80, 0.4);
+}
+
+/* ---- tab bars (cheatsheet, left sidebar) -------------------------------- */
+
+.ii-toolbar {
+  border-radius: 13px;
+  background: rgba(244, 184, 96, 0.05);
+}
+
+.ii-tab,
+.keys-tabs .ii-tab {
+  border-radius: 9px;
+}
+
+.ii-tab.current {
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.keys-tabs {
+  border-radius: 13px;
+}
+
+.keys-close {
+  border-radius: var(--radius-small);
+}
+
+.sbr-toggle.expanded.alt.on .sbr-toggle-icon {
+  border-radius: 10px;
+  background: rgba(244, 184, 96, 0.16);
+  color: var(--accent);
+}
+
+.sbr-header-button.on,
+.sbr-notif-footer-button.on,
+.sbr-rail-item.on .sbr-rail-pill,
+.sbr-cal-cell.today,
+.sbr-subtab.on {
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.sbr-empty-icon {
+  color: var(--fg-dim);
+}
+
+.sbr-notif-group,
+.sbr-bottom {
+  border-radius: 13px;
+  background: rgba(244, 184, 96, 0.04);
+}
+
+.sbr-notif-action,
+.sbr-notif-expand {
+  border-radius: var(--radius-small);
+  background: rgba(244, 184, 96, 0.06);
+  transition: background-color 120ms ease-out;
+}
+
+.sbr-notif-action:hover,
+.sbr-notif-expand:hover {
+  background: var(--hover);
+}
+
+.wps-place.toggled {
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.wps-item.active {
+  background: rgba(244, 184, 96, 0.09);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.wps-thumb {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wps-item.current .wps-thumb {
+  transform: scale(1.02);
+}
+
+/* ---- wallpaper picker --------------------------------------------------- */
+
+.panel-card.wallpaper {
+  border-radius: var(--radius);
+}
+
+.wps-side,
+.wps-address {
+  border-radius: 10px;
+  background: rgba(244, 184, 96, 0.05);
+}
+
+.wps-place {
+  border-radius: var(--radius-small);
+}
+
+/* ii's "---" row between the folders: a hairline. */
+.wps-place:disabled {
+  min-height: 1px;
+  margin: 6px 10px;
+  padding: 0;
+  background: var(--line);
+  font-size: 0;
+  opacity: 1;
+}
+
+.wps-crumb,
+.wps-crumb.leftmost,
+.wps-crumb.rightmost {
+  border-radius: var(--radius-small);
+  background: none;
+}
+
+.wps-crumb:hover {
+  background: var(--hover);
+}
+
+.wps-crumb.toggled,
+.wps-address-button.toggled {
+  border-radius: var(--radius-small);
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.wps-scroll {
+  border-radius: 10px;
+}
+
+.wps-item {
+  border-radius: 12px;
+}
+
+.wps-item:hover {
+  background: var(--hover);
+}
+
+.wps-item.current {
+  background: var(--glow);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.wps-thumb {
+  border-radius: 8px;
+}
+
+/* The toolbar floats over thumbnails and their names: nothing shows through. */
+.wps-toolbar {
+  border-radius: 13px;
+  background: rgb(34, 23, 17);
+  box-shadow: var(--glass);
+}
+
+.wps-tool {
+  border-radius: 9px;
+}
+
+.wps-search,
+.wps-address-entry {
+  border-radius: var(--radius-small);
+  background: rgba(12, 6, 3, 0.4);
+}
+
+/* ---- overview ----------------------------------------------------------- */
+
+.ov-search {
+  border-radius: 22px;
+}
+
+.ov-search-icon {
+  background: none;
+  color: var(--fg-dim);
+}
+
+.ov-card {
+  border-radius: 20px;
+  padding: 8px;
+}
+
+.ov-ws {
+  border-radius: 6px;
+  background: rgba(244, 184, 96, 0.05);
+}
+
+.ov-ws.tl { border-top-left-radius: 13px; }
+.ov-ws.tr { border-top-right-radius: 13px; }
+.ov-ws.bl { border-bottom-left-radius: 13px; }
+.ov-ws.br { border-bottom-right-radius: 13px; }
+
+/* The workspace the arrows picked, where Enter goes: lit glass and a lit number;
+   the thin ring stays on the active one. */
+.ov-ws.selected {
+  background: rgba(244, 184, 96, 0.2);
+  box-shadow: none;
+}
+
+.ov-ws.selected .ov-num {
+  color: var(--accent);
+}
+
+.ov-num {
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+
+.ov-indicator {
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+
+.ov-item:selected {
+  background-color: var(--glow);
+}
+
+.ov-item-type {
+  letter-spacing: 0.04em;
+}
+
+.ov-verb {
+  color: var(--accent);
+  font-size: 13px;
+}

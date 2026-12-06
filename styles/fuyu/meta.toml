@@ -1,0 +1,21 @@
+# 冬 Fuyu: a winter evening indoors. Cocoa glass, cream text, candle amber,
+# cranberry and pine; warm bulbs hang under the bar and a light snow falls
+# behind the windows (features/winter).
+title = "冬 Fuyu"
+emblem = "冬"
+wallpaper = "walls/room.jpg"
+transition = "grow"
+transition_duration = 1.6
+radius = 14.0
+bar_radius = 0.0
+garland = true
+snow = true
+pair = "yuki"
+
+# Unhurried springs: everything settles softly, no wobble.
+[motion]
+enabled = true
+quick = { stiffness = 900.0, damping = 1.0 }
+panel = { stiffness = 460.0, damping = 0.95 }
+pop = { stiffness = 560.0, damping = 0.8 }
+calm = { stiffness = 120.0, damping = 1.0 }

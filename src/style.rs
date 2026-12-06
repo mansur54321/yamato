@@ -54,6 +54,10 @@ pub struct Meta {
     pub motion: MotionSet,
     /// A small ASCII cat in the ii bar.
     pub cat: bool,
+    /// A string of twinkling bulbs under the bar (features/winter).
+    pub garland: bool,
+    /// Light snow over the wallpaper, under the windows (features/winter).
+    pub snow: bool,
     /// A directory of parallax sheets (`<scene>.far.png` + `<scene>.near.png`)
     /// that the paper feature draws as a live wallpaper; resolved like `wallpaper`.
     pub sheets: Option<PathBuf>,
@@ -75,6 +79,8 @@ impl Default for Meta {
             material: None,
             motion: MotionSet::default(),
             cat: false,
+            garland: false,
+            snow: false,
             sheets: None,
             pair: None,
         }
