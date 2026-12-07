@@ -53,28 +53,72 @@ thread_local! {
     static SHELL: OnceCell<Shell> = const { OnceCell::new() };
 }
 
-pub fn run() -> ExitCode {
-    // The accessibility bus costs memory and wakeups and nothing here needs it.
-    if std::env::var_os("GTK_A11Y").is_none() {
-        // SAFETY: still single-threaded, before GTK or any thread starts.
-        unsafe { std::env::set_var("GTK_A11Y", "none") };
-    }
-    // GTK's settings round trip to xdg-desktop-portal costs ~250 ms of start-up, and
-    // at login it waits for the portal to come up; `desktop_settings` reads the same
-    // keys from dconf instead.
-    if std::env::var_os("GDK_DEBUG").is_none() {
-        // SAFETY: as above.
-        unsafe { std::env::set_var("GDK_DEBUG", "no-portals") };
-    }
-    // Keep game Vulkan post-processing/frame-gen layers out of GTK's renderer.
-    for (k, v) in [("DISABLE_LSFGVK", "1"), ("MANGOHUD", "0"), ("ENABLE_VKBASALT", "0")] {
+/// Sets what GTK reads from the environment, where the user has not; `more` on
+/// top of what every yamato process wants.
+fn prepare(more: &[(&str, &str)]) {
+    let wanted = [
+        // The accessibility bus costs memory and wakeups and nothing here needs it.
+        ("GTK_A11Y", "none"),
+        // GTK's settings round trip to xdg-desktop-portal costs ~250 ms of start-up,
+        // and at login it waits for the portal to come up; `desktop_settings` reads
+        // the same keys from dconf instead.
+        ("GDK_DEBUG", "no-portals"),
+        // Keep game Vulkan post-processing/frame-gen layers out of GTK's renderer.
+        ("DISABLE_LSFGVK", "1"),
+        ("MANGOHUD", "0"),
+        ("ENABLE_VKBASALT", "0"),
+    ];
+    for (k, v) in wanted.iter().chain(more) {
         if std::env::var_os(k).is_none() {
-            // SAFETY: still single-threaded, before GTK or Vulkan initializes.
+            // SAFETY: still single-threaded, before GTK, Vulkan or any thread starts.
             unsafe { std::env::set_var(k, v) };
         }
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("yamato=info"))
         .init();
+}
+
+/// `yamato scene-host <style>`: the style's scene (features/scene) in a process
+/// of its own, started and kept by the shell.
+pub fn run_scene(style: &str) -> ExitCode {
+    prepare(&[
+        // NVIDIA's hardware decoders cannot open at all while a game fills the
+        // card's memory; the clips are light enough for the CPU.
+        (
+            "GST_PLUGIN_FEATURE_RANK",
+            "nvh264dec:NONE,nvh264sldec:NONE,nvh265dec:NONE,nvh265sldec:NONE,nvvp9dec:NONE,nvav1dec:NONE",
+        ),
+        // On a full card the Vulkan driver refuses memory and GTK's Vulkan
+        // renderer dies of it; the GL driver makes room instead.
+        ("GSK_RENDERER", "gl"),
+    ]);
+    let app = gtk::Application::builder()
+        .application_id(format!("{APP_ID}.scene"))
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    let (style, state) = (style.to_owned(), Rc::new(Cell::new(None)));
+    let s = state.clone();
+    app.connect_activate(move |app| {
+        if s.get().is_some() {
+            return;
+        }
+        desktop_settings();
+        let started = features::scene::host(app, &style);
+        s.set(Some(started.is_ok()));
+        if let Err(e) = started {
+            log::error!("scene: {e}");
+            app.quit();
+        }
+    });
+    let code = app.run_with_args::<&str>(&[]);
+    if state.get() != Some(true) {
+        return ExitCode::FAILURE;
+    }
+    code.into()
+}
+
+pub fn run() -> ExitCode {
+    prepare(&[]);
 
     let app = gtk::Application::builder()
         .application_id(APP_ID)

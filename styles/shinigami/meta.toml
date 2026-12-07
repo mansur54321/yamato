@@ -1,0 +1,101 @@
+# 死神 Shinigami: the Death Note. Black, the white of its pages and the red of an
+# apple. The wallpaper is alive (features/scene): shots of the anime's first
+# opening follow one another through bursts of glitch, some written in characters
+# as they play, around an apple of characters that turns in the middle and leans
+# towards the pointer; black feathers drift down. The clips are cut by
+# clips/make.sh and are not in the repository.
+title = "死神 Shinigami"
+emblem = "死"
+wallpaper = "wallpaper.jpg"
+transition = "fade"
+transition_duration = 1.0
+radius = 4.0
+bar_radius = 0.0
+
+# Quick and dry: things snap into place, nothing bounces.
+[motion]
+enabled = true
+quick = { stiffness = 1100.0, damping = 1.0 }
+panel = { stiffness = 620.0, damping = 1.0 }
+pop = { stiffness = 700.0, damping = 0.9 }
+calm = { stiffness = 160.0, damping = 1.0 }
+
+[scene]
+cell = 10
+apple = true
+feathers = true
+
+# The opening itself (clips/make.sh makes the one clip): it plays through, and
+# the slides are its parts, beginning where its shots change, so the whole of it
+# passes before anything repeats. `from` and `to` are seconds into the clip;
+# `focus` is what a screen wider than 16:9 keeps of the height.
+
+# Eyes in the dark, Ryuk over the city, Light on his throne.
+[[scene.slides]]
+video = "clips/opening.mp4"
+to = 4.539
+focus = 0.4
+
+# Light and Ryuk reach for the apple; L and Light on the towers.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 4.539
+to = 11.004
+
+# The title: the cross of light and the logo, rewritten into characters.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 11.004
+to = 24.851
+sweep = true
+
+# The city from above, the apple in a hand.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 24.851
+to = 31.650
+focus = 0.45
+
+# Crows, the towers in ink, the moon: in characters.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 31.650
+to = 39.032
+ascii = true
+focus = 0.35
+
+# The task force, L's shadow, the shinigami.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 39.032
+to = 48.417
+focus = 0.4
+
+# The pen, the chessboard, Ryuk in flight: pixels, then characters.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 48.417
+to = 55.466
+sweep = true
+focus = 0.4
+
+# The corridor, Misa, the bridge: in characters.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 55.466
+to = 66.226
+ascii = true
+
+# The hand in the rain, the wings.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 66.226
+to = 75.190
+focus = 0.3
+
+# The bitten apple and the notebook; the apple in the middle is bitten too.
+[[scene.slides]]
+video = "clips/opening.mp4"
+from = 75.190
+focus = 0.6
+bitten = true

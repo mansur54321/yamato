@@ -1,3 +1,4 @@
 target/
 .worktrees/
 .slices/
+styles/shinigami/clips/*.mp4

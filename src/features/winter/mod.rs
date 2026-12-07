@@ -41,10 +41,10 @@ const SNOW_DENSITY: f32 = 55.0;
 // ---- shared ---------------------------------------------------------------------
 
 /// A tiny deterministic generator: each bulb and flake keeps its look.
-struct Rng(u64);
+pub(super) struct Rng(pub u64);
 
 impl Rng {
-    fn next(&mut self) -> f32 {
+    pub(super) fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -52,8 +52,13 @@ impl Rng {
     }
 }
 
-fn layer_window(shell: &Shell, monitor: &gdk::Monitor, name: &str, child: &impl IsA<gtk::Widget>) -> gtk::Window {
-    let window = gtk::Window::builder().application(shell.app()).css_classes(["yamato-winter"]).child(child).build();
+pub(super) fn layer_window(
+    app: &gtk::Application,
+    monitor: &gdk::Monitor,
+    name: &str,
+    child: &impl IsA<gtk::Widget>,
+) -> gtk::Window {
+    let window = gtk::Window::builder().application(app).css_classes(["yamato-winter"]).child(child).build();
     window.init_layer_shell();
     window.set_namespace(Some(name));
     window.set_layer(Layer::Bottom);
@@ -358,23 +363,32 @@ impl Snow {
     }
 }
 
-/// Points the snow layer's lights at the pointer on `monitor` (Hyprland's
-/// `cursorpos`, asked 20 times a second while the layer lives; elsewhere they stay).
-fn follow_pointer(snow: &Snow, monitor: &gdk::Monitor) {
+/// Tells `f` where the pointer is on `monitor`, -1…1 from its centre each way
+/// (Hyprland's `cursorpos`, asked 20 times a second while `owner` lives and
+/// `wanted` says so; elsewhere `f` is never called).
+pub(super) fn watch_pointer<W: IsA<glib::Object>>(
+    owner: &W,
+    monitor: &gdk::Monitor,
+    wanted: impl Fn(&W) -> bool + 'static,
+    f: impl Fn(&W, (f32, f32)) + 'static,
+) {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return;
     }
-    let weak = snow.downgrade();
+    let weak = owner.downgrade();
     let geo = monitor.geometry();
     glib::timeout_add_local(Duration::from_millis(50), move || {
-        let Some(snow) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let Some(owner) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if !wanted(&owner) {
+            return glib::ControlFlow::Continue;
+        }
         let Ok(reply) = crate::hypr::request("j/cursorpos") else { return glib::ControlFlow::Continue };
         let Ok(pos) = serde_json::from_str::<serde_json::Value>(&reply) else { return glib::ControlFlow::Continue };
         let (Some(x), Some(y)) = (pos["x"].as_f64(), pos["y"].as_f64()) else { return glib::ControlFlow::Continue };
         let (w, h) = (f64::from(geo.width().max(1)), f64::from(geo.height().max(1)));
         let fx = ((x - f64::from(geo.x())) / w * 2.0 - 1.0).clamp(-1.0, 1.0) as f32;
         let fy = ((y - f64::from(geo.y())) / h * 2.0 - 1.0).clamp(-1.0, 1.0) as f32;
-        snow.imp().aim.set((fx, fy));
+        f(&owner, (fx, fy));
         glib::ControlFlow::Continue
     });
 }
@@ -408,9 +422,9 @@ pub fn init(shell: &Shell) {
                     snow.imp().snow.set(meta.snow);
                     snow.imp().bokeh.set(meta.bokeh);
                     if meta.bokeh {
-                        follow_pointer(&snow, &monitor);
+                        watch_pointer(&snow, &monitor, |_| true, |snow, at| snow.imp().aim.set(at));
                     }
-                    let window = layer_window(&shell, &monitor, "yamato-snow", &snow);
+                    let window = layer_window(shell.app(), &monitor, "yamato-snow", &snow);
                     window.set_exclusive_zone(-1);
                     for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
                         window.set_anchor(edge, true);
@@ -424,7 +438,7 @@ pub fn init(shell: &Shell) {
                     let garland = Garland::new();
                     garland.set_size_request(-1, GARLAND_HEIGHT);
                     // Zone 0: placed under the bar's exclusive zone, taking none itself.
-                    let window = layer_window(&shell, &monitor, "yamato-garland", &garland);
+                    let window = layer_window(shell.app(), &monitor, "yamato-garland", &garland);
                     window.set_exclusive_zone(0);
                     for edge in [Edge::Top, Edge::Left, Edge::Right] {
                         window.set_anchor(edge, true);

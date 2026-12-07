@@ -13,6 +13,7 @@ pub mod notifications;
 pub mod overlay;
 pub mod overview;
 pub mod paper;
+pub mod scene;
 pub mod power;
 pub mod quick;
 pub mod session;
@@ -78,6 +79,7 @@ pub fn init(shell: &Shell) {
     wallpaper::init(shell);
     paper::init(shell);
     winter::init(shell);
+    scene::init(shell);
     sidebar_right::init(shell);
     sidebar_left::init(shell);
     ii_bar::init(shell);

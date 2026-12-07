@@ -51,10 +51,14 @@ pub fn client(args: &[String]) -> ExitCode {
 }
 
 fn request(args: &[String]) -> Result<Reply, String> {
-    let path = socket_path()?;
-    let mut stream = UnixStream::connect(&path)
+    request_at(&socket_path()?, args, Duration::from_secs(15))
+}
+
+/// One request to the socket at `path`, waiting `timeout` for the reply.
+pub fn request_at(path: &Path, args: &[String], timeout: Duration) -> Result<Reply, String> {
+    let mut stream = UnixStream::connect(path)
         .map_err(|e| format!("cannot reach the shell at {}: {e}", path.display()))?;
-    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
     let mut line = serde_json::to_string(args).map_err(|e| e.to_string())?;
     line.push('\n');
     stream.write_all(line.as_bytes()).map_err(|e| e.to_string())?;

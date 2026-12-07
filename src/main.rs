@@ -32,6 +32,8 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None => app::run(),
         Some("msg") => msg::client(&args[1..]),
+        // The shell starts this one itself (features/scene).
+        Some("scene-host") => app::run_scene(args.get(1).map_or("", String::as_str)),
         Some("google-login") => features::agenda::google_login(),
         Some("-h" | "--help" | "help") => {
             print!("{HELP}");

@@ -8,7 +8,8 @@
 #   yamato-lock-info prev|toggle|next         the button's action
 #   yamato-lock-info cava            the latest spectrum frame
 #   yamato-lock-info cava-run        keeps that frame fresh until killed
-#   yamato-lock-info type            a typewriter line: types a note, holds, erases it
+#   yamato-lock-info type [FILE]     a typewriter line: types a note, holds, erases it
+#                                    (the notes of FILE, one a line, when given)
 set -u
 LC_ALL=C.UTF-8
 
@@ -153,6 +154,11 @@ type)
         "ты не одна. это только помехи"
         "провода гудят. значит, кто-то не спит"
     )
+    # A style's own lines instead; `#` starts a comment.
+    if [[ -r ${2:-} ]]; then
+        mapfile -t own < <(grep -v '^[[:space:]]*\(#\|$\)' "$2")
+        ((${#own[@]})) && notes=("${own[@]}")
+    fi
     t=${EPOCHREALTIME/[.,]/}
     ms=$((t / 1000))
     TYPE=150 HOLD=7000 ERASE=35 GAP=900

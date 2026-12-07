@@ -1,0 +1,271 @@
+/* 死神 Shinigami: the Death Note. Black glass, text the white of the notebook's
+   pages, the red of an apple for what is chosen and the gold of the opening's
+   rays for what needs attention; the wallpaper behind is alive (features/scene). */
+
+window {
+  --fg: #ece6da;
+  --fg-dim: rgba(226, 218, 205, 0.76);
+  --bar-bg: rgba(8, 7, 8, 0.6);
+  --card-bg: rgba(14, 12, 13, 0.74);
+  --line: rgba(255, 240, 230, 0.12);
+  --hover: rgba(224, 48, 58, 0.09);
+  --accent: #e0303a;
+  --accent-fg: #fff3ee;
+  --urgent: #e8c15a;
+  --shadow: rgba(0, 0, 0, 0.45);
+
+  /* Shinigami's own: gold, a pale light on the top edge of glass, the
+     dark hairline outside it, and lit glass for what is on or selected. */
+  --accent-warm: #c8a14b;
+  --frost: rgba(255, 235, 225, 0.2);
+  --edge: rgba(0, 0, 0, 0.5);
+  --glow: rgba(224, 48, 58, 0.12);
+  --glow-line: rgba(224, 48, 58, 0.3);
+  --glass: inset 0 1px var(--frost), 0 0 0 1px var(--edge), 0 2px 7px var(--shadow);
+
+  /* The OSD floats over anything, a bright slide included: denser glass. */
+  --osd-bg: rgba(8, 7, 8, 0.8);
+
+  /* Feature variables: the DMC rank in gold. */
+  --rank-gold: #c8a14b;
+  --rank-red: #e8c15a;
+}
+
+/* Light catches the top edge of every glass card. The shadow stays inside the
+   8px the window leaves around a card: a longer one is cut off at the window's
+   edge and shows as a second, square outline. */
+.panel-card {
+  box-shadow: var(--glass);
+}
+
+.osd-card {
+  background: var(--osd-bg);
+  box-shadow: var(--glass);
+}
+
+.notif-card {
+  box-shadow: var(--glass);
+}
+
+popover.tray-menu > contents {
+  box-shadow: var(--glass);
+}
+
+tooltip {
+  box-shadow: inset 0 1px var(--frost);
+}
+
+/* The overview's card is only a frame: its search pill and its grid are the
+   glass, so the frame takes no edge, shadow or blur of its own. */
+.panel-card.overview {
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.ov-search,
+.ov-card {
+  background: var(--card-bg);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--glass);
+}
+
+/* A hairline of frost under the bar. */
+.bar {
+  box-shadow: inset 0 -1px var(--line);
+}
+
+/* Lantern accents: counters and the text caret. */
+.badge {
+  background: var(--accent-warm);
+  color: var(--accent-fg);
+}
+
+text {
+  caret-color: var(--accent-warm);
+}
+
+.row,
+.icon-button,
+.toggle,
+.bar button,
+.chip {
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, transform 80ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* "More this way" in a list: a soft shade. base.css paints it in the card's own
+   colour, which over the card doubles the dark into a band with hard ends. */
+scrolledwindow > undershoot.top {
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.34), transparent 18px);
+  box-shadow: none;
+}
+
+scrolledwindow > undershoot.bottom {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.34), transparent 18px);
+  box-shadow: none;
+}
+
+/* The slider is not the brightest thing in a list until it is used. */
+scrollbar slider {
+  background: rgba(226, 218, 205, 0.26);
+}
+
+scrollbar slider:hover,
+scrollbar slider:active {
+  background: var(--fg-dim);
+}
+
+/* ---- lit glass: what is selected or on ---------------------------------- */
+
+/* A short red bar on the left instead of an inset line, which follows the
+   rounded corners and reads as a bracket. */
+.row.selected,
+.style-row.active {
+  background-color: var(--glow);
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 2px 50%;
+  background-position: left center;
+  background-repeat: no-repeat;
+  box-shadow: none;
+}
+
+.toggle.on,
+.session-action.selected {
+  background: var(--glow);
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+.toggle.notif-toggle-dt.on {
+  background: rgba(232, 193, 90, 0.14);
+  color: var(--rank-red);
+  box-shadow: inset 0 0 0 1px rgba(232, 193, 90, 0.45);
+}
+
+.toggle.on:hover {
+  background: rgba(224, 48, 58, 0.19);
+}
+
+/* The calendar: today is lit, the picked day is ringed. */
+calday.agenda-today {
+  background: var(--glow);
+  box-shadow: none;
+  color: var(--accent);
+}
+
+calday.selected,
+.agenda-grid:focus-within calday.selected {
+  box-shadow: inset 0 0 0 1px var(--glow-line);
+}
+
+/* Lines that follow rounded corners read as brackets: straight bars instead. */
+.tray-item.urgent {
+  background-image: linear-gradient(var(--urgent), var(--urgent));
+  background-size: 60% 2px;
+  background-position: bottom center;
+  background-repeat: no-repeat;
+  box-shadow: none;
+}
+
+popover.tray-menu modelbutton:selected {
+  background-color: var(--glow);
+  box-shadow: none;
+}
+
+.session-action.armed {
+  background: rgba(232, 193, 90, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(232, 193, 90, 0.45);
+}
+
+.chip {
+  background: rgba(224, 48, 58, 0.04);
+}
+
+.set-chip:checked,
+.net-dns-chip.active {
+  background: var(--glow);
+  border-color: var(--glow-line);
+  color: var(--accent);
+}
+
+/* ---- notifications ------------------------------------------------------ */
+
+/* The title leads; the text under it stays quiet. */
+.notif-body {
+  color: var(--fg-dim);
+}
+
+/* In the centre each notification is a tile of the same glass as the toggles
+   above the list; the right margin keeps the tiles clear of the scrollbar. */
+.notif-row {
+  margin: 0 8px 6px 0;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background-color: rgba(224, 48, 58, 0.04);
+}
+
+.notif-row:hover {
+  background-color: var(--hover);
+}
+
+.notif-row.selected {
+  background-color: var(--glow);
+}
+
+.notif-row.critical {
+  background-image: linear-gradient(var(--urgent), var(--urgent));
+  background-size: 2px 50%;
+  background-position: left center;
+  background-repeat: no-repeat;
+  box-shadow: none;
+}
+
+/* The close mark waits for the pointer or the keyboard. */
+.notif-row .notif-close {
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+
+.notif-row:hover .notif-close,
+.notif-row.selected .notif-close {
+  opacity: 1;
+}
+
+.notif-icon-slot.photo {
+  border-radius: 8px;
+}
+
+/* An entry is a well in the glass; focus lights its rim. */
+.set-entry,
+.net-dns-entry,
+.agenda-add-task {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.panel-card entry:focus-within {
+  border-color: var(--glow-line);
+}
+
+/* Tiles that are off still read as tiles. */
+.qt,
+.qs-profile,
+.session-action {
+  background: rgba(224, 48, 58, 0.04);
+}
+
+/* ---- shinigami ------------------------------------------------------------ */
+
+/* The leaf's green for what is on and well: switches, the mic, a charged battery. */
+window {
+  --pine: #7dbb6a;
+}
+
+.set-row switch:checked,
+.bt-head switch:checked {
+  background: var(--pine);
+}
+
+/* The emblem and the clock glow like a bulb. */
+.style-emblem,
+.clock-time {
+  color: var(--accent);
+  text-shadow: 0 0 6px rgba(224, 48, 58, 0.45);
+}

@@ -66,6 +66,68 @@ pub struct Meta {
     /// The style's day or night twin; a click on the style badge switches to it
     /// (without one the click opens the picker, which right click always does).
     pub pair: Option<String>,
+    /// A live wallpaper of clips and pictures around a turning apple (features/scene).
+    pub scene: Option<Scene>,
+}
+
+/// What features/scene shows: slides that follow one another.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Scene {
+    /// Seconds a picture stays; a clip stays for its own length.
+    pub every: f32,
+    /// Height of the characters, px.
+    pub cell: f32,
+    /// An apple of characters turning in the middle.
+    pub apple: bool,
+    /// Black feathers drifting down.
+    pub feathers: bool,
+    pub slides: Vec<Slide>,
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Self { every: 45.0, cell: 10.0, apple: true, feathers: true, slides: Vec::new() }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Slide {
+    /// A picture or a clip (played once through, without sound); resolved like `wallpaper`.
+    pub image: Option<PathBuf>,
+    pub video: Option<PathBuf>,
+    /// The part of the clip this slide is, seconds into it; to its end when
+    /// `to` is not given. Slides that share a clip and follow one another in it
+    /// are played through without a break.
+    pub from: f32,
+    pub to: Option<f32>,
+    /// Drawn in characters instead of pixels.
+    pub ascii: bool,
+    /// Starts in pixels and is rewritten into characters partway through its time.
+    pub sweep: bool,
+    /// Which part stays when the screen is wider than the slide: 0 the top, 1 the bottom.
+    pub focus: f32,
+    /// The apple over this slide has a bite out of it.
+    pub bitten: bool,
+    /// The scene's `apple`, for this slide alone.
+    pub apple: Option<bool>,
+}
+
+impl Default for Slide {
+    fn default() -> Self {
+        Self {
+            image: None,
+            video: None,
+            from: 0.0,
+            to: None,
+            ascii: false,
+            sweep: false,
+            focus: 0.5,
+            bitten: false,
+            apple: None,
+        }
+    }
 }
 
 impl Default for Meta {
@@ -86,6 +148,7 @@ impl Default for Meta {
             bokeh: false,
             sheets: None,
             pair: None,
+            scene: None,
         }
     }
 }
@@ -282,6 +345,7 @@ impl StyleManager {
             Err(e) => return Err(format!("style `{name}`: meta.toml: {e}")),
         };
         meta.sheets = meta.sheets.map(|p| resolve(&dir, &p));
+        resolve_scene(&mut meta, &dir);
         // base.css next to the styles wins over the built-in copy, for live editing.
         // Only reload when the content actually changed so style switches avoid a
         // redundant full-tree style recomputation.
@@ -380,6 +444,38 @@ fn material_vars(path: &Path) -> String {
         .filter(|(k, v)| k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.starts_with('#'))
         .map(|(k, v)| format!(" --m3-{}: {v};", k.replace('_', "-")))
         .collect()
+}
+
+fn resolve_scene(meta: &mut Meta, dir: &Path) {
+    let Some(scene) = &mut meta.scene else { return };
+    for slide in &mut scene.slides {
+        slide.image = slide.image.take().map(|p| resolve(dir, &p));
+        slide.video = slide.video.take().map(|p| resolve(dir, &p));
+        // nan and inf are numbers to TOML.
+        slide.from = if slide.from.is_finite() { slide.from.max(0.0) } else { 0.0 };
+        slide.to = slide.to.filter(|to| to.is_finite());
+    }
+    // A part with no length would give way to the next at once, round and round.
+    scene.slides.retain(|slide| {
+        let empty = slide.to.is_some_and(|to| to <= slide.from);
+        if empty {
+            log::warn!("scene: a slide from {} to {:?} is left out", slide.from, slide.to);
+        }
+        !empty
+    });
+}
+
+/// The scene of the style `name`, read from its meta.toml alone (the scene's
+/// own process does not load styles).
+pub fn scene_of(name: &str) -> Result<Option<Scene>, String> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return Err(format!("bad style name `{name}`"));
+    }
+    let dir = styles_dir().join(name);
+    let text = std::fs::read_to_string(dir.join("meta.toml")).map_err(|e| format!("style `{name}`: meta.toml: {e}"))?;
+    let mut meta = toml::from_str::<Meta>(&text).map_err(|e| format!("style `{name}`: meta.toml: {e}"))?;
+    resolve_scene(&mut meta, &dir);
+    Ok(meta.scene)
 }
 
 pub fn styles_dir() -> PathBuf {
@@ -550,4 +646,36 @@ fn run_awww(argv: Vec<String>, request: u64, attempts: u32) {
             log::warn!("wallpaper: awww failed: {}", err.trim());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_leaves_out_slides_with_no_length() {
+        let mut meta: Meta = toml::from_str(
+            r#"
+            [[scene.slides]]
+            video = "a.mp4"
+            from = nan
+            to = 4.0
+            [[scene.slides]]
+            video = "a.mp4"
+            from = 4.0
+            to = 4.0
+            [[scene.slides]]
+            video = "a.mp4"
+            from = -2.0
+            to = inf
+            "#,
+        )
+        .unwrap();
+        resolve_scene(&mut meta, Path::new("/styles/x"));
+        let slides = meta.scene.unwrap().slides;
+        assert_eq!(slides.len(), 2);
+        assert_eq!((slides[0].from, slides[0].to), (0.0, Some(4.0)));
+        assert_eq!((slides[1].from, slides[1].to), (0.0, None));
+        assert_eq!(slides[0].video.as_deref(), Some(Path::new("/styles/x/a.mp4")));
+    }
 }

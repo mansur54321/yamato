@@ -14,7 +14,17 @@ use crate::msg::{Reply, socket_path};
 type Job = (Vec<String>, mpsc::Sender<Reply>);
 
 pub fn serve(shell: &Shell) -> Result<(), String> {
-    let path = socket_path()?;
+    let runner = shell.clone();
+    serve_at(socket_path()?, shell.app(), move |args| runner.run_command(args))
+}
+
+/// Answers requests on the socket at `path` with `run`, on the main loop, until
+/// `app` shuts down.
+pub fn serve_at(
+    path: std::path::PathBuf,
+    app: &gtk::Application,
+    run: impl Fn(&[String]) -> Result<String, String> + 'static,
+) -> Result<(), String> {
     if UnixStream::connect(&path).is_ok() {
         return Err(format!("yamato is already running ({})", path.display()));
     }
@@ -41,17 +51,16 @@ pub fn serve(shell: &Shell) -> Result<(), String> {
         })
         .map_err(|e| format!("ipc: thread: {e}"))?;
 
-    let runner = shell.clone();
     glib::spawn_future_local(async move {
         while let Ok((args, reply)) = rx.recv().await {
-            let reply_value = match runner.run_command(&args) {
+            let reply_value = match run(&args) {
                 Ok(msg) => Reply { ok: true, msg },
                 Err(msg) => Reply { ok: false, msg },
             };
             let _ = reply.send(reply_value);
         }
     });
-    shell.app().connect_shutdown(move |_| {
+    app.connect_shutdown(move |_| {
         let _ = std::fs::remove_file(&path);
     });
     Ok(())

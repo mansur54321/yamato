@@ -206,6 +206,10 @@ struct HClient {
     mapped: bool,
     workspace: HRef,
     floating: bool,
+    /// 0 none, 1 as large as the bar allows, 2 and 3 the whole screen (a bool
+    /// before 0.42).
+    #[serde(default)]
+    fullscreen: serde_json::Value,
     pid: i64,
     class: String,
     title: String,
@@ -249,6 +253,9 @@ struct WinRow {
     workspace: u64,
     focused: bool,
     floating: bool,
+    /// Over the whole screen. niri's window has no such field: it is here so
+    /// that going fullscreen is a change (features/scene asks Hyprland itself).
+    fullscreen: bool,
     urgent: bool,
 }
 
@@ -329,6 +336,7 @@ fn snapshot(urgent: &HashSet<u64>, need_ws_win: bool, need_kb: bool, prev: &Snap
                     workspace: c.workspace.id as u64,
                     focused: focused == Some(id),
                     floating: c.floating,
+                    fullscreen: c.fullscreen.as_i64().map_or(c.fullscreen == true, |mode| mode >= 2),
                     urgent: urgent.contains(&id),
                 })
             })
@@ -401,7 +409,7 @@ fn classify(name: &str) -> (bool, bool) {
     match name {
         "activelayout" => (false, true),
         "submap" | "screencast" | "bell" | "minimized" | "configreloaded" | "pin"
-        | "ignoregrouplock" | "lockgroups" | "changefloatingmode" | "fullscreen"
+        | "ignoregrouplock" | "lockgroups" | "changefloatingmode"
         | "openlayer" | "closelayer" | "windowtitle" | "workspace" | "focusedmon"
         | "movewindow" | "activewindow" | "togglegroup" | "moveintogroup"
         | "moveoutofgroup" => (false, false),
@@ -554,6 +562,8 @@ mod tests {
         assert_eq!(classify("activelayout"), (false, true));
         assert_eq!(classify("workspacev2"), (true, false));
         assert_eq!(classify("activewindowv2"), (true, false));
+        // The scene stands still under a fullscreen window.
+        assert_eq!(classify("fullscreen"), (true, false));
     }
 }
 
