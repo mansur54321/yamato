@@ -1,4 +1,4 @@
-//! CPU, memory and swap in the bar, sampled every two seconds, and the "system"
+//! CPU, GPU, memory and swap in the bar, sampled every two seconds, and the "system"
 //! panel: temperatures, disks, battery health, network rate and the busiest
 //! processes, sampled only while it is open.
 
@@ -23,18 +23,26 @@ const MEM_HOT: f64 = 90.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Load {
     pub cpu: f64,
+    /// Percent of the GPU in use; None where nothing says it (stats::Gpu).
+    pub gpu: Option<f64>,
     pub mem: Memory,
 }
 
 pub struct Stats {
     load: Cell<Load>,
     last_cpu: Cell<Option<(u64, u64)>>,
+    gpu: stats::Gpu,
     changed: Subscribers<Load>,
 }
 
 impl Stats {
     fn new() -> Rc<Self> {
-        let stats = Rc::new(Self { load: Cell::default(), last_cpu: Cell::new(None), changed: Subscribers::default() });
+        let stats = Rc::new(Self {
+            load: Cell::default(),
+            last_cpu: Cell::new(None),
+            gpu: stats::Gpu::find(),
+            changed: Subscribers::default(),
+        });
         stats.sample();
         let weak = Rc::downgrade(&stats);
         glib::timeout_add_local(PERIOD, move || match weak.upgrade() {
@@ -58,6 +66,7 @@ impl Stats {
         if let Some(mem) = stats::memory() {
             load.mem = mem;
         }
+        load.gpu = self.gpu.load();
         if self.load.replace(load) != load {
             self.changed.emit(&load);
         }
@@ -80,12 +89,13 @@ pub fn init(shell: &Shell) {
     let stats = Stats::new();
     shell.provide(stats.clone());
     shell.register_panel("system", panel::build);
-    shell.register_command("system", "CPU, memory and swap now", |shell, _| {
+    shell.register_command("system", "CPU, GPU, memory and swap now", |shell, _| {
         let stats = shell.get::<Stats>().ok_or("system service is missing")?;
         let l = stats.load();
         Ok(format!(
-            "cpu {:.0}%  ram {} / {}  swap {} / {}",
+            "cpu {:.0}%  {}ram {} / {}  swap {} / {}",
             l.cpu,
+            l.gpu.map(|gpu| format!("gpu {gpu:.0}%  ")).unwrap_or_default(),
             stats::size(l.mem.used),
             stats::size(l.mem.total),
             stats::size(l.mem.swap_used),
@@ -94,14 +104,15 @@ pub fn init(shell: &Shell) {
     });
 }
 
-/// "CPU 12%  RAM 5.1G  SWP 0.3G"; a press opens the system panel.
+/// "CPU 12%  GPU 40%  RAM 5.1G  SWP 0.3G" (the GPU where its load is known); a
+/// press opens the system panel.
 pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let Some(stats) = shell.get::<Stats>() else {
         return util::placeholder("resources");
     };
     let root = gtk::Box::builder().css_classes(["module", "resources"]).build();
     let mut values = Vec::new();
-    for tag in ["CPU", "RAM", "SWP"] {
+    for tag in ["CPU", "GPU", "RAM", "SWP"] {
         let pair = gtk::Box::builder().css_classes(["res-pair"]).build();
         pair.append(&gtk::Label::builder().label(tag).css_classes(["res-tag", "dim"]).build());
         let value = gtk::Label::builder().css_classes(["res-value", "pixel"]).xalign(0.0).build();
@@ -127,6 +138,8 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         let mem = pct(l.mem.used, l.mem.total);
         let figures = [
             (format!("{:.0}%", l.cpu), l.cpu >= CPU_HOT, true),
+            // A busy GPU is a game, not a warning.
+            (format!("{:.0}%", l.gpu.unwrap_or_default()), false, l.gpu.is_some()),
             (stats::size(l.mem.used), mem >= MEM_HOT, true),
             (stats::size(l.mem.swap_used), false, l.mem.swap_total > 0),
         ];
@@ -144,8 +157,9 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
             }
         }
         let tip = format!(
-            "CPU {:.0}%\nMemory {} of {} ({mem:.0}%)\nSwap {} of {}",
+            "CPU {:.0}%\n{}Memory {} of {} ({mem:.0}%)\nSwap {} of {}",
             l.cpu,
+            l.gpu.map(|gpu| format!("GPU {gpu:.0}%\n")).unwrap_or_default(),
             stats::size(l.mem.used),
             stats::size(l.mem.total),
             stats::size(l.mem.swap_used),

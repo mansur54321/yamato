@@ -163,6 +163,70 @@ pub fn temperatures() -> Vec<(String, f64)> {
     out
 }
 
+/// Where the GPU's load is read. amdgpu says it in sysfs. NVIDIA's driver says it
+/// only through `nvidia-smi`, which is kept running here and writes a line every
+/// two seconds (starting it anew each time costs ~40 ms of CPU). Intel has no
+/// figure a user may read, so there is none.
+pub enum Gpu {
+    Sysfs(std::path::PathBuf),
+    /// The last line of `nvidia-smi`, percent; negative before the first and
+    /// after it has gone.
+    Smi(std::sync::Arc<std::sync::atomic::AtomicI32>),
+    None,
+}
+
+impl Gpu {
+    pub fn find() -> Gpu {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        let cards = std::fs::read_dir("/sys/class/drm").into_iter().flatten().filter_map(Result::ok);
+        for card in cards.filter(|c| c.file_name().to_string_lossy().starts_with("card")) {
+            let busy = card.path().join("device/gpu_busy_percent");
+            if busy.is_file() {
+                return Gpu::Sysfs(busy);
+            }
+        }
+        if gtk::glib::find_program_in_path("nvidia-smi").is_none() {
+            return Gpu::None;
+        }
+        let child = std::process::Command::new("nvidia-smi")
+            .args(["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits", "-l", "2"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else { return Gpu::None };
+        let Some(out) = child.stdout.take() else { return Gpu::None };
+        let load = std::sync::Arc::new(AtomicI32::new(-1));
+        let seen = load.clone();
+        // It ends with the shell: its next line after that has nowhere to go.
+        let reader = std::thread::Builder::new().name("yamato-gpu".into()).spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                // Several cards write a line each; the last one read stands.
+                seen.store(line.trim().parse().unwrap_or(-1), Ordering::Relaxed);
+            }
+            seen.store(-1, Ordering::Relaxed);
+            let _ = child.wait();
+        });
+        if reader.is_err() {
+            return Gpu::None;
+        }
+        Gpu::Smi(load)
+    }
+
+    /// Percent of the GPU in use, when something says it.
+    pub fn load(&self) -> Option<f64> {
+        match self {
+            Gpu::Sysfs(path) => std::fs::read_to_string(path).ok()?.trim().parse().ok(),
+            Gpu::Smi(load) => {
+                let percent = load.load(std::sync::atomic::Ordering::Relaxed);
+                (percent >= 0).then(|| f64::from(percent))
+            }
+            Gpu::None => None,
+        }
+    }
+}
+
 /// NVIDIA proprietary GPU temperature via `nvidia-smi` (call only on a worker thread).
 pub fn nvidia_temp() -> Option<f64> {
     static HAS_SMI: OnceLock<bool> = OnceLock::new();
