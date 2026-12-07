@@ -1472,6 +1472,58 @@ pub fn init(shell: &Shell) {
     );
 }
 
+/// `yamato scene-frames DIR [COLS ROWS COUNT]`: the apple turning once, as
+/// COUNT frames of COLS x ROWS characters in Pango markup, written to DIR as
+/// 00.txt, 01.txt, …. A lock screen shows them in a label, one after another
+/// (yamato-lock-info frames); the style keeps the files, made once.
+pub fn frames(args: &[String]) -> Result<(), String> {
+    let dir = std::path::Path::new(args.first().ok_or("usage: yamato scene-frames DIR [COLS ROWS COUNT]")?);
+    let number = |i: usize, default: usize| match args.get(i) {
+        Some(text) => text.parse::<usize>().ok().filter(|n| (1..=400).contains(n)).ok_or(format!("bad number `{text}`")),
+        None => Ok(default),
+    };
+    let (cols, rows, count) = (number(1, 40)?, number(2, 20)?, number(3, 48)?);
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut apple = Apple::default();
+    for frame in 0..count {
+        // A cell of a label's text: a line of a monospace font is 1.32 em
+        // high in Pango and a character 0.6 em wide.
+        apple.render(cols, rows, 2.2, TAU * frame as f32 / count as f32, (0.0, 0.0), false);
+        let mut grid = vec![None; cols * rows];
+        for cell in &apple.cells {
+            let key = apple_color(cell.material, cell.shade) >> 8;
+            grid[usize::from(cell.row) * cols + usize::from(cell.col)] = Some((RAMP[cell.level as usize] as char, key));
+        }
+        // Word joiners at both ends: hyprlock trims the spaces there.
+        let mut text = String::from("\u{2060}");
+        for row in grid.chunks(cols) {
+            let mut open = None;
+            for cell in row {
+                let color = cell.map(|(_, color)| color);
+                if color != open {
+                    if open.is_some() {
+                        text.push_str("</span>");
+                    }
+                    if let Some(color) = color {
+                        text.push_str(&format!("<span foreground=\"#{color:06x}\">"));
+                    }
+                    open = color;
+                }
+                text.push(cell.map_or(' ', |(c, _)| c));
+            }
+            if open.is_some() {
+                text.push_str("</span>");
+            }
+            text.push('\n');
+        }
+        text.pop();
+        text.push('\u{2060}');
+        let path = dir.join(format!("{frame:02}.txt"));
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// Has the shell look again at whether the scene should run: game mode has
 /// just been turned on or off.
 pub fn refresh(shell: &Shell) {

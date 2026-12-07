@@ -34,6 +34,14 @@ fn main() -> ExitCode {
         Some("msg") => msg::client(&args[1..]),
         // The shell starts this one itself (features/scene).
         Some("scene-host") => app::run_scene(args.get(1).map_or("", String::as_str)),
+        // For a style's own files: the apple as frames of text (see `frames`).
+        Some("scene-frames") => match features::scene::frames(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("yamato: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("google-login") => features::agenda::google_login(),
         Some("-h" | "--help" | "help") => {
             print!("{HELP}");

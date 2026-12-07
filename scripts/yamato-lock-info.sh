@@ -10,6 +10,8 @@
 #   yamato-lock-info cava-run        keeps that frame fresh until killed
 #   yamato-lock-info type [FILE]     a typewriter line: types a note, holds, erases it
 #                                    (the notes of FILE, one a line, when given)
+#   yamato-lock-info frames DIR [MS] a picture of characters that moves: the *.txt of
+#                                    DIR in turn, MS each (yamato scene-frames makes them)
 set -u
 LC_ALL=C.UTF-8
 
@@ -186,8 +188,15 @@ type)
     # ends: hyprlock trims plain spaces, and the blinking cursor is one.
     printf '\342\201\240%s%s\342\201\240' "${n:0:k}" "$cur"
     ;;
+frames)
+    # A picture of characters that moves: the files of DIR in turn, MS each.
+    files=("${2:?}"/*.txt)
+    [[ -r ${files[0]} ]] || exit 0
+    t=${EPOCHREALTIME/[.,]/}
+    cat "${files[$((t / 1000 / ${3:-120} % ${#files[@]}))]}"
+    ;;
 *)
-    sed -n '2,12p' "$0" >&2
+    sed -n '2,14p' "$0" >&2
     exit 2
     ;;
 esac

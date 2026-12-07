@@ -1,0 +1,20 @@
+⁠                                        
+                                        
+                 <span foreground="#ae7844">+</span><span foreground="#7b522c">!</span><span foreground="#5fb34a">++</span>                   
+               <span foreground="#4f9c3f">ix</span><span foreground="#9d6b3c">OO</span><span foreground="#5fb34a">O</span><span foreground="#f81119">o++;</span>                
+           <span foreground="#ff6462">*+</span><span foreground="#f81119">xXOOOOaa</span><span foreground="#de0e16">aaxxxx*!:</span>          
+        <span foreground="#ff6462">;xX</span><span foreground="#f81119">XXOOOOOa</span><span foreground="#de0e16">aaxxxxo</span><span foreground="#c40a14">oo**+:</span>        
+       <span foreground="#f81119">xOOOOOO</span><span foreground="#ff6462">X</span><span foreground="#ffd1c2">%</span><span foreground="#ff6462">#</span><span foreground="#f81119">Oa</span><span foreground="#de0e16">axxo</span><span foreground="#c40a14">oooo***</span><span foreground="#aa0712">++</span><span foreground="#c40a14">+</span>       
+      <span foreground="#f81119">OOOOOOOO</span><span foreground="#ff6462">#</span><span foreground="#ffd1c2">@@</span><span foreground="#f81119">O</span><span foreground="#de0e16">axo</span><span foreground="#c40a14">o*******</span><span foreground="#aa0712">++ii</span><span foreground="#de0e16">i</span>      
+     <span foreground="#f81119">+aa</span><span foreground="#de0e16">aaaaa</span><span foreground="#f81119">aaOO</span><span foreground="#de0e16">xx</span><span foreground="#c40a14">o**+</span><span foreground="#aa0712">++</span><span foreground="#c40a14">+++</span><span foreground="#aa0712">++i</span><span foreground="#90030f">!!</span><span foreground="#aa0712">;</span>      
+     <span foreground="#f81119">a</span><span foreground="#de0e16">aaxxxxxxxxxo</span><span foreground="#c40a14">o**</span><span foreground="#aa0712">+iii++++ii</span><span foreground="#90030f">;!</span><span foreground="#aa0712">;</span>      
+     <span foreground="#de0e16">*xxxo</span><span foreground="#c40a14">ooo</span><span foreground="#de0e16">ooo</span><span foreground="#c40a14">oo**</span><span foreground="#aa0712">+i!</span><span foreground="#90030f">!</span><span foreground="#aa0712">!iiiii</span><span foreground="#90030f">!;</span><span foreground="#aa0712">!</span><span foreground="#c40a14">:</span>      
+     <span foreground="#de0e16">:o</span><span foreground="#c40a14">ooo********</span><span foreground="#aa0712">+i!</span><span foreground="#90030f">;;;;!</span><span foreground="#aa0712">iii</span><span foreground="#90030f">!;!</span><span foreground="#c40a14">+</span>       
+      <span foreground="#c40a14">:****</span><span foreground="#aa0712">++ii+++i</span><span foreground="#90030f">!;;;;;!</span><span foreground="#aa0712">i!</span><span foreground="#90030f">;;!</span><span foreground="#c40a14">*</span><span foreground="#de0e16">:</span>       
+       <span foreground="#c40a14">,</span><span foreground="#aa0712">i+++ii</span><span foreground="#90030f">!!</span><span foreground="#aa0712">i</span><span foreground="#90030f">!!;;!</span><span foreground="#aa0712">i</span><span foreground="#90030f">;!</span><span foreground="#aa0712">i</span><span foreground="#90030f">!;!!</span><span foreground="#aa0712">!</span><span foreground="#c40a14">:</span>        
+         <span foreground="#aa0712">,:i!!</span><span foreground="#90030f">!!;;</span><span foreground="#aa0712">!</span><span foreground="#90030f">!!</span><span foreground="#c40a14">**</span><span foreground="#aa0712">+i!</span><span foreground="#90030f">;;</span><span foreground="#aa0712">i;</span>          
+             <span foreground="#aa0712">,</span><span foreground="#90030f">,,,!!!</span><span foreground="#aa0712">!</span><span foreground="#c40a14">;</span><span foreground="#aa0712">:</span><span foreground="#90030f">:,,</span><span foreground="#aa0712">:</span>             
+                                        
+                                        
+                                        
+                                        ⁠

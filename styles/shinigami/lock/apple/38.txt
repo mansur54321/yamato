@@ -1,0 +1,20 @@
+⁠                                        
+                                        
+                  <span foreground="#1f571d">:,</span>                    
+                <span foreground="#f81119">;</span><span foreground="#de0e16">i</span><span foreground="#c40a14">+</span><span foreground="#1f571d">!!!!:</span>                
+          <span foreground="#ff6462">;+x</span><span foreground="#f81119">O</span><span foreground="#de0e16">axo</span><span foreground="#c40a14">oo*</span><span foreground="#2f6e28">+</span><span foreground="#6a4524">!</span><span foreground="#c40a14">*oo</span><span foreground="#de0e16">o*ii</span>           
+        <span foreground="#ff6462">;xX</span><span foreground="#f81119">XOOOOa</span><span foreground="#de0e16">axxxxxxoooooo+:</span>        
+       <span foreground="#ff6462">+</span><span foreground="#f81119">XOOOOX</span><span foreground="#ff6462">XXX</span><span foreground="#f81119">OOa</span><span foreground="#de0e16">aaxxxo</span><span foreground="#c40a14">o***++i</span>       
+      <span foreground="#f81119">;OOOOO</span><span foreground="#ff6462">X</span><span foreground="#ffd1c2">@@@@@</span><span foreground="#ff6462">#</span><span foreground="#f81119">O</span><span foreground="#de0e16">axxx</span><span foreground="#c40a14">oo**</span><span foreground="#aa0712">++iii!</span>      
+      <span foreground="#f81119">+aaaaaaOOO</span><span foreground="#ff6462">X</span><span foreground="#f81119">OO</span><span foreground="#de0e16">axxo</span><span foreground="#c40a14">o**</span><span foreground="#aa0712">++i!</span><span foreground="#90030f">!!;</span><span foreground="#aa0712">!</span><span foreground="#c40a14">;</span>     
+      <span foreground="#f81119">a</span><span foreground="#de0e16">aaaxxxxxxxxxxo</span><span foreground="#c40a14">oo**</span><span foreground="#aa0712">+i!</span><span foreground="#90030f">!;;;;!</span><span foreground="#c40a14">*</span>     
+      <span foreground="#de0e16">ixxxoo</span><span foreground="#c40a14">oooooooooo**</span><span foreground="#aa0712">+i</span><span foreground="#90030f">!;;;;;;!</span><span foreground="#c40a14">i</span>     
+      <span foreground="#de0e16">:</span><span foreground="#c40a14">ooo************</span><span foreground="#aa0712">++i</span><span foreground="#90030f">!;;;;;;!</span><span foreground="#aa0712">i</span><span foreground="#c40a14">:</span>     
+       <span foreground="#c40a14">+*+</span><span foreground="#aa0712">++iii+++++++i</span><span foreground="#90030f">!;;;;!!!!</span><span foreground="#aa0712">!</span><span foreground="#c40a14">+</span>      
+        <span foreground="#c40a14">;</span><span foreground="#aa0712">i!</span><span foreground="#90030f">!!;;!</span><span foreground="#aa0712">!iiii</span><span foreground="#90030f">!;;;;!</span><span foreground="#aa0712">ii</span><span foreground="#90030f">!!</span><span foreground="#aa0712">i,</span>       
+         <span foreground="#aa0712">,</span><span foreground="#90030f">:;;;;!!!!!;;;;!</span><span foreground="#aa0712">ii!</span><span foreground="#90030f">!</span><span foreground="#aa0712">!,</span>         
+            <span foreground="#c40a14">,</span><span foreground="#90030f">::</span><span foreground="#aa0712">::</span><span foreground="#90030f">:</span><span foreground="#aa0712">:</span><span foreground="#90030f">;!!;</span><span foreground="#aa0712">:</span><span foreground="#90030f">,:</span><span foreground="#aa0712">;</span>             
+                                        
+                                        
+                                        
+                                        ⁠
