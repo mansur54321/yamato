@@ -51,7 +51,7 @@ pub fn init(shell: &Shell) {
             Some(other) => Err(format!("expected start, stop or status, got `{other}`")),
         }
     });
-    shell.register_command("game", "[on|off|toggle]  game mode: no animations, blur or gaps (Hyprland)", |shell, args| {
+    shell.register_command("game", "[on|off|toggle]  game mode: no animations, blur, gaps or live wallpaper (Hyprland)", |shell, args| {
         let on = match args.first().map(String::as_str) {
             None => return Ok(if game_mode() { "on" } else { "off" }.into()),
             Some("on") => true,
@@ -81,7 +81,10 @@ pub(crate) fn set_game_mode(shell: &Shell, on: bool) -> Result<(), String> {
         (true, false) => format!("[[BATCH]]{GAME_ON}"),
         (false, _) => "reload".to_owned(),
     };
-    hypr::request(&cmd).map(|_| ()).map_err(|e| e.to_string())
+    hypr::request(&cmd).map_err(|e| e.to_string())?;
+    // The style's live wallpaper stops for the game and comes back after it.
+    super::scene::refresh(shell);
+    Ok(())
 }
 
 /// A square toggle: glyph over a two-line caption.

@@ -1,19 +1,24 @@
 //! Scene: a live wallpaper for styles whose meta.toml has a `[scene]`. Its slides
 //! are clips, parts of a clip and pictures of the style; a clip plays once
-//! through, a picture stays for a while, and each gives way to the next through
-//! a burst of glitch (the colour channels slide apart, bands tear sideways, a
-//! cross of light flashes). Slides that are parts of one clip share its player:
-//! the clip runs on under the glitch. A slide can be shown in characters
+//! through, a picture stays for a while. An apple of characters (apple.rs)
+//! turns over each, where the slide wants it, and leans towards the pointer; it
+//! is what leads from one slide to the next: the slide goes dark through a burst
+//! of glitch (the colour channels slide apart, bands tear sideways), the apple
+//! alone is tossed across the dark to its place over the next, and that comes
+//! out of the dark around it under a cross of light. A slide can also come
+//! `through` the apple, which grows over the whole screen. Slides that are
+//! parts of one clip share its player, and the clip waits in the dark, so none
+//! of it is lost. A slide can be shown in characters
 //! instead of pixels (`ascii`; a clip frame by frame), or start in pixels and be
-//! rewritten into characters by a line sweeping across (`sweep`). In the middle
-//! an apple of characters turns (apple.rs) and leans towards the pointer, and
-//! black feathers drift down. All of it sits on the Bottom layer, over the
+//! rewritten into characters by a line sweeping across (`sweep`). Black
+//! feathers drift down. All of it sits on the Bottom layer, over the
 //! wallpaper and under every window, and takes no input.
 //! It runs in a process of its own that the shell keeps (see `Keeper`). Under
 //! ordinary windows it goes on (a terminal may be see-through); under a
 //! fullscreen one its scene stands still, and when every desktop is under one
 //! for a while the process is stopped and the style's own wallpaper is what is
-//! left. A clip that cannot be played leaves the slide clear, with that
+//! left; so it is for as long as game mode is on (features/quick). A clip
+//! that cannot be played leaves the slide clear, with that
 //! wallpaper under the apple.
 //! `yamato msg scene [next|prev|N|hold|on|off|toggle]` drives it by hand.
 
@@ -22,7 +27,7 @@ mod glyphs;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -37,8 +42,13 @@ use crate::app::Shell;
 use crate::niri::{Backend, Niri};
 use crate::style;
 
-/// Seconds a change of slides takes; the new slide appears in the middle of it.
-const CHANGE: f32 = 1.2;
+/// Seconds a change of slides takes: the old slide goes dark, the apple alone
+/// crosses the dark, the new slide comes out of it.
+const CHANGE: f32 = 2.0;
+/// Seconds a slide takes to go dark, and to come out of the dark.
+const DARK: f32 = 0.4;
+/// The red of the apple's skin, for a slide seen through it.
+const RED: (f32, f32, f32) = (0.78, 0.03, 0.08);
 /// Seconds a slide of characters takes to write itself out.
 const REVEAL: f32 = 1.3;
 /// Seconds the line takes to cross a `sweep` slide, and where in the slide's
@@ -53,6 +63,22 @@ const APPLE_HZ: f32 = 15.0;
 /// The apple's grid, as a part of the screen's height (and no wider than this
 /// part of its width).
 const APPLE_SIZE: (f32, f32) = (0.52, 0.34);
+
+/// The apple at a moment: its middle, the width of its grid on screen, how far
+/// it has rolled (degrees), and the grid it is drawn in where it comes to rest.
+#[derive(Clone, Copy)]
+struct Pose {
+    x: f32,
+    y: f32,
+    size: f32,
+    roll: f32,
+    grid: (usize, usize),
+}
+
+fn smooth(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 pub enum Media {
     None,
@@ -188,6 +214,10 @@ mod imp {
         /// Ticks since the clip gave a frame. While frames come the scene is
         /// drawn with each, at the clip's own even pace, and not by the timer.
         pub quiet: Cell<u8>,
+        /// When the scene last moved: the apple's flight is drawn finer than that.
+        pub stepped: Cell<Option<Instant>>,
+        /// Draws the flight at the screen's own pace.
+        pub flight: RefCell<Option<gtk::TickCallbackId>>,
         /// Seconds since the first slide was ready: the scene fades in over the
         /// style's wallpaper.
         pub age: Cell<f32>,
@@ -284,19 +314,41 @@ mod imp {
                     snapshot.translate(&graphene::Point::new(-dx, 0.0));
                     snapshot.pop();
                 }
-                // The cross of light, for the moment the slides change.
+                // The cross of light, for the moment the new slide comes into
+                // sight: out of the apple, where it lands.
                 let change = self.change.get();
-                if change >= 0.0 {
-                    let k = (1.0 - (change / CHANGE - 0.5).abs() / 0.2).max(0.0).powi(2);
-                    let (across, down) = (h * 0.26 * k, h * 0.2 * k);
+                let (prev, cur) = (self.prev.get(), self.cur.get());
+                if change >= 0.0 && !obj.through(prev, cur) {
+                    let show = obj.unseen(prev, cur).1;
+                    let k = (1.0 - (change - show).abs() / 0.25).max(0.0).powi(2);
+                    let (across, down) = (h * 0.3 * k, h * 0.24 * k);
                     if across > 0.5 {
-                        for (dx, color) in [
-                            (-6.0, gdk::RGBA::new(1.0, 0.1, 0.15, 0.8 * k)),
-                            (6.0, gdk::RGBA::new(0.1, 0.9, 1.0, 0.8 * k)),
-                            (0.0, gdk::RGBA::new(1.0, 1.0, 1.0, k.sqrt())),
-                        ] {
-                            snapshot.append_color(&color, &graphene::Rect::new(0.0, (h - across) / 2.0 + dx, w, across));
-                            snapshot.append_color(&color, &graphene::Rect::new((w - down) / 2.0 + dx, 0.0, down, h));
+                        let landed = obj.mono().and_then(|mono| obj.rest(cur, &mono, w, h));
+                        let (cx, cy) = landed.map_or((w / 2.0, h / 2.0), |at| (at.x, at.y));
+                        for (dx, (r, g, b), a) in
+                            [(-6.0, (1.0, 0.1, 0.15), 0.8 * k), (6.0, (0.1, 0.9, 1.0), 0.8 * k), (0.0, (1.0, 1.0, 1.0), k.sqrt())]
+                        {
+                            // Bright along the middle, fading to both sides.
+                            let beam = [
+                                gsk::ColorStop::new(0.0, gdk::RGBA::new(r, g, b, 0.0)),
+                                gsk::ColorStop::new(0.36, gdk::RGBA::new(r, g, b, 0.3 * a)),
+                                gsk::ColorStop::new(0.5, gdk::RGBA::new(r, g, b, a)),
+                                gsk::ColorStop::new(0.64, gdk::RGBA::new(r, g, b, 0.3 * a)),
+                                gsk::ColorStop::new(1.0, gdk::RGBA::new(r, g, b, 0.0)),
+                            ];
+                            let (top, left) = (cy - across / 2.0 + dx, cx - down / 2.0 + dx);
+                            snapshot.append_linear_gradient(
+                                &graphene::Rect::new(0.0, top, w, across),
+                                &graphene::Point::new(0.0, top),
+                                &graphene::Point::new(0.0, top + across),
+                                &beam,
+                            );
+                            snapshot.append_linear_gradient(
+                                &graphene::Rect::new(left, 0.0, down, h),
+                                &graphene::Point::new(left, 0.0),
+                                &graphene::Point::new(left + down, 0.0),
+                                &beam,
+                            );
                         }
                     }
                 }
@@ -350,7 +402,13 @@ impl Scene {
         let mut glitch = 0.0f32;
         let change = imp.change.get();
         if change >= 0.0 {
-            glitch = (1.0 - (2.0 * change / CHANGE - 1.0).abs()).max(0.0).powf(0.7);
+            // Strongest as the slide goes out of sight and as the next comes
+            // into it; the apple crosses the dark clean.
+            let (prev, cur) = (imp.prev.get(), imp.cur.get());
+            let (hide, show) = self.unseen(prev, cur);
+            let out = if self.through(prev, cur) { 0.0 } else { 1.0 - ((change - hide) / hide).abs() };
+            let back = 1.0 - ((change - show) / (CHANGE - show).min(DARK)).abs();
+            glitch = out.max(back).max(0.0).powf(0.7);
         }
         let (start, length, strength) = imp.burst.get();
         let at = imp.time.get() - start;
@@ -491,9 +549,186 @@ impl Scene {
         let imp = self.imp();
         imp.prev.set(imp.cur.replace(idx));
         imp.change.set(0.0);
-        imp.shown.set(-CHANGE / 2.0);
+        // Its time starts when it comes into sight.
+        imp.shown.set(-self.unseen(imp.prev.get(), idx).1);
         imp.live.take();
         imp.live_nodes.take();
+        self.fly();
+    }
+
+    fn has_apple(&self, idx: usize) -> bool {
+        let spec = self.imp().spec.borrow();
+        spec.slides.get(idx).is_some_and(|slide| slide.apple.unwrap_or(spec.apple))
+    }
+
+    /// Whether slide `cur` comes after `prev` through the apple.
+    fn through(&self, prev: usize, cur: usize) -> bool {
+        self.has_apple(prev) && self.imp().spec.borrow().slides.get(cur).is_some_and(|slide| slide.through)
+    }
+
+    /// The part of the change from `prev` to `cur`, seconds into it, through
+    /// which no slide is seen: the dark with the apple alone in it, or the
+    /// apple itself over the whole screen.
+    fn unseen(&self, prev: usize, cur: usize) -> (f32, f32) {
+        if self.through(prev, cur) { (CHANGE * 0.45, CHANGE * 0.55) } else { (DARK, CHANGE - DARK) }
+    }
+
+    /// Seconds into the change now, counted on from the last step; negative
+    /// when none runs.
+    fn change_now(&self) -> f32 {
+        let imp = self.imp();
+        let change = imp.change.get();
+        if change < 0.0 {
+            return change;
+        }
+        let since = imp.stepped.get().map_or(0.0, |at| at.elapsed().as_secs_f32().min(2.0 / FPS as f32));
+        (change + since).min(CHANGE)
+    }
+
+    /// How dark the slide is, 0…1: it goes dark as a change begins and comes
+    /// out of the dark as it ends. Not at all when the change is through the apple.
+    fn dark(&self, change: f32) -> f32 {
+        let imp = self.imp();
+        if change < 0.0 || self.through(imp.prev.get(), imp.cur.get()) {
+            return 0.0;
+        }
+        smooth(change / DARK).min(smooth((CHANGE - change) / DARK))
+    }
+
+    /// How much the apple shines by itself, 0…1. Over a slide it is characters
+    /// on black; alone in the dark, and as it grows over the screen, its body
+    /// is red and its glow wide.
+    fn lit(&self, change: f32) -> f32 {
+        let imp = self.imp();
+        let (prev, cur) = (imp.prev.get(), imp.cur.get());
+        if change >= 0.0 && self.through(prev, cur) {
+            let (hide, show) = self.unseen(prev, cur);
+            return if change < show { smooth(change / hide) } else { 0.0 };
+        }
+        self.dark(change)
+    }
+
+    /// When the change is through the apple: its red over everything, 0…1, and
+    /// how much the slide under it is tinted by it.
+    fn red(&self, change: f32) -> (f32, f32) {
+        let imp = self.imp();
+        let (prev, cur) = (imp.prev.get(), imp.cur.get());
+        if change < 0.0 || !self.through(prev, cur) {
+            return (0.0, 0.0);
+        }
+        let (hide, show) = self.unseen(prev, cur);
+        if change < hide {
+            (smooth((change / hide - 0.72) / 0.28), 0.0)
+        } else if change < show {
+            (1.0, 1.0)
+        } else {
+            let q = (change - show) / (CHANGE - show);
+            (1.0 - smooth(q / 0.3), 1.0 - smooth(q))
+        }
+    }
+
+    /// Where the apple rests over slide `idx`, on the screen's grid of
+    /// characters; None when the slide has no apple.
+    fn rest(&self, idx: usize, mono: &Mono, w: f32, h: f32) -> Option<Pose> {
+        let spec = self.imp().spec.borrow();
+        let slide = spec.slides.get(idx).filter(|slide| slide.apple.unwrap_or(spec.apple))?;
+        let size = (h * APPLE_SIZE.0).min(w * APPLE_SIZE.1) * slide.apple_size;
+        let (cols, rows) = ((size / mono.cw) as usize, (size / mono.ch) as usize);
+        let (gw, gh) = (cols as f32 * mono.cw, rows as f32 * mono.ch);
+        let x = ((w * slide.apple_at[0] - gw / 2.0) / mono.cw).round() * mono.cw;
+        let y = ((h * slide.apple_at[1] - gh / 2.0) / mono.ch).round() * mono.ch;
+        Some(Pose { x: x + gw / 2.0, y: y + gh / 2.0, size: gw, roll: 0.0, grid: (cols, rows) })
+    }
+
+    /// Where the apple is `change` seconds into a change (or at rest, when
+    /// that is negative); None when it is not on screen.
+    fn pose(&self, mono: &Mono, change: f32, w: f32, h: f32) -> Option<Pose> {
+        let imp = self.imp();
+        let (prev, cur) = (imp.prev.get(), imp.cur.get());
+        if change < 0.0 {
+            return self.rest(cur, mono, w, h);
+        }
+        let (from, to) = (self.rest(prev, mono, w, h), self.rest(cur, mono, w, h));
+        // Dropped in from above the screen: it slows into its place, still rolling.
+        let dropped = |to: Pose, p: f32| {
+            let q = 1.0 - (1.0 - p).powi(3);
+            Pose { y: -to.size + (to.y + to.size) * q, roll: -300.0 * (1.0 - q), ..to }
+        };
+        if self.through(prev, cur) {
+            let (hide, show) = self.unseen(prev, cur);
+            if change >= show {
+                return to.map(|to| dropped(to, smooth((change - show) / (CHANGE - show))));
+            }
+            // It comes at the viewer until nothing but it is left.
+            let from = from?;
+            let q = (change / hide).min(1.0);
+            let cover = 1.7 * (w * w + h * h).sqrt();
+            return Some(Pose {
+                x: from.x + (w / 2.0 - from.x) * smooth(q),
+                y: from.y + (h / 2.0 - from.y) * smooth(q),
+                size: from.size * (cover / from.size).powf(q * q * q),
+                ..from
+            });
+        }
+        // It sets off as the slide goes dark and lands as the next comes out.
+        let p = smooth((change - DARK * 0.6) / (CHANGE - DARK * 1.2));
+        match (from, to) {
+            (Some(a), Some(b)) => {
+                let far = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+                Some(Pose {
+                    x: a.x + (b.x - a.x) * p,
+                    // Tossed: the further it has to go, the higher.
+                    y: a.y + (b.y - a.y) * p - (0.05 * h + 0.25 * far).min(0.22 * h) * (PI * p).sin(),
+                    size: a.size + (b.size - a.size) * p,
+                    roll: (if b.x < a.x { -360.0 } else { 360.0 }) * p % 360.0,
+                    grid: b.grid,
+                })
+            }
+            // It falls away, faster and faster.
+            (Some(a), None) => (p < 1.0).then_some(Pose { y: a.y + (h + a.size - a.y) * p * p, roll: 240.0 * p, ..a }),
+            (None, Some(b)) => Some(dropped(b, p)),
+            (None, None) => None,
+        }
+    }
+
+    /// The clip that should be running now: the old slide's until it is out of
+    /// sight, none while no slide is seen, the new slide's after.
+    fn running(&self) -> Option<gtk::MediaFile> {
+        let imp = self.imp();
+        let (prev, cur, change) = (imp.prev.get(), imp.cur.get(), imp.change.get());
+        if change < 0.0 {
+            return self.clip(cur);
+        }
+        let (hide, show) = self.unseen(prev, cur);
+        if change < hide {
+            self.clip(prev)
+        } else if change < show {
+            None
+        } else {
+            self.clip(cur)
+        }
+    }
+
+    /// While only the apple is seen, it is drawn at the screen's own pace: it
+    /// is all that moves, and alone it is cheap to draw.
+    fn fly(&self) {
+        let imp = self.imp();
+        if imp.change.get() < 0.0 || imp.tick.borrow().is_none() || imp.flight.borrow().is_some() {
+            return;
+        }
+        let id = self.add_tick_callback(|scene, _| {
+            let imp = scene.imp();
+            let change = imp.change.get();
+            if change < 0.0 || imp.tick.borrow().is_none() {
+                imp.flight.take();
+                return glib::ControlFlow::Break;
+            }
+            if scene.dark(change) >= 1.0 || scene.through(imp.prev.get(), imp.cur.get()) {
+                scene.queue_draw();
+            }
+            glib::ControlFlow::Continue
+        });
+        imp.flight.replace(Some(id));
     }
 
     /// Moves or stands still: the timer runs and the clip plays unless a
@@ -523,8 +758,15 @@ impl Scene {
             });
             imp.tick.replace(Some(id));
         }
-        if let Some(media) = self.clip(imp.cur.get()) {
-            if active { media.play() } else { media.pause() }
+        if active {
+            if let Some(media) = self.running() {
+                media.play();
+            }
+            self.fly();
+        } else {
+            for media in imp.players.borrow().values() {
+                media.pause();
+            }
         }
     }
 
@@ -541,6 +783,7 @@ impl Scene {
         let spec = imp.spec.borrow().clone();
         let t = imp.time.get() + dt;
         imp.time.set(t);
+        imp.stepped.set(Some(Instant::now()));
         let ((x, y), (ax, ay)) = (imp.look.get(), imp.aim.get());
         let k = 1.0 - (-dt * 4.0).exp();
         imp.look.set((x + (ax - x) * k, y + (ay - y) * k));
@@ -555,19 +798,30 @@ impl Scene {
         }
         let change = imp.change.get();
         if change >= 0.0 {
-            // The new slide comes on screen in the middle: its clip starts there,
-            // unless it is the old slide's clip arriving at this very place.
-            if change < CHANGE / 2.0
-                && change + dt >= CHANGE / 2.0
-                && let Some(media) = self.clip(imp.cur.get())
+            let (prev, cur) = (imp.prev.get(), imp.cur.get());
+            let (hide, show) = self.unseen(prev, cur);
+            let passes = |at: f32| change < at && change + dt >= at;
+            // Nothing of a clip is lost while no slide is seen: it waits there.
+            if passes(hide)
+                && let Some(media) = self.clip(prev)
             {
-                let from = spec.slides.get(imp.cur.get()).map_or(0.0, |slide| slide.from);
+                media.pause();
+            }
+            // The new slide's clip is put where the slide starts, unless it is
+            // the old slide's clip and has arrived at this very place.
+            if passes(CHANGE / 2.0)
+                && let Some(media) = self.clip(cur)
+            {
+                let from = spec.slides.get(cur).map_or(0.0, |slide| slide.from);
                 if media.is_ended() || (media.timestamp() as f32 / 1e6 - from).abs() > 0.3 {
                     media.seek((f64::from(from) * 1e6) as i64);
                 }
-                if imp.tick.borrow().is_some() {
-                    media.play();
-                }
+            }
+            if passes(show)
+                && imp.tick.borrow().is_some()
+                && let Some(media) = self.clip(cur)
+            {
+                media.play();
             }
             if change + dt < CHANGE {
                 imp.change.set(change + dt);
@@ -609,8 +863,9 @@ impl Scene {
                     if at > length * 0.5 {
                         self.load((cur + 1) % n);
                     }
-                    // The old slide is seen through the first half of the change.
-                    if ended || at >= length - CHANGE / 2.0 {
+                    // The old slide is seen, and its clip runs, until it has
+                    // gone out of sight.
+                    if ended || at >= length - self.unseen(cur, (cur + 1) % n).0 {
                         imp.want.set(Some((cur + 1) % n));
                     }
                 }
@@ -649,19 +904,28 @@ impl Scene {
             imp.next_burst.set(t + 14.0 + glib::random_double() as f32 * 30.0);
         }
         let glitch = self.glitch();
-        // The apple turns once in about eleven seconds, faster through a glitch.
-        imp.yaw.set((imp.yaw.get() + dt * (0.55 + 6.0 * glitch)) % TAU);
+        // The apple turns once in about eleven seconds, faster through a glitch
+        // and in flight.
+        let change = imp.change.get();
+        let flight = if change >= 0.0 { (PI * change / CHANGE).sin() } else { 0.0 };
+        imp.yaw.set((imp.yaw.get() + dt * (0.55 + 6.0 * glitch + 3.5 * flight)) % TAU);
         let Some(mono) = self.mono() else { return };
         let visible = self.visible_slide();
         let Some(slide) = spec.slides.get(visible) else { return };
-        if slide.apple.unwrap_or(spec.apple) && t >= imp.apple_due.get() {
+        // The apple is drawn as it will rest: over the new slide from the start
+        // of a change, unless it only leaves the old one or grows out of it.
+        let (prev, cur) = (imp.prev.get(), imp.cur.get());
+        let leaves = !self.has_apple(cur) || (self.through(prev, cur) && visible == prev);
+        let whose = if change >= 0.0 && leaves { prev } else { cur };
+        if t >= imp.apple_due.get()
+            && let Some(rest) = self.rest(whose, &mono, w, h)
+        {
             imp.apple_due.set(t + 1.0 / APPLE_HZ);
-            let size = (h * APPLE_SIZE.0).min(w * APPLE_SIZE.1);
-            let (cols, rows) = ((size / mono.cw) as usize, (size / mono.ch) as usize);
             let (lx, ly) = imp.look.get();
             // A slight lean: more, and the stem hides behind the apple's top.
             let lean = (lx.clamp(-1.0, 1.0) * 0.35, ly.clamp(-1.0, 1.0) * 0.12);
-            imp.apple.borrow_mut().render(cols, rows, mono.ch / mono.cw, imp.yaw.get(), lean, slide.bitten);
+            let bitten = spec.slides.get(whose).is_some_and(|slide| slide.bitten);
+            imp.apple.borrow_mut().render(rest.grid.0, rest.grid.1, mono.ch / mono.cw, imp.yaw.get(), lean, bitten);
         }
         // A clip in characters: its frame is drawn small and read back, as often
         // as the apple turns.
@@ -720,7 +984,8 @@ impl Scene {
         Some(glyphs::picture(&frame, gw * 4, 4, true, cols, rows, 3))
     }
 
-    /// Everything of slide `idx`, opaque: the slide, the feathers and the apple.
+    /// Everything of slide `idx`, opaque: the slide and the feathers, the dark
+    /// over them through a change, and the apple.
     fn draw(&self, snapshot: &gtk::Snapshot, idx: usize, w: f32, h: f32) {
         let imp = self.imp();
         let spec = imp.spec.borrow().clone();
@@ -737,15 +1002,24 @@ impl Scene {
         };
         let part = if mono.is_some() && !empty { self.characters(idx) } else { 0.0 };
         let edge = part * w;
-        if !empty {
-            snapshot.append_color(&gdk::RGBA::BLACK, &graphene::Rect::new(-200.0, 0.0, w + 400.0, h));
+        let change = self.change_now();
+        let (dark, (red, tint)) = (self.dark(change), self.red(change));
+        let all = graphene::Rect::new(-200.0, 0.0, w + 400.0, h);
+        // In the dark, and under the apple's red, there is no slide to draw.
+        let seen = dark < 1.0 && red < 1.0;
+        if seen && tint > 0.0 {
+            snapshot.push_blend(gsk::BlendMode::Multiply);
         }
-        if part < 1.0 && !empty {
+        if seen && !empty {
+            snapshot.append_color(&gdk::RGBA::BLACK, &all);
+        }
+        if seen && part < 1.0 && !empty {
             snapshot.push_clip(&graphene::Rect::new(edge, 0.0, w - edge, h));
             self.pixels(snapshot, &loaded, slide.focus, w, h);
             snapshot.pop();
         }
         if let Some(mono) = &mono
+            && seen
             && part > 0.0
         {
             snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, edge, h));
@@ -767,13 +1041,27 @@ impl Scene {
                 snapshot.append_color(&gdk::RGBA::WHITE, &graphene::Rect::new(edge - 1.0, 0.0, 2.5, h));
             }
         }
-        if spec.feathers {
+        if spec.feathers && seen {
             self.feathers(snapshot, t, look);
         }
+        if seen && tint > 0.0 {
+            // Seen through the apple: what is white is its red.
+            snapshot.pop();
+            let k = 1.0 - tint;
+            let glass = gdk::RGBA::new(RED.0 + (1.0 - RED.0) * k, RED.1 + (1.0 - RED.1) * k, RED.2 + (1.0 - RED.2) * k, 1.0);
+            snapshot.append_color(&glass, &all);
+            snapshot.pop();
+        }
+        if dark > 0.0 {
+            snapshot.append_color(&gdk::RGBA::new(0.0, 0.0, 0.0, dark), &all);
+        }
         if let Some(mono) = &mono
-            && slide.apple.unwrap_or(spec.apple)
+            && let Some(pose) = self.pose(mono, change, w, h)
         {
-            self.apple(snapshot, mono, w, h, t, look);
+            self.apple(snapshot, mono, &pose, self.lit(change), t, look);
+        }
+        if red > 0.0 {
+            snapshot.append_color(&gdk::RGBA::new(RED.0, RED.1, RED.2, red), &all);
         }
     }
 
@@ -908,22 +1196,19 @@ impl Scene {
         }
     }
 
-    /// The apple in the middle: a red glow, its shape in black so that nothing
-    /// shows through, and its characters.
-    fn apple(&self, snapshot: &gtk::Snapshot, mono: &Mono, w: f32, h: f32, t: f32, look: (f32, f32)) {
+    /// The apple at `pose`: a red glow, its shape in black so that nothing
+    /// shows through (in red, as far as it is `lit`), and its characters.
+    fn apple(&self, snapshot: &gtk::Snapshot, mono: &Mono, pose: &Pose, lit: f32, t: f32, look: (f32, f32)) {
         let apple = self.imp().apple.borrow();
-        if apple.cells.is_empty() {
+        let (cols, rows) = apple.grid;
+        if apple.cells.is_empty() || cols == 0 {
             return;
         }
-        let size = (h * APPLE_SIZE.0).min(w * APPLE_SIZE.1);
-        let (cols, rows) = ((size / mono.cw) as usize, (size / mono.ch) as usize);
-        // On the screen's grid, then nudged with the pointer: it is nearer than the slide.
-        let x = ((w / mono.cw) as usize).saturating_sub(cols) as f32 / 2.0;
-        let y = ((h / mono.ch) as usize).saturating_sub(rows) as f32 / 2.0;
-        let (x, y) = (x.floor() * mono.cw + look.0 * 9.0, y.floor() * mono.ch + look.1 * 6.0);
-        let center = graphene::Point::new(x + cols as f32 * mono.cw / 2.0, y + rows as f32 * mono.ch / 2.0);
-        let radius = size * 0.62;
-        let pulse = 0.85 + 0.15 * (t * 1.1).sin();
+        let (gw, gh) = (cols as f32 * mono.cw, rows as f32 * mono.ch);
+        // Nudged with the pointer: it is nearer than the slide.
+        let center = graphene::Point::new(pose.x + look.0 * 9.0, pose.y + look.1 * 6.0);
+        let radius = pose.size * (0.62 + 0.2 * lit);
+        let pulse = (0.85 + 0.15 * (t * 1.1).sin()) * (1.0 + 1.6 * lit);
         let glow = [
             gsk::ColorStop::new(0.0, gdk::RGBA::new(0.9, 0.04, 0.08, 0.34 * pulse)),
             gsk::ColorStop::new(0.55, gdk::RGBA::new(0.9, 0.04, 0.08, 0.16 * pulse)),
@@ -932,10 +1217,20 @@ impl Scene {
         let around = graphene::Rect::new(center.x() - radius, center.y() - radius, 2.0 * radius, 2.0 * radius);
         snapshot.append_radial_gradient(&around, &center, radius, radius, 0.0, 1.0, &glow);
         snapshot.save();
-        snapshot.translate(&graphene::Point::new(x, y));
+        snapshot.translate(&center);
+        // At rest it sits on the screen's grid as it was drawn; in flight it
+        // rolls, and is as large as the way between two places asks.
+        if pose.roll.abs() > 0.01 {
+            snapshot.rotate(pose.roll);
+        }
+        let k = pose.size / gw;
+        if (k - 1.0).abs() > 0.001 {
+            snapshot.scale(k, k);
+        }
+        snapshot.translate(&graphene::Point::new(-gw / 2.0, -gh / 2.0));
         let mut batch = Batch::default();
         let mut run: Option<(u16, u16, u16)> = None;
-        let black = gdk::RGBA::new(0.0, 0.0, 0.0, 0.94);
+        let black = gdk::RGBA::new(0.36 * lit, 0.0, 0.04 * lit, 0.94);
         let flush = |run: Option<(u16, u16, u16)>| {
             if let Some((row, from, to)) = run {
                 snapshot.append_color(
@@ -996,6 +1291,8 @@ struct Keeper {
     /// Failures in a row, and when the next start may be tried.
     failures: Cell<u32>,
     retry: Cell<Option<Instant>>,
+    /// Game mode is on: everything is the game's, the wallpaper stands still.
+    game: Cell<bool>,
 }
 
 struct Child {
@@ -1019,7 +1316,10 @@ impl Keeper {
     /// Starts or stops the process to match the style, the windows and `enabled`.
     fn sync(self: &Rc<Self>) {
         let style = self.shell.style().current();
-        let has = self.enabled.get() && self.shell.style().meta().scene.as_ref().is_some_and(|s| !s.slides.is_empty());
+        self.game.set(self.shell.niri().backend() == Backend::Hyprland && super::quick::game_mode());
+        let has = self.enabled.get()
+            && !self.game.get()
+            && self.shell.style().meta().scene.as_ref().is_some_and(|s| !s.slides.is_empty());
         let seen = has && covered(self.shell.niri(), &self.shell.monitors()).contains(&false);
         if seen || !has {
             self.hidden.set(None);
@@ -1121,6 +1421,8 @@ impl Keeper {
                 "off".to_owned()
             } else if self.shell.style().meta().scene.is_none() {
                 "the style has no scene".to_owned()
+            } else if self.game.get() {
+                "off for game mode: the style's wallpaper is what is shown".to_owned()
             } else if self.hidden.get().is_some() {
                 "resting: a fullscreen window hides the desktop".to_owned()
             } else if let Some(at) = self.retry.get() {
@@ -1145,7 +1447,9 @@ pub fn init(shell: &Shell) {
         hidden: Cell::default(),
         failures: Cell::default(),
         retry: Cell::default(),
+        game: Cell::default(),
     });
+    shell.provide(keeper.clone());
     let k = keeper.clone();
     on_windows(shell.niri(), move || k.sync());
     let k = keeper.clone();
@@ -1153,6 +1457,8 @@ pub fn init(shell: &Shell) {
         k.failures.set(0);
         k.retry.set(None);
         k.sync();
+        // The style's hook reloads Hyprland, and that ends game mode.
+        k.later(Duration::from_secs(1));
         glib::ControlFlow::Continue
     });
     let k = keeper.clone();
@@ -1164,6 +1470,14 @@ pub fn init(shell: &Shell) {
         "[next|prev|N|hold|on|off|toggle]  the style's live wallpaper: another slide, stay on this one, or none",
         move |_, args| keeper.command(args),
     );
+}
+
+/// Has the shell look again at whether the scene should run: game mode has
+/// just been turned on or off.
+pub fn refresh(shell: &Shell) {
+    if let Some(keeper) = shell.get::<Keeper>() {
+        keeper.later(Duration::from_millis(300));
+    }
 }
 
 /// The scene's own process: a scene on every monitor for the style `style`,

@@ -1,9 +1,10 @@
 # 死神 Shinigami: the Death Note. Black, the white of its pages and the red of an
 # apple. The wallpaper is alive (features/scene): shots of the anime's first
-# opening follow one another through bursts of glitch, some written in characters
-# as they play, around an apple of characters that turns in the middle and leans
-# towards the pointer; black feathers drift down. The clips are cut by
-# clips/make.sh and are not in the repository.
+# opening follow one another, some written in characters as they play, and an
+# apple of characters leads from each to the next: the shot goes dark through a
+# burst of glitch, the apple alone is tossed across the dark, and the next shot
+# comes out of it around the apple under a cross of light. Black feathers drift
+# down. The clip is cut by clips/make.sh and is not in the repository.
 title = "死神 Shinigami"
 emblem = "死"
 wallpaper = "wallpaper.jpg"
@@ -29,40 +30,59 @@ feathers = true
 # the slides are its parts, beginning where its shots change, so the whole of it
 # passes before anything repeats. `from` and `to` are seconds into the clip;
 # `focus` is what a screen wider than 16:9 keeps of the height.
+# The apple leads from one slide to the next: `apple_at` is where it rests over
+# a slide (parts of the screen across and down) and `apple_size` how large,
+# and between two slides it is tossed across the dark from the one place to
+# the other. Where the opening shows an apple of its own, ours lands on it or
+# leaves the screen to it.
 
-# Eyes in the dark, Ryuk over the city, Light on his throne.
+# Eyes in the dark, Ryuk over the city, Light on his throne. It comes through
+# the apple of the slide before: red to the red of the eye.
 [[scene.slides]]
 video = "clips/opening.mp4"
 to = 4.539
 focus = 0.4
+through = true
+apple_at = [0.82, 0.55]
+apple_size = 0.6
 
 # Light and Ryuk reach for the apple; L and Light on the towers.
 [[scene.slides]]
 video = "clips/opening.mp4"
 from = 4.539
 to = 11.004
+apple_at = [0.13, 0.28]
+apple_size = 0.5
 
-# The title: the cross of light and the logo, rewritten into characters.
+# The title: the cross of light and the logo, rewritten into characters, the
+# apple under it.
 [[scene.slides]]
 video = "clips/opening.mp4"
 from = 11.004
 to = 24.851
 sweep = true
+apple_at = [0.5, 0.82]
+apple_size = 0.45
 
-# The city from above, the apple in a hand.
+# The city from above, the apple in Light's hand, Light inside the apple: the
+# opening's own apples, and ours falls away for them.
 [[scene.slides]]
 video = "clips/opening.mp4"
 from = 24.851
 to = 31.650
 focus = 0.45
+apple = false
 
-# Crows, the towers in ink, the moon: in characters.
+# Crows, the towers in ink, the moon: in characters, and the apple is dropped
+# back in among them.
 [[scene.slides]]
 video = "clips/opening.mp4"
 from = 31.650
 to = 39.032
 ascii = true
 focus = 0.35
+apple_at = [0.25, 0.5]
+apple_size = 0.85
 
 # The task force, L's shadow, the shinigami.
 [[scene.slides]]
@@ -70,14 +90,18 @@ video = "clips/opening.mp4"
 from = 39.032
 to = 48.417
 focus = 0.4
+apple_at = [0.86, 0.74]
+apple_size = 0.45
 
-# The pen, the chessboard, Ryuk in flight: pixels, then characters.
+# The hand on the wall, Ryuk in flight: pixels, then characters.
 [[scene.slides]]
 video = "clips/opening.mp4"
 from = 48.417
 to = 55.466
 sweep = true
 focus = 0.4
+apple_at = [0.2, 0.3]
+apple_size = 0.55
 
 # The corridor, Misa, the bridge: in characters.
 [[scene.slides]]
@@ -85,6 +109,8 @@ video = "clips/opening.mp4"
 from = 55.466
 to = 66.226
 ascii = true
+apple_at = [0.78, 0.4]
+apple_size = 0.7
 
 # The hand in the rain, the wings.
 [[scene.slides]]
@@ -92,10 +118,14 @@ video = "clips/opening.mp4"
 from = 66.226
 to = 75.190
 focus = 0.3
+apple_at = [0.82, 0.32]
+apple_size = 0.5
 
-# The bitten apple and the notebook; the apple in the middle is bitten too.
+# The bitten apple on the desk, and ours, bitten too, lands on it; the notebook.
 [[scene.slides]]
 video = "clips/opening.mp4"
 from = 75.190
 focus = 0.6
 bitten = true
+apple_at = [0.5, 0.47]
+apple_size = 1.25

@@ -54,7 +54,8 @@ struct Point {
 #[derive(Default)]
 pub struct Apple {
     points: Vec<Point>,
-    grid: (usize, usize),
+    /// The cells across and down that `cells` were drawn into.
+    pub grid: (usize, usize),
     depth: Vec<f32>,
     light: Vec<f32>,
     kind: Vec<u8>,

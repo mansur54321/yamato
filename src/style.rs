@@ -110,8 +110,18 @@ pub struct Slide {
     pub focus: f32,
     /// The apple over this slide has a bite out of it.
     pub bitten: bool,
-    /// The scene's `apple`, for this slide alone.
+    /// The scene's `apple`, for this slide alone. Over a slide without it the
+    /// apple is gone: it falls away as the slide comes and is dropped in again
+    /// for the next that has it.
     pub apple: Option<bool>,
+    /// Where the apple rests over this slide, parts of the screen across and
+    /// down, and how large it is next to its usual size. Between two slides it
+    /// flies from the one place to the other, alone in the dark.
+    pub apple_at: [f32; 2],
+    pub apple_size: f32,
+    /// This slide comes through the apple: it grows over the whole screen and
+    /// the slide is seen through its red, which clears.
+    pub through: bool,
 }
 
 impl Default for Slide {
@@ -126,6 +136,9 @@ impl Default for Slide {
             focus: 0.5,
             bitten: false,
             apple: None,
+            apple_at: [0.5, 0.5],
+            apple_size: 1.0,
+            through: false,
         }
     }
 }
@@ -454,6 +467,8 @@ fn resolve_scene(meta: &mut Meta, dir: &Path) {
         // nan and inf are numbers to TOML.
         slide.from = if slide.from.is_finite() { slide.from.max(0.0) } else { 0.0 };
         slide.to = slide.to.filter(|to| to.is_finite());
+        slide.apple_at = slide.apple_at.map(|part| if part.is_finite() { part.clamp(0.0, 1.0) } else { 0.5 });
+        slide.apple_size = if slide.apple_size.is_finite() { slide.apple_size.clamp(0.25, 1.5) } else { 1.0 };
     }
     // A part with no length would give way to the next at once, round and round.
     scene.slides.retain(|slide| {
