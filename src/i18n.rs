@@ -16,7 +16,17 @@ use std::fmt::Display;
 use std::sync::OnceLock;
 
 /// Every translation the binary carries.
-const CATALOGS: &[(&str, &[&str])] = &[("ru", &[include_str!("../po/ru.po")])];
+const CATALOGS: &[(&str, &[&str])] = &[(
+    "ru",
+    &[
+        include_str!("../po/ru.po"),
+        include_str!("../po/parts/net.po"),
+        include_str!("../po/parts/shell.po"),
+        include_str!("../po/parts/side.po"),
+        include_str!("../po/parts/media.po"),
+        include_str!("../po/parts/day.po"),
+    ],
+)];
 
 /// Between a context and its text in a catalog key, as in gettext's `.mo`.
 const CONTEXT: char = '\u{4}';
