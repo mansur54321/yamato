@@ -43,7 +43,7 @@ fn defaults() -> BTreeMap<String, Place> {
         ("fpsLimiter", place(1570.0, 615.0, 280.0, 80.0, false)),
         ("recorder", place(80.0, 80.0, 350.0, 130.0, false)),
         ("resources", place(1500.0, 770.0, 350.0, 200.0, true)),
-        ("volumeMixer", place(80.0, 280.0, 350.0, 600.0, false)),
+        ("volumeMixer", place(80.0, 280.0, 350.0, 380.0, false)),
         ("notes", place(1400.0, 42.0, 460.0, 330.0, true)),
     ]
     .into_iter()
@@ -104,6 +104,27 @@ impl State {
         self.widgets.get(id).copied().unwrap_or_default()
     }
 
+    /// A preset from a wide display can put every restored card in the
+    /// same corner. Adapt only oversized or off-screen cards, in memory.
+    pub fn on_screen(&self, id: &str, width: f64, height: f64) -> Place {
+        let mut p = self.place(id);
+        let outside = |q: Place| q.x + q.width > width || q.y + q.height > height;
+        if !outside(p) && !(p.width > width * 0.55 && self.open.iter().any(|k| outside(self.place(k)))) {
+            return p;
+        }
+        if matches!(id, "recorder" | "resources" | "volumeMixer") {
+            p.width = p.width.min((width * 0.40).max(340.));
+            p.height = p.height.min(match id {
+                "recorder" => 130.,
+                "resources" => 200.,
+                _ => (height - 245.).max(380.),
+            });
+            p.x = if id == "volumeMixer" { width - p.width - 56. } else { 22. };
+            p.y = if id == "resources" { height - p.height - 88. } else { 143. };
+        }
+        p
+    }
+
     pub fn place_mut(&mut self, id: &str) -> &mut Place {
         self.widgets.entry(id.to_owned()).or_default()
     }
@@ -116,6 +137,21 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_cards_leave_the_saved_positions_intact() {
+        let mut state = State::default();
+        state.place_mut("recorder").width = 1038.;
+        state.place_mut("volumeMixer").y = 490.;
+        let large = state.clone();
+        let record = state.on_screen("recorder", 1280., 720.);
+        let mixer = state.on_screen("volumeMixer", 1280., 720.);
+        let graph = state.on_screen("resources", 1280., 720.);
+        assert!(record.x + record.width + 40. < mixer.x);
+        assert!(record.y + record.height + 80. < graph.y);
+        assert_eq!(state.on_screen("recorder", 2560., 1080.), large.place("recorder"));
+        assert_eq!(state, large);
+    }
 
     #[test]
     fn partial_state_keeps_defaults_for_the_rest() {

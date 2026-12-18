@@ -21,8 +21,10 @@ pub struct Notifs {
     empty: gtk::Box,
     scroll: gtk::ScrolledWindow,
     count: gtk::Label,
+    clear: gtk::Button,
     service: Option<Rc<Notifications>>,
     expanded: RefCell<HashSet<String>>,
+    time_labels: RefCell<Vec<(DateTime<Local>, gtk::Label)>>,
     open: Cell<bool>,
     dirty: Cell<bool>,
 }
@@ -52,12 +54,12 @@ impl Notifs {
         let bell = util::icon("notifications_active");
         bell.add_css_class("sbr-empty-icon");
         empty.append(&bell);
-        empty.append(&gtk::Label::new(Some("Nothing")));
+        empty.append(&gtk::Label::new(Some("Нет уведомлений")));
 
         // The footer: silent, a disabled count pill, clear.
-        let silent = footer_button("notifications_paused", "Silent");
+        let silent = footer_button("notifications_paused", "Тишина");
         let count = gtk::Label::builder().css_classes(["sbr-notif-count"]).hexpand(true).build();
-        let clear = footer_button("delete_sweep", "Clear");
+        let clear = footer_button("delete_sweep", "Очистить");
         let footer = gtk::Box::builder().css_classes(["sbr-notif-footer"]).spacing(5).build();
         footer.append(&silent);
         footer.append(&count);
@@ -91,8 +93,10 @@ impl Notifs {
             empty,
             scroll,
             count,
+            clear: clear.clone(),
             service: service.clone(),
             expanded: RefCell::default(),
+            time_labels: RefCell::default(),
             open: Cell::new(false),
             dirty: Cell::new(true),
         });
@@ -114,7 +118,6 @@ impl Notifs {
         } else {
             clear.set_sensitive(false);
         }
-        notifs.render();
         notifs
     }
 
@@ -126,9 +129,12 @@ impl Notifs {
         self.open.set(true);
         if let Some(s) = &self.service {
             s.set_panel_open(true);
+            s.ensure_icons();
         }
         if self.dirty.get() {
             self.render();
+        } else {
+            self.refresh_times();
         }
     }
 
@@ -139,9 +145,35 @@ impl Notifs {
         }
     }
 
+    pub fn hidden(&self) {
+        if self.open.get() {
+            return;
+        }
+        self.time_labels.borrow_mut().clear();
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
+        }
+        self.dirty.set(true);
+        if let Some(s) = &self.service {
+            s.release_cached_icons();
+        }
+        crate::util::trim_heap();
+    }
+
+    pub fn refresh_times(&self) {
+        let now = Local::now();
+        for (time, label) in self.time_labels.borrow().iter() {
+            let text = relative_time(*time, now);
+            if label.label() != text {
+                label.set_label(&text);
+            }
+        }
+    }
+
     /// Rebuilds the list; cheap at the size a history reaches.
     pub fn render(self: &Rc<Self>) {
         self.dirty.set(false);
+        self.time_labels.borrow_mut().clear();
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
@@ -162,7 +194,13 @@ impl Notifs {
         let total = history.len();
         self.scroll.set_visible(total > 0);
         self.empty.set_visible(total == 0);
-        self.count.set_label(&format!("{total} notification{}", if total == 1 { "" } else { "s" }));
+        self.clear.set_sensitive(total > 0);
+        let label = match total {
+            0 => String::new(),
+            1 => "1 notification".into(),
+            n => format!("{n} notifications"),
+        };
+        self.count.set_label(&label);
     }
 
     fn group(self: &Rc<Self>, app: &str, list: &[Rc<Notification>], now: DateTime<Local>) -> gtk::Box {
@@ -182,6 +220,7 @@ impl Notifs {
             .hexpand(true)
             .xalign(0.0)
             .build();
+        self.time_labels.borrow_mut().push((newest.time, time.clone()));
         let arrow = util::icon(if expanded { "keyboard_arrow_up" } else { "keyboard_arrow_down" });
         let expand_inner = gtk::Box::builder().spacing(2).build();
         if multiple {
@@ -377,16 +416,16 @@ fn action_button(icon: Option<&str>, label: Option<&str>) -> gtk::Button {
 fn relative_time(time: DateTime<Local>, now: DateTime<Local>) -> String {
     let secs = (now - time).num_seconds();
     if secs < 60 {
-        return "Now".into();
+        return "сейчас".into();
     }
     if time.date_naive() == now.date_naive() {
         let hours = secs / 3600;
-        return if hours > 0 { format!("{hours}h") } else { format!("{}m", secs / 60) };
+        return if hours > 0 { format!("{hours} ч") } else { format!("{} мин", secs / 60) };
     }
     if now.date_naive().pred_opt() == Some(time.date_naive()) {
-        return "Yesterday".into();
+        return "вчера".into();
     }
-    time.format("%B %d").to_string()
+    crate::features::agenda::dates::long_date(time.date_naive())
 }
 
 #[cfg(test)]
@@ -397,10 +436,10 @@ mod tests {
     #[test]
     fn times_read_like_ii() {
         let now = Local.with_ymd_and_hms(2026, 10, 26, 15, 0, 0).unwrap();
-        assert_eq!(relative_time(now - Duration::seconds(20), now), "Now");
-        assert_eq!(relative_time(now - Duration::minutes(5), now), "5m");
-        assert_eq!(relative_time(now - Duration::hours(3), now), "3h");
-        assert_eq!(relative_time(now - Duration::hours(20), now), "Yesterday");
-        assert_eq!(relative_time(now - Duration::days(5), now), "October 21");
+        assert_eq!(relative_time(now - Duration::seconds(20), now), "сейчас");
+        assert_eq!(relative_time(now - Duration::minutes(5), now), "5 мин");
+        assert_eq!(relative_time(now - Duration::hours(3), now), "3 ч");
+        assert_eq!(relative_time(now - Duration::hours(20), now), "вчера");
+        assert_eq!(relative_time(now - Duration::days(5), now), "21 октября");
     }
 }

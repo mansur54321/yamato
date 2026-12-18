@@ -16,7 +16,7 @@ use crate::features::notifications::{Event, Notifications};
 /// Calls `show` with whether the style wants the cat and its neighbours, now and
 /// on every style change while `owner` lives.
 pub fn follow_style(shell: &Shell, owner: &impl IsA<gtk::Widget>, show: impl Fn(bool) + 'static) {
-    show(shell.style().meta().cat);
+    show(shell.style().show_cat());
     let (s, weak) = (shell.clone(), owner.as_ref().downgrade());
     shell.style().connect_changed(move |_| {
         if weak.upgrade().is_none() {
@@ -90,45 +90,109 @@ enum Flight {
 
 /// The bird on a wire: it sways while music plays, and a notification, a click or
 /// the volume turned up loud sends it off for half a minute.
+/// Event-driven: 0 wakeups/s while sitting quietly without music, and a single
+/// one-shot wake while away instead of polling every 160 ms.
 pub fn bird(shell: &Shell) -> gtk::Widget {
+    let label = gtk::Label::builder()
+        .css_classes(["ii-toy", "ii-bird"])
+        .justify(gtk::Justification::Left)
+        .valign(gtk::Align::Center)
+        .label(&format!("{}\n{}", SITTING[0][0], SITTING[0][1]))
+        .build();
     let flight = Rc::new(Cell::new(Flight::Sitting));
     let music = Rc::new(Cell::new(false));
     let tick = Rc::new(Cell::new(0u32));
-    let (f, m) = (flight.clone(), music.clone());
-    let label = sprite("ii-bird", Duration::from_millis(160), move || {
-        let t = tick.get().wrapping_add(1);
-        tick.set(t);
-        let [top, wire] = match f.get() {
-            Flight::Sitting if m.get() => SITTING[(t / 4 % 2) as usize],
-            Flight::Sitting => SITTING[0],
-            Flight::Leaving(i) => {
-                f.set(if i + 1 < FLIGHT.len() {
-                    Flight::Leaving(i + 1)
-                } else {
-                    Flight::Away(Instant::now() + Duration::from_secs_f64(glib::random_double_range(20.0, 40.0)))
-                });
-                FLIGHT[i]
+    let timer: Rc<std::cell::RefCell<Option<glib::SourceId>>> = Rc::default();
+
+    let schedule: Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let sched_weak = Rc::downgrade(&schedule);
+    let step_fn: Rc<dyn Fn()> = Rc::new({
+        let (lbl_weak, flight, music, tick, timer) =
+            (label.downgrade(), flight.clone(), music.clone(), tick.clone(), timer.clone());
+        move || {
+            if let Some(id) = timer.take() {
+                id.remove();
             }
-            Flight::Away(until) => {
-                if Instant::now() >= until {
-                    f.set(Flight::Landing(0));
+            let Some(label) = lbl_weak.upgrade() else { return };
+            if !label.is_mapped() {
+                return;
+            }
+            let t = tick.get().wrapping_add(1);
+            tick.set(t);
+            let ([top, wire], next_wait) = match flight.get() {
+                Flight::Sitting if music.get() => (SITTING[(t / 4 % 2) as usize], Some(Duration::from_millis(160))),
+                Flight::Sitting => (SITTING[0], None),
+                Flight::Leaving(i) => {
+                    let wait = if i + 1 < FLIGHT.len() {
+                        flight.set(Flight::Leaving(i + 1));
+                        Duration::from_millis(160)
+                    } else {
+                        let away = Duration::from_secs_f64(glib::random_double_range(20.0, 40.0));
+                        flight.set(Flight::Away(Instant::now() + away));
+                        Duration::from_millis(160)
+                    };
+                    (FLIGHT[i], Some(wait))
                 }
-                EMPTY_WIRE
+                Flight::Away(until) => {
+                    let now = Instant::now();
+                    if now >= until {
+                        flight.set(Flight::Landing(0));
+                        (EMPTY_WIRE, Some(Duration::from_millis(160)))
+                    } else {
+                        (EMPTY_WIRE, Some(until.saturating_duration_since(now)))
+                    }
+                }
+                Flight::Landing(i) => {
+                    let done = i + 1 >= FLIGHT.len();
+                    flight.set(if done { Flight::Sitting } else { Flight::Landing(i + 1) });
+                    let [top, _] = FLIGHT[FLIGHT.len() - 1 - i];
+                    let wait = if done && !music.get() { None } else { Some(Duration::from_millis(160)) };
+                    ([top, if !done { "──────" } else { "─~┴┴~─" }], wait)
+                }
+            };
+            let text = format!("{top}\n{wire}");
+            if label.label() != text {
+                label.set_label(&text);
             }
-            Flight::Landing(i) => {
-                f.set(if i + 1 < FLIGHT.len() { Flight::Landing(i + 1) } else { Flight::Sitting });
-                let [top, _] = FLIGHT[FLIGHT.len() - 1 - i];
-                [top, if i + 1 < FLIGHT.len() { "──────" } else { "─~┴┴~─" }]
+            if let Some(delay) = next_wait
+                && let Some(sched_cell) = sched_weak.upgrade()
+            {
+                let t_slot = timer.clone();
+                let id = glib::timeout_add_local_once(delay, move || {
+                    t_slot.take();
+                    if let Some(f) = sched_cell.borrow().as_ref() {
+                        f();
+                    }
+                });
+                timer.replace(Some(id));
             }
-        };
-        format!("{top}\n{wire}")
+        }
+    });
+    schedule.replace(Some(step_fn));
+
+    let wake = {
+        let schedule = schedule.clone();
+        move || {
+            if let Some(f) = schedule.borrow().as_ref() {
+                f();
+            }
+        }
+    };
+    let w_map = wake.clone();
+    label.connect_map(move |_| w_map());
+    let t_unmap = timer.clone();
+    label.connect_unmap(move |_| {
+        if let Some(id) = t_unmap.take() {
+            id.remove();
+        }
     });
 
     let scare = {
-        let flight = flight.clone();
+        let (flight, wake) = (flight.clone(), wake.clone());
         move || {
             if matches!(flight.get(), Flight::Sitting) {
                 flight.set(Flight::Leaving(0));
+                wake();
             }
         }
     };
@@ -179,7 +243,10 @@ pub fn bird(shell: &Shell) -> gtk::Widget {
             if weak.upgrade().is_none() {
                 return glib::ControlFlow::Break;
             }
-            music.set(playing(m));
+            let next = playing(m);
+            if music.replace(next) != next {
+                wake();
+            }
             glib::ControlFlow::Continue
         });
     }

@@ -1,140 +1,71 @@
-//! "Resources": CPU, RAM and swap with a minute of history, one per tab.
-
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::rc::Rc;
-use std::sync::OnceLock;
+//! Overlay graphs read the same minute as the system panel.
 
 use gtk::{glib, prelude::*};
+use std::rc::Rc;
 
-use crate::features::system::Stats;
+use crate::features::system::{
+    Load, Stats,
+    plot::{self, Metric},
+};
 
-/// quickshell ii's `resources.historyLength`.
-const POINTS: usize = 60;
+// Keep the first three stored tab indices stable across upgrades.
+pub const TABS: [(&str, &str); 5] = [("", "CPU"), ("", "RAM"), ("", "Swap"), ("", "GPU"), ("", "VRAM")];
+const METRICS: [Metric; 5] = [Metric::Cpu, Metric::Ram, Metric::Swap, Metric::Gpu, Metric::Vram];
 
-pub const TABS: [(&str, &str); 3] = [("planner_review", "CPU"), ("memory", "RAM"), ("swap_horiz", "Swap")];
-
-/// Percent samples per tab, gathered from the shared `Stats` ticker so no second
-/// timer wakes the main loop.
-#[derive(Default)]
-pub struct History {
-    points: RefCell<[VecDeque<f64>; 3]>,
-    total: RefCell<[u64; 2]>,
-    changed: crate::util::Subscribers<()>,
-}
-
-impl History {
-    pub fn start(stats: Rc<Stats>) -> Rc<Self> {
-        let history = Rc::new(Self::default());
-        let record = |history: &History, load: crate::features::system::Load| {
-            let m = load.mem;
-            let pct = |part: u64, whole: u64| if whole == 0 { 0.0 } else { part as f64 * 100.0 / whole as f64 };
-            {
-                let mut points = history.points.borrow_mut();
-                for (list, value) in points.iter_mut().zip([load.cpu, pct(m.used, m.total), pct(m.swap_used, m.swap_total)]) {
-                    if list.len() == POINTS {
-                        list.pop_front();
-                    }
-                    list.push_back(value);
-                }
-                *history.total.borrow_mut() = [m.total, m.swap_total];
-            }
-            history.changed.emit(&());
-        };
-        record(&history, stats.load());
-        let weak = Rc::downgrade(&history);
-        stats.connect(move |load| {
-            let Some(history) = weak.upgrade() else { return glib::ControlFlow::Break };
-            record(&history, *load);
-            glib::ControlFlow::Continue
-        });
-        history
+fn detail(metric: Metric, load: Load) -> String {
+    let memory = |used: u64, total: u64, unit: f64| {
+        if total == 0 {
+            return "Нет данных".to_owned();
+        }
+        format!("{:.1} / {:.1} ГиБ", used as f64 / unit, total as f64 / unit)
+    };
+    let m = load.mem;
+    match metric {
+        Metric::Cpu => String::from("Нагрузка процессора"),
+        Metric::Gpu => load.gpu_temp.map_or_else(|| "Видеокарта".to_owned(), |t| format!("{t:.0} °C")),
+        Metric::Ram => memory(m.used, m.total, 1024. * 1024.),
+        Metric::Swap if m.swap_total == 0 => "Подкачка отключена".to_owned(),
+        Metric::Swap => memory(m.swap_used, m.swap_total, 1024. * 1024.),
+        Metric::Vram => load.vram_mib.map_or_else(|| "Нет данных".to_owned(), |(u, t)| memory(u, t, 1024.)),
     }
 }
 
-/// "of 4.4 GHz", "of 31.3 GB".
-fn of(tab: usize, total: [u64; 2]) -> String {
-    match tab {
-        0 => max_ghz().map(|g| format!("of {g:.1} GHz")).unwrap_or_default(),
-        n => format!("of {:.1} GB", total[n - 1] as f64 / 1024.0 / 1024.0),
-    }
-}
-
-fn max_ghz() -> Option<f64> {
-    static MAX: OnceLock<Option<f64>> = OnceLock::new();
-    *MAX.get_or_init(|| {
-        let khz: f64 = std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
-            .ok()?
-            .trim()
-            .parse()
-            .ok()?;
-        Some(khz / 1e6)
-    })
-}
-
-pub fn page(history: &Rc<History>, tab: usize) -> gtk::Widget {
-    let value = gtk::Label::builder().xalign(0.0).css_classes(["overlay-resource-value"]).build();
-    let total = gtk::Label::builder().xalign(0.0).valign(gtk::Align::End).css_classes(["dim", "overlay-resource-total"]).build();
+pub fn page(stats: &Rc<Stats>, tab: usize) -> gtk::Widget {
+    let metric = METRICS[tab];
+    let value = gtk::Label::builder().xalign(0.).css_classes(["overlay-resource-value"]).build();
+    let total = gtk::Label::builder().xalign(0.).hexpand(true).css_classes(["dim", "overlay-resource-total"]).build();
     let head = gtk::Box::builder().css_classes(["overlay-resource-head"]).build();
     head.append(&value);
     head.append(&total);
+    head.append(&gtk::Label::builder().label("60 с").css_classes(["dim", "overlay-range"]).build());
     let graph = gtk::DrawingArea::builder().vexpand(true).hexpand(true).css_classes(["overlay-graph"]).build();
-    let h = history.clone();
-    graph.set_draw_func(move |area, cr, w, hgt| {
-        let points = h.points.borrow();
-        let list = &points[tab];
-        if list.len() < 2 {
-            return;
-        }
-        let (w, hgt) = (w as f64, hgt as f64);
-        let step = w / (POINTS - 1) as f64;
-        let at = |i: usize, v: f64| (w - (list.len() - 1 - i) as f64 * step, hgt - v.clamp(0.0, 100.0) / 100.0 * hgt);
-        let color = area.color();
-        cr.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, 0.5);
-        let (x0, _) = at(0, 0.0);
-        cr.move_to(x0, hgt);
-        for (i, v) in list.iter().enumerate() {
-            let (x, y) = at(i, *v);
-            cr.line_to(x, y);
-        }
-        cr.line_to(w, hgt);
-        cr.close_path();
-        let _ = cr.fill();
-        cr.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, 1.0);
-        cr.set_line_width(2.0);
-        cr.set_line_join(gtk::cairo::LineJoin::Round);
-        for (i, v) in list.iter().enumerate() {
-            let (x, y) = at(i, *v);
-            if i == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) }
-        }
-        let _ = cr.stroke();
+    if matches!(metric, Metric::Gpu | Metric::Vram) {
+        graph.add_css_class("graphics");
+    }
+    let source = stats.clone();
+    graph.set_draw_func(move |area, cr, w, h| {
+        plot::draw(&source, area, cr, w, h, &[(metric, area.color())]);
     });
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["overlay-resource"]).build();
     root.append(&head);
-    // Rounded corners clip the graph.
-    let frame = gtk::Box::builder().overflow(gtk::Overflow::Hidden).vexpand(true).css_classes(["overlay-graph-frame"]).build();
-    frame.append(&graph);
-    root.append(&frame);
-
-    let show = {
-        let (h, value, total, graph) = (history.clone(), value.clone(), total.clone(), graph.clone());
-        Rc::new(move || {
-            let last = h.points.borrow()[tab].back().copied().unwrap_or(0.0);
-            value.set_label(&format!("{last:.1}%"));
-            total.set_label(&of(tab, *h.total.borrow()));
+    root.append(&graph);
+    let (v, t, g) = (value.downgrade(), total.downgrade(), graph.downgrade());
+    let show = move |load: &Load| {
+        let (Some(value), Some(total), Some(graph)) = (v.upgrade(), t.upgrade(), g.upgrade()) else {
+            return glib::ControlFlow::Break;
+        };
+        if graph.is_mapped() {
+            let text = metric.percent(*load).map_or_else(|| "—".to_owned(), |n| format!("{n:.0}%"));
+            value.set_label(&text);
+            total.set_label(&detail(metric, *load));
             graph.queue_draw();
-        })
-    };
-    show();
-    let s = show.clone();
-    root.connect_map(move |_| s());
-    let weak = root.downgrade();
-    history.changed.add(move |_| {
-        let Some(root) = weak.upgrade() else { return glib::ControlFlow::Break };
-        if root.is_mapped() {
-            show();
         }
         glib::ControlFlow::Continue
+    };
+    let (refresh, current) = (show.clone(), stats.clone());
+    graph.connect_map(move |_| {
+        refresh(&current.load());
     });
+    stats.connect(show);
     root.upcast()
 }

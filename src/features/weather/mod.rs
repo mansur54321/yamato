@@ -1,11 +1,14 @@
 //! Weather from Open-Meteo (no key needed): a service shared by the bar module and
 //! the agenda panel's weather block.
 
+mod landscape;
+mod sky;
+
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use chrono::{Local, NaiveDate};
+use chrono::{Datelike, FixedOffset, Local, NaiveDate, Utc};
 use gtk::{gdk, glib, prelude::*};
 use serde::{Deserialize, Serialize};
 
@@ -62,12 +65,19 @@ pub struct Forecast {
     pub is_day: bool,
     pub days: Vec<Day>,
     #[serde(default)]
+    utc_offset_seconds: Option<i32>,
+    #[serde(default)]
     pub lat: Option<f64>,
     #[serde(default)]
     pub lon: Option<f64>,
 }
 
 impl Forecast {
+    fn today(&self) -> NaiveDate {
+        self.utc_offset_seconds.and_then(FixedOffset::east_opt)
+            .map_or_else(|| Local::now().date_naive(), |offset| Utc::now().with_timezone(&offset).date_naive())
+    }
+
     fn day(&self, date: NaiveDate) -> Option<&Day> {
         self.days.iter().find(|d| d.date == date)
     }
@@ -88,26 +98,25 @@ pub fn glyph(code: u8) -> &'static str {
 
 pub fn describe(code: u8, is_day: bool) -> &'static str {
     match code {
-        0 if is_day => "clear",
-        0 => "clear night",
-        1 => "mostly clear",
-        2 => "partly cloudy",
-        3 => "overcast",
-        45 | 48 => "fog",
-        51..=55 => "drizzle",
-        56 | 57 => "freezing drizzle",
-        61..=65 => "rain",
-        66 | 67 => "freezing rain",
-        71..=75 => "snow",
-        77 => "snow grains",
-        80..=82 => "showers",
-        85 | 86 => "snow showers",
-        95 => "thunderstorm",
-        96..=99 => "thunderstorm with hail",
-        _ => "unknown weather",
+        0 if is_day => "Ясно",
+        0 => "Ясная ночь",
+        1 => "Малооблачно",
+        2 => "Переменная облачность",
+        3 => "Пасмурно",
+        45 | 48 => "Туман",
+        51..=55 => "Морось",
+        56 | 57 => "Ледяная морось",
+        61..=65 => "Дождь",
+        66 | 67 => "Ледяной дождь",
+        71..=75 => "Снег",
+        77 => "Снежная крупа",
+        80..=82 => "Ливень",
+        85 | 86 => "Снегопад",
+        95 => "Гроза",
+        96..=99 => "Гроза с градом",
+        _ => "Нет описания",
     }
 }
-
 /// Whole degrees: "-7°", "0°", "12°".
 pub fn temperature(t: f64) -> String {
     let degrees = t.round() as i64;
@@ -118,6 +127,7 @@ pub fn temperature(t: f64) -> String {
 struct Raw {
     current: RawCurrent,
     daily: RawDaily,
+    utc_offset_seconds: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +175,7 @@ fn parse(raw: Raw) -> Result<Forecast, Failure> {
         wind_kmh: current.wind_speed_10m,
         code: code(weather_code),
         is_day: current.is_day.is_none_or(|d| d >= 0.5),
+        utc_offset_seconds: raw.utc_offset_seconds,
         days,
         lat: None,
         lon: None,
@@ -424,14 +435,22 @@ pub fn weather(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
                 button.set_visible(false);
                 return glib::ControlFlow::Continue;
             };
-            glyph_label.set_label(glyph(f.code));
-            temp.set_label(&temperature(f.temp));
-            button.set_tooltip_text(Some(&format!(
-                "{} · {}, {}",
+            let g = glyph(f.code);
+            if glyph_label.label() != g {
+                glyph_label.set_label(g);
+            }
+            let t = temperature(f.temp);
+            if temp.label() != t {
+                temp.set_label(&t);
+            }
+            let tip = format!(
+                "{} · {}, {t}",
                 service.name.borrow(),
                 describe(f.code, f.is_day),
-                temperature(f.temp)
-            )));
+            );
+            if button.tooltip_text().as_deref() != Some(tip.as_str()) {
+                button.set_tooltip_text(Some(&tip));
+            }
             set_class(&button, "stale", service.is_stale());
             button.set_visible(true);
             glib::ControlFlow::Continue
@@ -442,143 +461,131 @@ pub fn weather(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     button.upcast()
 }
 
-/// The agenda panel's weather: now, today's range and the next three days.
 pub fn panel_block(shell: &Shell) -> gtk::Widget {
-    let Some(service) = shell.get::<Weather>() else {
-        return gtk::Box::builder().visible(false).build().upcast();
-    };
-    let title = gtk::Label::builder()
-        .label("天気 · WEATHER")
-        .css_classes(["section-title"])
-        .hexpand(true)
-        .xalign(0.0)
-        .build();
-    let refresh_btn = gtk::Button::builder()
-        .child(&util::icon("refresh"))
-        .css_classes(["icon-button"])
-        .tooltip_text("Refresh weather")
-        .focus_on_click(false)
-        .build();
-    util::set_pointer(&refresh_btn);
-    let w_btn = service.clone();
-    refresh_btn.connect_clicked(move |_| w_btn.refresh_if_older(Duration::ZERO));
-    let head_row = gtk::Box::builder().build();
-    head_row.append(&title);
-    head_row.append(&refresh_btn);
-    let big_glyph = gtk::Label::builder().css_classes(["weather-big-glyph", "display"]).build();
-    let big_temp = gtk::Label::builder().css_classes(["weather-big-temp", "pixel"]).build();
-    let summary = gtk::Label::builder().css_classes(["weather-summary"]).xalign(0.0).build();
-    let range = gtk::Label::builder().css_classes(["weather-range", "dim"]).xalign(0.0).build();
-    let text = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .valign(gtk::Align::Center)
-        .build();
-    text.append(&summary);
-    text.append(&range);
-    let now = gtk::Box::builder().css_classes(["weather-now"]).build();
-    now.append(&big_glyph);
-    now.append(&big_temp);
-    now.append(&text);
-    let days = gtk::Box::builder().css_classes(["weather-days"]).homogeneous(true).build();
-    let note = gtk::Label::builder().css_classes(["dim"]).xalign(0.0).build();
-    let block = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .css_classes(["panel-section", "weather-block"])
-        .build();
-    block.append(&head_row);
-    block.append(&now);
-    block.append(&days);
-    block.append(&note);
+    forecast_block(shell, false)
+}
 
-    let render = glib::clone!(
-        #[weak]
-        block,
-        #[weak]
-        big_glyph,
-        #[weak]
-        big_temp,
-        #[weak]
-        summary,
-        #[weak]
-        range,
-        #[weak]
-        days,
-        #[weak]
-        now,
-        #[weak]
-        note,
-        #[weak]
-        service,
-        #[upgrade_or]
-        glib::ControlFlow::Break,
-        move || {
-            while let Some(child) = days.first_child() {
-                days.remove(&child);
-            }
-            set_class(&block, "stale", service.is_stale());
-            let Some(f) = service.forecast() else {
-                now.set_visible(false);
-                note.set_label(if service.is_stale() { "No weather data" } else { "Loading…" });
-                note.set_visible(true);
-                return glib::ControlFlow::Continue;
-            };
-            note.set_visible(false);
-            now.set_visible(true);
-            big_glyph.set_label(glyph(f.code));
-            big_temp.set_label(&temperature(f.temp));
-            summary.set_label(&format!("{} · {}", service.name.borrow(), describe(f.code, f.is_day)));
-            let today = Local::now().date_naive();
-            let mut meta = Vec::new();
-            if let Some(d) = f.day(today) {
-                meta.push(format!("{} / {}", temperature(d.min), temperature(d.max)));
-            }
-            if let Some(feels) = f.feels_like {
-                meta.push(format!("feels {}", temperature(feels)));
-            }
-            if let Some(hum) = f.humidity {
-                meta.push(format!("{hum}%"));
-            }
-            if let Some(wind) = f.wind_kmh {
-                meta.push(format!("{wind:.0} km/h"));
-            }
-            range.set_label(&meta.join(" · "));
-            range.set_visible(!meta.is_empty());
-            for day in f.days.iter().filter(|d| d.date > today).take(FORECAST_DAYS) {
-                days.append(&day_column(day));
-            }
-            days.set_visible(days.first_child().is_some());
-            glib::ControlFlow::Continue
+pub(super) fn preview(shell: &Shell) -> gtk::Widget {
+    forecast_block(shell, true)
+}
+
+fn forecast_block(shell: &Shell, preview: bool) -> gtk::Widget {
+    let Some(service) = shell.get::<Weather>() else { return util::placeholder("weather"); };
+    let block = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true)
+        .css_classes(["weather-block"]).build();
+    let sky = sky::Sky::new();
+    let hero = gtk::Overlay::builder().css_classes(["wx-hero"]).overflow(gtk::Overflow::Hidden).build();
+    hero.add_overlay(&sky);
+    let details = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wx-details"]).build();
+    hero.add_overlay(&details);
+    hero.set_measure_overlay(&details, true);
+    let refresh = gtk::Button::builder().child(&util::icon("refresh"))
+        .css_classes(["wx-refresh"]).tooltip_text("Обновить прогноз").focus_on_click(false).build();
+    util::set_pointer(&refresh);
+    let api = service.clone();
+    refresh.connect_clicked(move |_| api.refresh_if_older(Duration::ZERO));
+    let city = gtk::Label::builder().css_classes(["wx-place"]).xalign(0.).hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(22).build();
+    let head = gtk::Box::builder().spacing(8).build();
+    head.append(&city);
+    head.append(&refresh);
+    details.append(&head);
+    let temp = gtk::Label::builder().css_classes(["wx-temp"]).xalign(0.).build();
+    let summary = gtk::Label::builder().css_classes(["wx-condition"]).xalign(0.)
+        .ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(29).build();
+    details.append(&temp);
+    details.append(&summary);
+    block.append(&hero);
+    let readings = gtk::Box::builder().css_classes(["wx-readings"]).halign(gtk::Align::Center).build();
+    let days = gtk::Box::builder().css_classes(["wx-days"]).homogeneous(true).build();
+    block.append(&readings);
+    block.append(&days);
+    if preview {
+        block.append(&sky.season_picker());
+    }
+
+    let (api, weak) = (Rc::downgrade(&service), block.downgrade());
+    let render = move || {
+        let (Some(service), Some(_)) = (api.upgrade(), weak.upgrade()) else { return glib::ControlFlow::Break };
+        while let Some(child) = days.first_child() { days.remove(&child); }
+        while let Some(child) = readings.first_child() { readings.remove(&child); }
+        let suffix = if service.is_stale() { " · из кэша" } else { "" };
+        let name = service.name.borrow();
+        let place = if name.as_str() == "Tokyo" { "Токио" } else { name.as_str() };
+        city.set_label(&format!("{place}{suffix}"));
+        let Some(f) = service.forecast() else {
+            sky.set_visible(false);
+            temp.set_label("—");
+            summary.set_label(if service.is_stale() { "Нет связи. Обнови прогноз." } else { "Загружаю прогноз…" });
+            readings.set_visible(false);
+            days.set_visible(false);
+            return glib::ControlFlow::Continue;
+        };
+        let today = f.today();
+        let season = landscape::Season::at(today.month(), service.config.borrow().lat);
+        sky.set_visible(true);
+        sky.set_sky(f.code, f.is_day, season);
+        temp.set_label(&temperature(f.temp));
+        let description = describe(f.code, f.is_day);
+        let text = match f.feels_like {
+            Some(feels) => format!("{description} · ощущается как {}", temperature(feels)),
+            None => description.to_owned(),
+        };
+        summary.set_label(&text);
+        summary.set_tooltip_text(Some(&text));
+        let reading = |icon: &str, value: String, hint: &str| {
+            let pair = gtk::Box::builder().spacing(4).tooltip_text(hint).build();
+            pair.append(&util::icon(icon));
+            pair.append(&gtk::Label::new(Some(&value)));
+            readings.append(&pair);
+        };
+        if let Some(day) = f.day(today) {
+            reading("thermostat", format!("{} / {}", temperature(day.min), temperature(day.max)), "Минимум и максимум сегодня");
         }
-    );
+        if let Some(hum) = f.humidity { reading("water_drop",format!("{hum}%"),"Влажность"); }
+        if let Some(wind) = f.wind_kmh { reading("air", format!("{wind:.0} км/ч"), "Ветер"); }
+        readings.set_visible(readings.first_child().is_some());
+        for day in f.days.iter().filter(|d| d.date > today).take(FORECAST_DAYS) {
+            days.append(&day_column(day));
+        }
+        days.set_visible(days.first_child().is_some());
+        glib::ControlFlow::Continue
+    };
+    let render = Rc::new(render);
+    let r_map = render.clone();
+    block.connect_map(move |_| {
+        r_map();
+    });
+    let (r_sub, block_w) = (render.clone(), block.downgrade());
+    service.connect_changed(move || {
+        let Some(block) = block_w.upgrade() else { return glib::ControlFlow::Break };
+        if !block.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        r_sub()
+    });
     render();
-    service.connect_changed(render);
     block.upcast()
 }
 
 fn day_column(day: &Day) -> gtk::Box {
-    let column = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .css_classes(["weather-day"])
-        .build();
-    let name = gtk::Label::builder()
-        .label(dates::weekday_short(day.date))
-        .css_classes(["weather-day-name", "dim"])
-        .build();
-    let glyph_label = gtk::Label::builder()
-        .label(glyph(day.code))
-        .css_classes(["weather-day-glyph"])
-        .tooltip_text(describe(day.code, true))
-        .build();
-    let temps = gtk::Label::builder()
-        .label(format!("{} {}", temperature(day.max), temperature(day.min)))
-        .css_classes(["weather-day-temp", "pixel"])
-        .build();
-    column.append(&name);
-    column.append(&glyph_label);
-    column.append(&temps);
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4)
+        .tooltip_text(describe(day.code, true)).build();
+    let line = gtk::Box::builder().spacing(7).halign(gtk::Align::Center).build();
+    let symbol = match day.code {
+        0 | 1 => "sunny", 2 => "partly_cloudy_day", 45 | 48 => "foggy",
+        51..=67 | 80..=82 => "rainy", 71..=77 | 85 | 86 => "weather_snowy",
+        95..=99 => "thunderstorm", _ => "cloud",
+    };
+    line.append(&util::icon(symbol));
+    line.append(&gtk::Label::new(Some(dates::weekday_short(day.date))));
+    column.append(&line);
+    let temperatures = gtk::Box::builder().spacing(7).halign(gtk::Align::Center).build();
+    temperatures.append(&gtk::Label::new(Some(&temperature(day.max))));
+    temperatures.append(&gtk::Label::builder().label(temperature(day.min)).css_classes(["dim"]).build());
+    column.append(&temperatures);
     column
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

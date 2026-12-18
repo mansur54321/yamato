@@ -112,18 +112,21 @@ impl Tray {
         // The watcher is followed once the host name is settled either way, so that
         // RegisterStatusNotifierHost names a host that exists.
         let (acquired, lost) = (Rc::downgrade(self), Rc::downgrade(self));
-        gio::bus_own_name_on_connection(
-            &bus,
+        // The session bus may disappear at logout. Only this gio variant
+        // accepts the null connection delivered with name-lost in that case.
+        gio::bus_own_name(
+            gio::BusType::Session,
             &self.host_name,
             gio::BusNameOwnerFlags::NONE,
+            |_, _| {},
             move |_, _| {
                 if let Some(tray) = acquired.upgrade() {
                     tray.watch_watcher();
                 }
             },
-            move |_, name| {
+            move |conn, name| {
                 log::warn!("tray: could not own {name}");
-                if let Some(tray) = lost.upgrade() {
+                if conn.is_some() && let Some(tray) = lost.upgrade() {
                     tray.watch_watcher();
                 }
             },
@@ -142,10 +145,9 @@ impl Tray {
             return;
         }
         let (appeared, vanished) = (Rc::downgrade(self), Rc::downgrade(self));
-        gio::bus_watch_name_on_connection(
+        crate::dbus::watch_service(
             bus,
             WATCHER,
-            gio::BusNameWatcherFlags::NONE,
             move |bus, _, owner| {
                 if let Some(tray) = appeared.upgrade() {
                     tray.watcher_appeared(&bus, owner);
@@ -232,7 +234,8 @@ impl Tray {
     }
 
     fn add(&self, address: &str) {
-        if self.items.borrow().iter().any(|i| i.address == address) {
+        if let Some(item) = self.items.borrow().iter().find(|i| i.address == address) {
+            item.fetch_all();
             return;
         }
         if let Some(bus) = self.bus()

@@ -19,14 +19,15 @@ use slider::Slider;
 
 /// Glyphs and mute-button tooltips for one kind of level.
 struct Look {
+    icons: (&'static str, &'static str),
     glyph: &'static str,
     muted: &'static str,
     mute: &'static str,
     unmute: &'static str,
 }
 
-const SPEAKER: Look = Look { glyph: "音", muted: "静", mute: "Mute sound", unmute: "Unmute sound" };
-const MIC: Look = Look { glyph: "声", muted: "黙", mute: "Mute microphone", unmute: "Unmute microphone" };
+const SPEAKER: Look = Look { icons: ("volume_up", "volume_off"), glyph: "音", muted: "静", mute: "Выключить звук", unmute: "Включить звук" };
+const MIC: Look = Look { icons: ("mic", "mic_off"), glyph: "声", muted: "黙", mute: "Выключить микрофон", unmute: "Включить микрофон" };
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(default)]
@@ -50,13 +51,22 @@ impl Config {
     }
 }
 
+pub(super) fn output_slider() -> Slider {
+    let cfg = Config::load();
+    let slider = Slider::new(f64::from(cfg.max_volume) / 100., f64::from(cfg.step) / 100.);
+    slider.connect_map(|s| {
+        let cfg = Config::load();
+        s.set_range(f64::from(cfg.max_volume) / 100., f64::from(cfg.step) / 100.);
+    });
+    slider
+}
+
 pub fn init(shell: &Shell) {
     let Some(audio) = Audio::new() else { return };
-    let cfg = Config::load();
     shell.provide(audio.clone());
     watch_osd(shell.clone(), &audio);
     register_commands(shell);
-    shell.register_panel("audio", move |shell| build_panel(shell, &audio, cfg));
+    shell.register_panel("audio", move |shell| build_panel(shell, &audio, Config::load()));
 }
 
 fn percent(volume: f64) -> i32 {
@@ -99,12 +109,13 @@ fn watch_osd(shell: Shell, audio: &Audio) {
         let sink = state.sink();
         if osd_change(&mut last.borrow_mut(), sink.map(Level::of))
             && !shell.is_panel_open("audio")
+            && !shell.is_panel_open("instruments") && !shell.is_panel_open("quick")
             && let Some(sink) = sink
         {
             if sink.mute {
-                shell.osd().show(SPEAKER.muted, "Muted", Some(0.0));
+                shell.osd().show(SPEAKER.muted, "Без звука", Some(0.0));
             } else {
-                let text = format!("Volume {}%", percent(sink.volume));
+                let text = format!("Громкость  {}%", percent(sink.volume));
                 shell.osd().show(SPEAKER.glyph, &text, Some(sink.volume.min(1.0)));
             }
         }
@@ -296,7 +307,7 @@ struct LevelRow {
 impl LevelRow {
     fn new(look: &'static Look, cfg: Config, label: &str, on_volume: impl Fn(f64) + 'static, on_mute: impl Fn() + 'static) -> Self {
         let mute = gtk::Button::builder()
-            .label(look.glyph)
+            .child(&util::icon(look.icons.0))
             .tooltip_text(look.mute)
             .css_classes(["icon-button", "audio-mute"])
             .build();
@@ -313,6 +324,7 @@ impl LevelRow {
             None => glib::ControlFlow::Break,
         });
         slider.set_hexpand(true);
+        slider.add_css_class("control-scale");
         slider.set_valign(gtk::Align::Center);
         slider.update_property(&[gtk::accessible::Property::Label(label)]);
         let level = gtk::Label::builder()
@@ -324,7 +336,10 @@ impl LevelRow {
             #[weak]
             level,
             move |volume, user| {
-                level.set_label(&format!("{}%", percent(volume)));
+                let pct = format!("{}%", percent(volume));
+                if level.label() != pct {
+                    level.set_label(&pct);
+                }
                 if user {
                     on_volume(volume);
                 }
@@ -339,8 +354,16 @@ impl LevelRow {
 
     fn show(&self, volume: f64, mute: bool) {
         self.slider.set_value(volume);
-        self.mute.set_label(if mute { self.look.muted } else { self.look.glyph });
-        self.mute.set_tooltip_text(Some(if mute { self.look.unmute } else { self.look.mute }));
+        let icon_name = if mute { self.look.icons.1 } else { self.look.icons.0 };
+        if let Some(icon) = self.mute.child().and_downcast::<gtk::Label>()
+            && icon.label() != icon_name
+        {
+            icon.set_label(icon_name);
+        }
+        let tip = if mute { self.look.unmute } else { self.look.mute };
+        if self.mute.tooltip_text().as_deref() != Some(tip) {
+            self.mute.set_tooltip_text(Some(tip));
+        }
         set_class(&self.root, "muted", mute);
     }
 }
@@ -380,7 +403,7 @@ impl AppRow {
         let route = if !record {
             let btn = gtk::Button::builder()
                 .css_classes(["chip", "audio-route"])
-                .tooltip_text("Move app to next output device")
+                .tooltip_text("Перенести звук приложения на следующее устройство")
                 .focus_on_click(false)
                 .visible(false)
                 .build();
@@ -407,7 +430,7 @@ impl AppRow {
         let level = LevelRow::new(
             if record { &MIC } else { &SPEAKER },
             cfg,
-            &format!("Volume: {}", stream.app),
+            &format!("Громкость · {}", stream.app),
             move |volume| {
                 if record {
                     writer.set_record_volume(index, volume)
@@ -446,7 +469,7 @@ impl AppRow {
                     .iter()
                     .find(|d| d.index == stream.device_index)
                     .map(|d| short_device(&d.description))
-                    .unwrap_or_else(|| "Output".into());
+                    .unwrap_or_else(|| "Вывод".into());
                 if btn.label().as_deref() != Some(label.as_str()) {
                     btn.set_label(&label);
                 }
@@ -506,7 +529,7 @@ impl Mixer {
         let output = LevelRow::new(
             &SPEAKER,
             cfg,
-            "Volume",
+            "Громкость",
             move |volume| {
                 if let Some(sink) = writer.state().sink() {
                     writer.set_sink_volume(&sink.name, volume);
@@ -518,12 +541,12 @@ impl Mixer {
                 }
             },
         );
-        let output_empty = empty_label("No devices");
+        let output_empty = empty_label("Нет устройств вывода");
         let sinks = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["audio-sinks"])
             .build();
-        let out = section("audio-output", "出力 · OUTPUT");
+        let out = section("audio-output", "Вывод");
         out.append(&output.root);
         out.append(&output_empty);
         out.append(&sinks);
@@ -532,7 +555,7 @@ impl Mixer {
         let input = LevelRow::new(
             &MIC,
             cfg,
-            "Microphone",
+            "Микрофон",
             move |volume| writer.set_source_volume(volume),
             move || {
                 if let Some(source) = muter.state().source {
@@ -544,7 +567,7 @@ impl Mixer {
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["audio-sinks"])
             .build();
-        let input_section = section("audio-input", "入力 · INPUT");
+        let input_section = section("audio-input", "Микрофон");
         input_section.append(&input.root);
         input_section.append(&sources);
 
@@ -558,8 +581,8 @@ impl Mixer {
             .max_content_height(240)
             .child(&apps)
             .build();
-        let apps_empty = empty_label("No streams");
-        let streams = section("audio-streams", "アプリ · APPS");
+        let apps_empty = empty_label("Пока ни одно приложение не воспроизводит звук");
+        let streams = section("audio-streams", "Приложения");
         streams.append(&apps_scroll);
         streams.append(&apps_empty);
 
@@ -597,7 +620,7 @@ impl Mixer {
             self.output.show(sink.volume, sink.mute);
         }
         self.output_empty.set_visible(sink.is_none());
-        self.output_empty.set_label(if state.connected { "No devices" } else { "Sound server unavailable" });
+        self.output_empty.set_label(if state.connected { "Нет устройств вывода" } else { "Нет связи с аудиосервером" });
         self.update_sinks(state);
 
         self.input_section.set_visible(state.source.is_some() || !state.sources.is_empty());
@@ -638,7 +661,7 @@ impl Mixer {
                         .build();
                     let button = gtk::Button::builder()
                         .child(&label)
-                        .tooltip_text("Make default input")
+                        .tooltip_text("Использовать для записи")
                         .css_classes(["row", "audio-sink"])
                         .build();
                     util::set_pointer(&button);
@@ -669,8 +692,9 @@ impl Mixer {
             let rows = state.sinks.iter().map(|sink| self.sink_row(sink)).collect();
             *self.sink_rows.borrow_mut() = rows;
         }
+        let sink = state.sink();
         for row in self.sink_rows.borrow().iter() {
-            let current = state.default_sink.as_deref() == Some(row.name.as_str());
+            let current = sink.is_some_and(|d| d.name == row.name);
             set_class(&row.button, "selected", current);
         }
     }
@@ -684,7 +708,7 @@ impl Mixer {
             .build();
         let button = gtk::Button::builder()
             .child(&label)
-            .tooltip_text("Make default output")
+            .tooltip_text("Использовать для вывода")
             .css_classes(["row", "audio-sink"])
             .build();
         util::set_pointer(&button);
@@ -748,7 +772,7 @@ pub fn overlay_page(audio: &Rc<Audio>, record: bool) -> gtk::Widget {
         .css_classes(["audio-apps"])
         .build();
     let empty = gtk::Label::builder()
-        .label("No applications")
+        .label("Нет активных приложений")
         .vexpand(true)
         .css_classes(["audio-empty", "dim"])
         .build();
@@ -803,12 +827,12 @@ impl OverlayPage {
         let streams = if self.record { &state.records } else { &state.streams };
         sync_app_rows(&self.audio, Config::load(), &self.apps, &mut self.app_rows.borrow_mut(), streams, &state.sinks, self.record);
         self.empty.set_visible(streams.is_empty());
-        self.empty.set_label(if state.connected { "No applications" } else { "Sound server unavailable" });
+        self.empty.set_label(if state.connected { "Нет активных приложений" } else { "Нет связи с аудиосервером" });
 
         let (devices, current) = if self.record {
             (&state.sources, state.default_source.as_deref())
         } else {
-            (&state.sinks, state.default_sink.as_deref())
+            (&state.sinks, state.sink().map(|d| d.name.as_str()))
         };
         let same = {
             let rows = self.device_rows.borrow();
@@ -841,7 +865,7 @@ impl OverlayPage {
         );
         let button = gtk::Button::builder()
             .child(&row)
-            .tooltip_text(if self.record { "Make default input" } else { "Make default output" })
+            .tooltip_text(if self.record { "Использовать для записи" } else { "Использовать для вывода" })
             .css_classes(["row", "audio-sink"])
             .build();
         let (audio, name, record) = (self.audio.clone(), device.name.clone(), self.record);
@@ -859,6 +883,11 @@ impl OverlayPage {
 
 fn build_panel(shell: &Shell, audio: &Rc<Audio>, cfg: Config) -> Panel {
     let mixer = Mixer::new(audio.clone(), cfg);
+    let heading = gtk::Box::builder().css_classes(["mixer-header"]).build();
+    let title = gtk::Label::builder().label("Микшер").css_classes(["panel-title"]).xalign(0.).hexpand(true).build();
+    heading.append(&title);
+    heading.append(&crate::features::media::output_meter(shell));
+    mixer.root.prepend(&heading);
     let panel = Panel::new(shell, "audio", Placement::TopRight, Reveal::Down, &mixer.root);
     let weak = Rc::downgrade(&mixer);
     audio.connect_changed(move |state| {
@@ -874,6 +903,21 @@ fn build_panel(shell: &Shell, audio: &Rc<Audio>, cfg: Config) -> Panel {
     panel.connect_closed(move || {
         if let Some(mixer) = weak.upgrade() {
             mixer.open.set(false);
+        }
+    });
+    let weak = Rc::downgrade(&mixer);
+    panel.connect_hidden(move || {
+        if let Some(mixer) = weak.upgrade() {
+            for row in mixer.app_rows.take() {
+                mixer.apps.remove(&row.root);
+            }
+            for row in mixer.sink_rows.take() {
+                mixer.sinks.remove(&row.button);
+            }
+            for row in mixer.source_rows.take() {
+                mixer.sources.remove(&row.button);
+            }
+            util::trim_heap();
         }
     });
     // The panel keeps the mixer alive through this handler.

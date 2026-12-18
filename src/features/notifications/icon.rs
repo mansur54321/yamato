@@ -23,6 +23,8 @@ pub enum Icon {
 
 pub enum IconState {
     Pending,
+    /// Saved PNG on disk, decoded on demand when the notification centre opens.
+    Deferred(PathBuf),
     Ready(Option<Icon>),
 }
 
@@ -91,6 +93,42 @@ impl Source {
             && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
         ok.then(|| Source::DesktopEntry(id.to_owned()))
     }
+}
+
+/// Keeps a restored icon on disk until a view needs to paint it.
+pub fn defer(n: &Rc<Notification>, path: PathBuf) {
+    *n.saved_icon.borrow_mut() = Some(path.clone());
+    *n.icon.borrow_mut() = IconState::Deferred(path);
+}
+
+/// Decodes a deferred icon on a worker thread and notifies listeners once ready.
+pub fn hydrate(service: &Rc<Notifications>, n: &Rc<Notification>) {
+    let path = {
+        let mut state = n.icon.borrow_mut();
+        match &*state {
+            IconState::Deferred(path) => {
+                let path = path.clone();
+                *state = IconState::Pending;
+                path
+            }
+            _ => return,
+        }
+    };
+    let (service, n) = (Rc::downgrade(service), Rc::downgrade(n));
+    glib::spawn_future_local(async move {
+        let found = gio::spawn_blocking(move || load(&path)).await;
+        let (Some(service), Some(n)) = (service.upgrade(), n.upgrade()) else {
+            return;
+        };
+        let icon = match found {
+            Ok(Some(Found::Pixels { width, height, stride, alpha, bytes })) => {
+                let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+                Some(Icon::Texture(gdk::MemoryTexture::new(width, height, format, &bytes, stride).upcast()))
+            }
+            _ => None,
+        };
+        service.set_icon(&n, icon);
+    });
 }
 
 /// Picks the icon of a new notification. A theme name settles it at once; otherwise

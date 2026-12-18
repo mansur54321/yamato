@@ -22,17 +22,18 @@ pub enum Kind {
 
 struct Inner {
     root: gtk::Box,
+    column: gtk::Box,
     image: gtk::Image,
     glyph: gtk::Label,
     time: gtk::Label,
     app: gtk::Label,
     summary: gtk::Label,
     body: gtk::Label,
-    meter: Meter,
+    meter: RefCell<Option<Meter>>,
     actions: gtk::Box,
-    reply_row: gtk::Box,
-    reply_entry: gtk::Entry,
+    reply: RefCell<Option<(gtk::Box, gtk::Entry)>>,
     chips: RefCell<Vec<(String, String)>>,
+    service: Rc<Notifications>,
     n: RefCell<Rc<Notification>>,
     on_action: Box<dyn Fn(&str)>,
 }
@@ -56,7 +57,7 @@ impl Card {
             .visible(false)
             .build();
         let glyph = gtk::Label::builder()
-            .css_classes(["notif-glyph", "display"])
+            .css_classes(["notif-glyph", "icon"])
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .hexpand(true)
@@ -78,16 +79,16 @@ impl Card {
         let time = label(&["notif-time", "dim"]);
         time.set_hexpand(true);
         let copy = gtk::Button::builder()
-            .label("写")
+            .child(&util::icon("content_copy"))
             .css_classes(["icon-button", "notif-close"])
-            .tooltip_text("Copy text")
+            .tooltip_text("Скопировать текст")
             .valign(gtk::Align::Center)
             .build();
         util::set_pointer(&copy);
         let close = gtk::Button::builder()
-            .label("×")
+            .child(&util::icon("close"))
             .css_classes(["icon-button", "notif-close"])
-            .tooltip_text("Close")
+            .tooltip_text("Закрыть")
             .valign(gtk::Align::Center)
             .build();
         util::set_pointer(&close);
@@ -119,17 +120,12 @@ impl Card {
             });
             body.add_controller(click_body);
         }
-        let meter = Meter::new();
-        meter.add_css_class("notif-meter");
-        meter.set_hexpand(true);
-        meter.set_visible(false);
-
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["notif-text"])
             .hexpand(true)
             .build();
-        for widget in [header.upcast_ref::<gtk::Widget>(), summary.upcast_ref(), body.upcast_ref(), meter.upcast_ref()] {
+        for widget in [header.upcast_ref::<gtk::Widget>(), summary.upcast_ref(), body.upcast_ref()] {
             column.append(widget);
         }
         let main = gtk::Box::builder().css_classes(["notif-main"]).build();
@@ -140,23 +136,6 @@ impl Card {
             .homogeneous(true)
             .visible(false)
             .build();
-        let reply_entry = gtk::Entry::builder()
-            .placeholder_text("Reply…")
-            .hexpand(true)
-            .css_classes(["set-entry", "notif-reply-entry"])
-            .build();
-        let reply_send = gtk::Button::builder()
-            .label("↵")
-            .tooltip_text("Send reply")
-            .css_classes(["chip", "notif-reply-send"])
-            .build();
-        util::set_pointer(&reply_send);
-        let reply_row = gtk::Box::builder()
-            .css_classes(["notif-reply-row"])
-            .visible(false)
-            .build();
-        reply_row.append(&reply_entry);
-        reply_row.append(&reply_send);
 
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -164,59 +143,38 @@ impl Card {
             .build();
         root.append(&main);
         root.append(&actions);
-        root.append(&reply_row);
 
         let (svc_close, id) = (service.clone(), n.id);
         close.connect_clicked(move |_| svc_close.dismiss(id));
 
         let card = Card(Rc::new(Inner {
             root,
+            column,
             image,
             glyph,
             time,
             app,
             summary,
             body,
-            meter,
+            meter: RefCell::new(None),
             actions,
-            reply_row,
-            reply_entry: reply_entry.clone(),
+            reply: RefCell::new(None),
             chips: RefCell::default(),
+            service: service.clone(),
             n: RefCell::new(n.clone()),
             on_action: Box::new(on_action),
         }));
-        let send_reply = {
-            let (svc, c_weak) = (service.clone(), Rc::downgrade(&card.0));
-            Rc::new(move || {
-                let Some(inner) = c_weak.upgrade() else { return };
-                let text = inner.reply_entry.text();
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    return;
-                }
-                let id = inner.n.borrow().id;
-                inner.reply_entry.set_text("");
-                svc.reply(id, trimmed);
-            })
-        };
-        let s1 = send_reply.clone();
-        reply_entry.connect_activate(move |_| s1());
-        reply_send.connect_clicked(move |_| send_reply());
         let c_weak = Rc::downgrade(&card.0);
         copy.connect_clicked(move |btn| {
             let Some(inner) = c_weak.upgrade() else { return };
             let n = inner.n.borrow();
-            let body = match &n.body {
-                Body::Markup(m) => glib::markup_escape_text(m).to_string(),
-                Body::Plain(t) => t.clone(),
-            };
-            let plain = if body.is_empty() { n.summary.clone() } else { format!("{}\n{body}", n.summary) };
+            let plain = clipboard_text(&n.summary, &n.body);
             util::spawn_argv(&["wl-copy", "--", plain.trim()]);
-            btn.set_label("✓");
+            btn.set_child(Some(&util::icon("check")));
             let b = btn.downgrade();
             glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
                 if let Some(b) = b.upgrade() {
-                    b.set_label("写");
+                    b.set_child(Some(&util::icon("content_copy")));
                 }
             });
         });
@@ -228,8 +186,8 @@ impl Card {
         &self.0.root
     }
 
-    pub fn reply_entry(&self) -> &gtk::Entry {
-        &self.0.reply_entry
+    pub fn reply_entry(&self) -> Option<gtk::Entry> {
+        self.0.reply.borrow().as_ref().map(|(_, e)| e.clone())
     }
 
     pub fn notification(&self) -> Rc<Notification> {
@@ -264,17 +222,25 @@ impl Card {
     pub fn set_icon(&self, n: &Notification) {
         let card = &self.0;
         let image = match &*n.icon.borrow() {
-            IconState::Pending => return,
+            IconState::Pending | IconState::Deferred(_) => return,
             IconState::Ready(Some(Icon::Texture(texture))) => {
                 card.image.set_paintable(Some(texture));
                 true
             }
-            IconState::Ready(Some(Icon::Name(name))) => {
+            IconState::Ready(Some(Icon::Name(name))) if !name.starts_with("dialog-")
+                && gtk::IconTheme::for_display(&card.image.display()).has_icon(name) => {
                 card.image.set_icon_name(Some(name.as_str()));
                 true
             }
-            IconState::Ready(None) => {
-                card.glyph.set_text(glyph(&n.category));
+            IconState::Ready(icon) => {
+                let symbol = match icon {
+                    Some(Icon::Name(name)) if name == "dialog-error" => "error",
+                    Some(Icon::Name(name)) if name == "dialog-warning" => "warning",
+                    Some(Icon::Name(name)) if name == "dialog-information" => "info",
+                    _ if n.critical() => "release_alert",
+                    _ => glyph(&n.category),
+                };
+                card.glyph.set_text(symbol);
                 false
             }
         };
@@ -288,15 +254,27 @@ impl Card {
 
     pub fn refresh_time(&self, now: DateTime<Local>) {
         let time = self.0.n.borrow().time;
-        self.0.time.set_text(&relative_time(time, now));
+        let text = relative_time(time, now);
+        if self.0.time.text() != text {
+            self.0.time.set_text(&text);
+        }
     }
 
     fn show_value(&self, value: Option<i32>) {
-        let meter = &self.0.meter;
         let Some(value) = value else {
-            meter.set_visible(false);
+            if let Some(meter) = self.0.meter.borrow().as_ref() {
+                meter.set_visible(false);
+            }
             return;
         };
+        let meter = self.0.meter.borrow_mut().get_or_insert_with(|| {
+            let meter = Meter::new();
+            meter.add_css_class("notif-meter");
+            meter.set_hexpand(true);
+            meter.set_visible(false);
+            self.0.column.append(&meter);
+            meter
+        }).clone();
         let fraction = f64::from(value) / 100.0;
         if meter.is_visible() {
             meter.animate_to(fraction);
@@ -310,10 +288,49 @@ impl Card {
     /// inline text box; the rest become action chips.
     fn show_chips(&self, actions: &[(String, String)]) {
         let reply_label = actions.iter().find(|(k, _)| k == "inline-reply").map(|(_, l)| l.as_str());
-        self.0.reply_row.set_visible(reply_label.is_some());
         if let Some(lbl) = reply_label {
-            let ph = if lbl.is_empty() { "Reply…" } else { lbl };
-            self.0.reply_entry.set_placeholder_text(Some(ph));
+            let mut slot = self.0.reply.borrow_mut();
+            let (row, entry) = slot.get_or_insert_with(|| {
+                let entry = gtk::Entry::builder()
+                    .placeholder_text("Ответить…")
+                    .hexpand(true)
+                    .css_classes(["set-entry", "notif-reply-entry"])
+                    .build();
+                let send = gtk::Button::builder()
+                    .child(&util::icon("send"))
+                    .tooltip_text("Отправить ответ")
+                    .css_classes(["chip", "notif-reply-send"])
+                    .build();
+                util::set_pointer(&send);
+                let row = gtk::Box::builder().css_classes(["notif-reply-row"]).build();
+                row.append(&entry);
+                row.append(&send);
+                self.0.root.append(&row);
+                let send_reply = {
+                    let (svc, c_weak) = (self.0.service.clone(), Rc::downgrade(&self.0));
+                    Rc::new(move || {
+                        let Some(inner) = c_weak.upgrade() else { return };
+                        let Some((_, entry)) = inner.reply.borrow().as_ref().cloned() else { return };
+                        let text = entry.text();
+                        let trimmed = text.trim();
+                        if trimmed.is_empty() {
+                            return;
+                        }
+                        let id = inner.n.borrow().id;
+                        entry.set_text("");
+                        svc.reply(id, trimmed);
+                    })
+                };
+                let s1 = send_reply.clone();
+                entry.connect_activate(move |_| s1());
+                send.connect_clicked(move |_| send_reply());
+                (row, entry)
+            });
+            let ph = if lbl.is_empty() { "Ответить…" } else { lbl };
+            entry.set_placeholder_text(Some(ph));
+            row.set_visible(true);
+        } else if let Some((row, _)) = self.0.reply.borrow().as_ref() {
+            row.set_visible(false);
         }
         let wanted: Vec<(String, String)> = actions
             .iter()
@@ -366,33 +383,41 @@ fn open_link(uri: &str) {
     util::open_uri(uri);
 }
 
-/// The kanji shown when a notification brings no icon, from its category.
+/// Fall back to a category mark for notifications without an application icon.
 fn glyph(category: &str) -> &'static str {
     match category.split('.').next().unwrap_or_default() {
-        "call" => "電",
-        "device" => "機",
-        "email" => "信",
-        "im" => "話",
-        "network" => "網",
-        "presence" => "人",
-        "transfer" => "送",
-        _ => "知",
+        "call" => "call",
+        "device" => "devices",
+        "email" => "mail",
+        "im" => "chat",
+        "network" => "language",
+        "presence" => "person",
+        "transfer" => "swap_vert",
+        _ => "notifications",
     }
+}
+
+fn clipboard_text(summary: &str, body: &Body) -> String {
+    let body = match body {
+        Body::Markup(m) => markup::plain(m),
+        Body::Plain(t) => t.clone(),
+    };
+    [summary, body.as_str()].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 fn relative_time(then: DateTime<Local>, now: DateTime<Local>) -> String {
     let seconds = (now - then).num_seconds();
     if seconds < 60 {
-        return "now".into();
+        return "сейчас".into();
     }
     if seconds < 3600 {
-        return format!("{} min ago", seconds / 60);
+        return format!("{} мин назад", seconds / 60);
     }
     let (day, today) = (then.date_naive(), now.date_naive());
     if day == today {
-        format!("{} h ago", seconds / 3600)
+        format!("{} ч назад", seconds / 3600)
     } else if today.pred_opt() == Some(day) {
-        "yesterday".into()
+        "вчера".into()
     } else {
         then.format("%d.%m").to_string()
     }
@@ -405,24 +430,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn copy_has_the_same_text_as_the_visible_body() {
+        let body = Body::from_client("<b>План</b> &amp; задачи<br>Пятница");
+        assert_eq!(clipboard_text("Сегодня", &body), "Сегодня\nПлан & задачи\nПятница");
+        assert_eq!(clipboard_text("", &Body::Plain("a < b".into())), "a < b");
+    }
+
+    #[test]
     fn relative_times() {
         let at = |d, h, m| Local.with_ymd_and_hms(2026, 10, d, h, m, 0).single().expect("local time");
         let now = at(22, 12, 0);
-        assert_eq!(relative_time(now - Duration::seconds(59), now), "now");
-        assert_eq!(relative_time(now + Duration::seconds(30), now), "now");
-        assert_eq!(relative_time(at(22, 11, 55), now), "5 min ago");
-        assert_eq!(relative_time(at(22, 11, 0), now), "1 h ago");
-        assert_eq!(relative_time(at(22, 9, 59), now), "2 h ago");
-        assert_eq!(relative_time(at(21, 23, 0), at(22, 1, 0)), "yesterday");
-        assert_eq!(relative_time(at(21, 8, 0), now), "yesterday");
+        assert_eq!(relative_time(now - Duration::seconds(59), now), "сейчас");
+        assert_eq!(relative_time(now + Duration::seconds(30), now), "сейчас");
+        assert_eq!(relative_time(at(22, 11, 55), now), "5 мин назад");
+        assert_eq!(relative_time(at(22, 11, 0), now), "1 ч назад");
+        assert_eq!(relative_time(at(22, 9, 59), now), "2 ч назад");
+        assert_eq!(relative_time(at(21, 23, 0), at(22, 1, 0)), "вчера");
+        assert_eq!(relative_time(at(21, 8, 0), now), "вчера");
         assert_eq!(relative_time(at(19, 8, 0), now), "19.10");
     }
 
     #[test]
     fn category_glyphs() {
-        assert_eq!(glyph("email.arrived"), "信");
-        assert_eq!(glyph("im"), "話");
-        assert_eq!(glyph("x-vendor.thing"), "知");
-        assert_eq!(glyph(""), "知");
+        assert_eq!(glyph("email.arrived"), "mail");
+        assert_eq!(glyph("im"), "chat");
+        assert_eq!(glyph("x-vendor.thing"), "notifications");
+        assert_eq!(glyph(""), "notifications");
     }
 }

@@ -12,24 +12,34 @@ use crate::util;
 const CLOSE_DELAY: Duration = Duration::from_millis(300);
 
 const ACTIONS: [(&str, &str, &[&str]); 4] = [
-    ("screenshot_region", "Screenshot region", &["yamato-shot", "region"]),
-    ("screenshot_monitor", "Screenshot", &["yamato-shot", "output"]),
-    ("screen_record", "Record region with sound", &["yamato-record", "region-sound"]),
-    ("videocam", "Record screen with sound", &["yamato-record", "full"]),
+    ("screenshot_region", "Снимок области", &["yamato-shot", "region"]),
+    ("screenshot_monitor", "Снимок экрана", &["yamato-shot", "output"]),
+    ("screen_record", "Выбрать звук для записи области", &["yamato-msg", "recorder", "region"]),
+    ("videocam", "Выбрать звук для записи экрана", &["yamato-msg", "recorder", "full"]),
 ];
 
 pub fn build(close: Rc<dyn Fn()>) -> gtk::Widget {
     let buttons = gtk::Box::builder()
         .homogeneous(true)
-        .halign(gtk::Align::Center)
+        .hexpand(true)
         .css_classes(["overlay-recorder-buttons"])
         .build();
-    for (icon, tip, argv) in ACTIONS {
+    for (i, (icon, tip, argv)) in ACTIONS.into_iter().enumerate() {
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+        let glyph = util::icon(icon);
+        content.append(&glyph);
+        let mode = if i < 2 { "Снимок" } else { "Видео" };
+        let area = if i % 2 == 0 { "Область" } else { "Экран" };
+        content.append(&gtk::Label::builder().label(mode).css_classes(["capture-mode"]).build());
+        content.append(&gtk::Label::builder().label(area).css_classes(["capture-area"]).build());
         let button = gtk::Button::builder()
-            .child(&util::icon(icon))
+            .child(&content)
             .tooltip_text(tip)
-            .css_classes(["overlay-round"])
+            .css_classes(["overlay-capture"])
             .build();
+        button.update_property(&[gtk::accessible::Property::Label(tip)]);
+        if i >= 2 { button.add_css_class("video"); }
+        util::set_pointer(&button);
         let close = close.clone();
         button.connect_clicked(move |_| {
             close();
@@ -40,12 +50,13 @@ pub fn build(close: Rc<dyn Fn()>) -> gtk::Widget {
 
     let folder = gtk::Box::builder().halign(gtk::Align::Center).build();
     folder.append(&util::icon("animated_images"));
-    folder.append(&gtk::Label::new(Some("Open recordings folder")));
+    folder.append(&gtk::Label::new(Some("Открыть записи")));
     let open = gtk::Button::builder()
         .child(&folder)
         .halign(gtk::Align::Center)
         .css_classes(["overlay-pill"])
         .build();
+    util::set_pointer(&open);
     open.connect_clicked(move |_| {
         close();
         let dir = glib::user_special_dir(glib::UserDirectory::Videos)

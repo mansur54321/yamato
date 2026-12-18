@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
-use gtk::{glib, prelude::*};
+use gtk::{gio, glib, prelude::*};
 use serde::{Deserialize, Serialize};
 
 use super::icon::{Icon, IconState, Source};
@@ -56,6 +56,12 @@ pub fn attach(service: &Rc<Notifications>) {
     let weak = Rc::downgrade(service);
     service.subscribe(move |event| {
         if matches!(event, Event::Panel(_)) {
+            return glib::ControlFlow::Continue;
+        }
+        // Re-hydrating an icon already persisted on disk does not change the store.
+        if let Event::Icon(n) = event
+            && n.saved_icon.borrow().is_some()
+        {
             return glib::ControlFlow::Continue;
         }
         let Some(service) = weak.upgrade() else {
@@ -119,40 +125,68 @@ fn restore(service: &Rc<Notifications>) {
 fn save(service: &Notifications) {
     let dir = icon_dir();
     let mut kept = HashSet::new();
-    let saved: Vec<Saved> = service.history().iter().map(|n| to_saved(n, &dir, &mut kept)).collect();
+    let mut pngs: Vec<(PathBuf, glib::Bytes)> = Vec::new();
+    let saved: Vec<Saved> = service.history().iter().map(|n| to_saved(n, &dir, &mut kept, &mut pngs)).collect();
     let path = file();
-    let result = serde_json::to_vec(&saved)
-        .map_err(std::io::Error::other)
-        .and_then(|json| util::write_atomic(&path, &json));
-    if let Err(e) = result {
-        log::warn!("notifications: saving {}: {e}", path.display());
-    }
-    // Pictures of entries that are gone.
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            if !kept.contains(&entry.path()) {
-                let _ = std::fs::remove_file(entry.path());
+    gio::spawn_blocking(move || {
+        for (icon_path, bytes) in pngs {
+            if let Err(e) = util::write_atomic(&icon_path, &bytes) {
+                log::warn!("notifications: saving {}: {e}", icon_path.display());
             }
         }
-    }
+        let result = serde_json::to_vec(&saved)
+            .map_err(std::io::Error::other)
+            .and_then(|json| util::write_atomic(&path, &json));
+        if let Err(e) = result {
+            log::warn!("notifications: saving {}: {e}", path.display());
+        }
+        // Pictures of entries that are gone.
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if !kept.contains(&entry.path()) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    });
 }
 
-fn to_saved(n: &Notification, dir: &Path, kept: &mut HashSet<PathBuf>) -> Saved {
+fn to_saved(
+    n: &Notification,
+    dir: &Path,
+    kept: &mut HashSet<PathBuf>,
+    pngs: &mut Vec<(PathBuf, glib::Bytes)>,
+) -> Saved {
     let (body, markup) = match &n.body {
         Body::Markup(s) => (s.clone(), true),
         Body::Plain(s) => (s.clone(), false),
     };
     let icon = match &*n.icon.borrow() {
         IconState::Ready(Some(Icon::Name(name))) => Some(name.clone()),
-        IconState::Ready(Some(Icon::Texture(texture))) => {
-            let path = dir.join(format!("{:016x}.png", key(n)));
-            let written = path.exists() || util::write_atomic(&path, &texture.save_to_png_bytes()).is_ok();
-            written.then(|| {
-                kept.insert(path.clone());
-                path.to_string_lossy().into_owned()
-            })
+        IconState::Deferred(path) => {
+            kept.insert(path.clone());
+            Some(path.to_string_lossy().into_owned())
         }
-        _ => None,
+        IconState::Ready(Some(Icon::Texture(texture))) => {
+            let existing = n.saved_icon.borrow().clone();
+            let path = match existing {
+                Some(p) if p.exists() => p,
+                _ => {
+                    let p = dir.join(format!("{:016x}.png", key(n)));
+                    if !p.exists() {
+                        pngs.push((p.clone(), texture.save_to_png_bytes()));
+                    }
+                    *n.saved_icon.borrow_mut() = Some(p.clone());
+                    p
+                }
+            };
+            kept.insert(path.clone());
+            Some(path.to_string_lossy().into_owned())
+        }
+        _ => n.saved_icon.borrow().as_ref().map(|p| {
+            kept.insert(p.clone());
+            p.to_string_lossy().into_owned()
+        }),
     };
     Saved {
         app: n.app_name.clone(),
@@ -171,9 +205,9 @@ fn to_saved(n: &Notification, dir: &Path, kept: &mut HashSet<PathBuf>) -> Saved 
     }
 }
 
-/// Names an entry's picture by what survives a restore, plus id to prevent burst collisions.
+/// Names an entry's picture strictly by fields that survive a restore.
 fn key(n: &Notification) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (n.time.timestamp_millis(), n.id, &n.app_name, &n.summary).hash(&mut h);
+    (n.time.timestamp_millis(), n.time.timestamp_subsec_nanos(), &n.app_name, &n.summary).hash(&mut h);
     h.finish()
 }

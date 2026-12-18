@@ -2,19 +2,19 @@
 //! to pick a profile or switch the VPN on and off. Without the helper the pill
 //! stays in its neutral "unknown" look.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
-use std::rc::Rc;
-use std::time::Duration;
+use std::rc::{Rc, Weak};
 
 use gtk::{gio, glib, prelude::*};
 use serde::Deserialize;
 
-use crate::util;
+use crate::app::Shell;
+use crate::features::network::{self, Network};
+use crate::util::{self, Subscribers};
 
 const STATUS: &str = "/usr/local/libexec/wifi-vpn/status.py";
 const POWER_OFF: &str = "/usr/local/bin/wifi-vpn-power-off";
-const PERIOD: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -33,16 +33,103 @@ struct Profile {
     name: String,
 }
 
-struct Vpn {
-    button: glib::WeakRef<gtk::Button>,
-    body: glib::WeakRef<gtk::Box>,
+struct VpnStore {
     status: RefCell<Option<VpnStatus>>,
-    busy: RefCell<bool>,
-    polling: std::cell::Cell<bool>,
+    busy: Cell<bool>,
+    polling: Cell<bool>,
+    poll_pending: Cell<bool>,
     error: RefCell<String>,
+    changed: Subscribers<()>,
 }
 
-pub fn vpn() -> gtk::Widget {
+thread_local! {
+    static STORE: RefCell<Weak<VpnStore>> = const { RefCell::new(Weak::new()) };
+}
+
+impl VpnStore {
+    fn shared(shell: &Shell) -> Rc<Self> {
+        STORE.with(|slot| {
+            if let Some(store) = slot.borrow().upgrade() {
+                return store;
+            }
+            let store = Rc::new(Self {
+                status: RefCell::new(None),
+                busy: Cell::new(false),
+                polling: Cell::new(false),
+                poll_pending: Cell::new(false),
+                error: RefCell::default(),
+                changed: Subscribers::default(),
+            });
+            *slot.borrow_mut() = Rc::downgrade(&store);
+            if let Some(net) = shell.get::<Network>() {
+                let weak = Rc::downgrade(&store);
+                let last_sig = RefCell::new(None);
+                net.subscribe(move |state| {
+                    let Some(store) = weak.upgrade() else {
+                        return glib::ControlFlow::Break;
+                    };
+                    let sig = network::net_vpn_sig(state);
+                    if last_sig.borrow().as_ref() != Some(&sig) {
+                        last_sig.replace(Some(sig));
+                        store.poll();
+                    }
+                    glib::ControlFlow::Continue
+                });
+            } else {
+                store.poll();
+            }
+            store
+        })
+    }
+
+    fn known(&self) -> Option<bool> {
+        self.status.borrow().as_ref().filter(|s| s.available).map(|s| s.active)
+    }
+
+    fn poll(self: &Rc<Self>) {
+        if self.polling.replace(true) {
+            self.poll_pending.set(true);
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        run(&[STATUS], move |ok, out| {
+            let Some(store) = weak.upgrade() else { return };
+            store.polling.set(false);
+            let status = if ok { serde_json::from_str::<VpnStatus>(&out).ok() } else { None };
+            if *store.status.borrow() != status {
+                store.status.replace(status);
+                store.changed.emit(&());
+            }
+            if store.poll_pending.replace(false) {
+                store.poll();
+            }
+        });
+    }
+
+    fn act(self: &Rc<Self>, argv: &[&str], failure: &'static str) {
+        self.busy.set(true);
+        self.error.replace(String::new());
+        self.changed.emit(&());
+        let weak = Rc::downgrade(self);
+        run(argv, move |ok, _| {
+            let Some(store) = weak.upgrade() else { return };
+            store.busy.set(false);
+            if !ok {
+                store.error.replace(failure.into());
+            }
+            store.changed.emit(&());
+            store.poll();
+        });
+    }
+}
+
+struct Vpn {
+    store: Rc<VpnStore>,
+    button: glib::WeakRef<gtk::Button>,
+    body: glib::WeakRef<gtk::Box>,
+}
+
+pub fn vpn(shell: &Shell) -> gtk::Widget {
     let strike = gtk::Box::builder()
         .css_classes(["ii-vpn-strike"])
         .halign(gtk::Align::Center)
@@ -65,50 +152,41 @@ pub fn vpn() -> gtk::Widget {
     }
 
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).width_request(260).build();
-    let popover = gtk::Popover::builder().css_classes(["ii-popup"]).child(&body).has_arrow(false).build();
-    popover.set_parent(&button);
+    let popover = super::popup(&button, &body);
+    let store = VpnStore::shared(shell);
     let vpn = Rc::new(Vpn {
+        store: store.clone(),
         button: button.downgrade(),
         body: body.downgrade(),
-        status: RefCell::new(None),
-        busy: RefCell::new(false),
-        polling: std::cell::Cell::new(false),
-        error: RefCell::default(),
     });
-    let v = vpn.clone();
+    let (v, p_open) = (vpn.clone(), popover.clone());
     button.connect_clicked(move |_| {
+        v.store.poll();
         v.rebuild();
-        popover.popup();
+        p_open.popup();
     });
-    vpn.apply(true);
+    let b_clear = body.downgrade();
+    popover.connect_closed(move |_| {
+        if let Some(body) = b_clear.upgrade() {
+            while let Some(child) = body.first_child() {
+                body.remove(&child);
+            }
+        }
+    });
+    vpn.apply();
 
     let weak = Rc::downgrade(&vpn);
-    poll(&weak);
-    glib::timeout_add_local(PERIOD, move || {
-        let Some(vpn) = weak.upgrade() else { return glib::ControlFlow::Break };
+    store.changed.add(move |_| {
+        let Some(vpn) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
         if vpn.button.upgrade().is_none() {
             return glib::ControlFlow::Break;
         }
-        poll(&weak);
+        vpn.apply();
         glib::ControlFlow::Continue
     });
     button.upcast()
-}
-
-fn poll(weak: &std::rc::Weak<Vpn>) {
-    let Some(vpn) = weak.upgrade() else { return };
-    if vpn.polling.replace(true) {
-        return;
-    }
-    let weak = weak.clone();
-    run(&[STATUS], move |ok, out| {
-        let Some(vpn) = weak.upgrade() else { return };
-        vpn.polling.set(false);
-        let status = if ok { serde_json::from_str::<VpnStatus>(&out).ok() } else { None };
-        let changed = *vpn.status.borrow() != status;
-        vpn.status.replace(status);
-        vpn.apply(changed);
-    });
 }
 
 /// Runs `argv` and hands over whether it succeeded and its stdout.
@@ -128,21 +206,16 @@ fn run(argv: &[&str], done: impl FnOnce(bool, String) + 'static) {
 }
 
 impl Vpn {
-    /// Known: the helper answered and reports a usable VPN.
-    fn known(&self) -> Option<bool> {
-        self.status.borrow().as_ref().filter(|s| s.available).map(|s| s.active)
-    }
-
-    fn apply(self: &Rc<Self>, changed: bool) {
+    fn apply(self: &Rc<Self>) {
         let Some(button) = self.button.upgrade() else { return };
-        let known = self.known();
+        let known = self.store.known();
         for (class, on) in [("active", known == Some(true)), ("inactive", known == Some(false))] {
             if on { button.add_css_class(class) } else { button.remove_css_class(class) }
         }
         if let Some(strike) = button.child().and_downcast::<gtk::Overlay>().and_then(|o| o.last_child()) {
             strike.set_visible(known == Some(false));
         }
-        if changed && self.body.upgrade().is_some_and(|b| b.is_mapped()) {
+        if self.body.upgrade().is_some_and(|b| b.is_mapped()) {
             self.rebuild();
         }
     }
@@ -161,8 +234,8 @@ impl Vpn {
             let label = gtk::Label::builder().label(text).wrap(true).xalign(0.0).css_classes([class]).build();
             body.append(&label);
         };
-        let status = self.status.borrow().clone();
-        let busy = *self.busy.borrow();
+        let status = self.store.status.borrow().clone();
+        let busy = self.store.busy.get();
         if busy {
             note("Applying VPN settings…", "dim");
         }
@@ -175,7 +248,7 @@ impl Vpn {
         if !status.connection_available {
             note("Connect to Wi-Fi or a wired network", "dim");
         }
-        let error = self.error.borrow().clone();
+        let error = self.store.error.borrow().clone();
         if !error.is_empty() {
             note(&error, "ii-error");
         }
@@ -193,12 +266,12 @@ impl Vpn {
             if selected {
                 button.add_css_class("selected");
             }
-            let v = Rc::downgrade(self);
+            let s = Rc::downgrade(&self.store);
             let id = profile.id.clone();
             button.connect_clicked(move |_| {
-                if let Some(v) = v.upgrade() {
+                if let Some(s) = s.upgrade() {
                     let unit = format!("wifi-vpn-select@{id}.service");
-                    v.act(&["systemctl", "start", &unit], "Could not switch the profile. Try again.");
+                    s.act(&["systemctl", "start", &unit], "Could not switch the profile. Try again.");
                 }
             });
             body.append(&button);
@@ -209,33 +282,17 @@ impl Vpn {
         row.append(&util::icon(icon));
         row.append(&gtk::Label::new(Some(label)));
         let power = gtk::Button::builder().child(&row).css_classes(["ii-vpn-profile"]).sensitive(!busy).build();
-        let v = Rc::downgrade(self);
+        let s = Rc::downgrade(&self.store);
         let active = status.active;
         power.connect_clicked(move |_| {
-            if let Some(v) = v.upgrade() {
+            if let Some(s) = s.upgrade() {
                 if active {
-                    v.act(&[POWER_OFF], "VPN still on: cancelled or the password was not confirmed.");
+                    s.act(&[POWER_OFF], "VPN still on: cancelled or the password was not confirmed.");
                 } else {
-                    v.act(&["systemctl", "start", "wifi-vpn-power@on.service"], "Could not turn VPN on. Try again.");
+                    s.act(&["systemctl", "start", "wifi-vpn-power@on.service"], "Could not turn VPN on. Try again.");
                 }
             }
         });
         body.append(&power);
-    }
-
-    fn act(self: &Rc<Self>, argv: &[&str], failure: &'static str) {
-        self.busy.replace(true);
-        self.error.replace(String::new());
-        self.rebuild();
-        let weak = Rc::downgrade(self);
-        run(argv, move |ok, _| {
-            let Some(vpn) = weak.upgrade() else { return };
-            vpn.busy.replace(false);
-            if !ok {
-                vpn.error.replace(failure.into());
-            }
-            poll(&weak);
-            vpn.rebuild();
-        });
     }
 }

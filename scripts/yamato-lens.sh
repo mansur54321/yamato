@@ -1,28 +1,63 @@
 #!/usr/bin/env bash
-# Google Lens on a screen region, the way Hyprland's Super+Shift+A does it: the
-# snapshot goes to uguu.se (public, deleted after a few hours) and Lens opens
-# it by URL in the browser.
+# Select a region and submit it straight to Google Lens. Never publish it to a file host.
 set -euo pipefail
+umask 077
 
 pidof -q slurp && exit 0
-# The screen is frozen while the region is chosen (hyprpicker's still frame on
-# top), so the cut is the frame that was on screen, not whatever moved since.
+for tool in grim slurp curl xdg-open; do
+    if ! command -v "$tool" >/dev/null; then
+        notify-send -a Yamato -i dialog-error "Google Lens" "Не найден $tool"
+        exit 1
+    fi
+done
+
+img=$(mktemp --tmpdir="${XDG_RUNTIME_DIR:-/tmp}" yamato-lens-XXXXXX.png)
 freeze=
+thaw() {
+    if [[ -n $freeze ]]; then
+        kill "$freeze" 2>/dev/null || true
+        wait "$freeze" 2>/dev/null || true
+        freeze=
+    fi
+}
+trap 'thaw; rm -f -- "$img"' EXIT
 if command -v hyprpicker >/dev/null; then
     hyprpicker -r -z >/dev/null 2>&1 &
     freeze=$!
     sleep 0.2
 fi
-img=$(mktemp --tmpdir yamato-lens-XXXXXX.png)
-trap 'rm -f "$img"; [[ -z $freeze ]] || kill "$freeze" 2>/dev/null || true' EXIT
 region=$(slurp) || exit 0
-grim -g "$region" "$img"
-[[ -z $freeze ]] || kill "$freeze" 2>/dev/null || true
-
-url=$(curl -sS --max-time 30 -F "files[]=@$img" https://uguu.se/upload |
-    jq -r '.files[0].url // empty | @uri') || url=
-if [[ -z $url ]]; then
-    notify-send -a yamato -i dialog-error "Google Lens" "Не удалось загрузить снимок"
+[[ -n $region ]] || exit 0
+if ! grim -g "$region" "$img" || [[ ! -s $img ]]; then
+    thaw
+    notify-send -a Yamato -i dialog-error "Google Lens" "Не удалось снять выбранную область"
     exit 1
 fi
-xdg-open "https://lens.google.com/uploadbyurl?url=$url"
+thaw
+
+yamato-msg osd lens "Поиск в Google Lens…" 2>/dev/null || true
+# Use the file form from Chromium's Lens search. Follow only a result in the browser,
+# never replay the multipart POST to a redirected host.
+endpoint="https://lens.google.com/v3/upload?ep=cntpubb&hl=ru&st=$(date +%s%3N)"
+target=$(curl -q -fsS --proto '=https' --connect-timeout 6 --max-time 24 \
+    -F "encoded_image=@$img;type=image/png;filename=region.png" \
+    -o /dev/null -w '%{redirect_url}' "$endpoint") || target=
+case "$target" in
+    https://lens.google.com/search\?*|https://www.google.com/search\?*|https://consent.google.com/m\?*)
+        if xdg-open "$target"; then exit 0; fi
+        reason="Не удалось открыть результат в браузере" ;;
+    *) reason="Google Lens не вернул результат" ;;
+esac
+
+# Leave the clipboard alone unless the user chooses the alternative.
+if command -v wl-copy >/dev/null; then
+    choice=$(timeout 25 notify-send -e -t 20000 -a Yamato -i dialog-warning \
+        --action="copy=Скопировать и открыть поиск" "Google Lens" "$reason. Можно вставить снимок вручную.") || choice=
+    if [[ $choice == copy ]] && wl-copy --type image/png < "$img"; then
+        xdg-open "https://images.google.com/?hl=ru"
+        exit 0
+    fi
+else
+    notify-send -a Yamato -i dialog-error "Google Lens" "$reason"
+fi
+exit 1

@@ -2,6 +2,7 @@
 //! the popups, the centre and the bar indicator follow.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -91,6 +92,9 @@ pub struct Notification {
     pub time: DateTime<Local>,
     pub unread: Cell<bool>,
     pub icon: RefCell<IconState>,
+    /// Disk PNG persisted by `store.rs`; lets closed views drop GPU/CPU textures
+    /// and reload them lazily without re-encoding.
+    pub saved_icon: RefCell<Option<PathBuf>>,
 }
 
 impl Notification {
@@ -111,6 +115,7 @@ impl Notification {
             timeout: req.timeout,
             time: Local::now(),
             icon: RefCell::new(IconState::Pending),
+            saved_icon: RefCell::new(None),
         };
         (n, req.icons)
     }
@@ -198,10 +203,13 @@ impl Notifications {
         *self.conn.borrow_mut() = Some(conn);
     }
 
-    /// Popups need the bus name, stay away while the centre is open, and only
-    /// critical ones break through do-not-disturb.
+    /// Popups need the bus name, stay away while locked or while the centre is
+    /// open, and only critical ones break through do-not-disturb.
     pub fn wants_popup(&self, n: &Notification) -> bool {
-        self.owned.get() && !self.panel_open.get() && (n.critical() || !self.shell.dnd())
+        self.owned.get()
+            && !self.panel_open.get()
+            && !self.shell.locked()
+            && (n.critical() || !self.shell.dnd())
     }
 
     pub fn set_panel_open(&self, open: bool) {
@@ -251,13 +259,42 @@ impl Notifications {
     }
 
     /// Appends an entry from the saved history (oldest last); no popup, no event.
+    /// Saved PNG files stay deferred on disk until a history view opens.
     pub(super) fn restore(self: &Rc<Self>, req: Request, time: DateTime<Local>, unread: bool) {
         let id = free_id(&self.next_id, &self.list.borrow());
-        let (mut n, icons) = Notification::new(id, req, unread);
+        let (mut n, mut icons) = Notification::new(id, req, unread);
         n.time = time;
         let n = Rc::new(n);
-        icon::resolve(self, &n, icons);
+        if icons.len() == 1 && matches!(icons[0], Source::File(_)) {
+            if let Some(Source::File(path)) = icons.pop() {
+                icon::defer(&n, path);
+            }
+        } else {
+            icon::resolve(self, &n, icons);
+        }
         self.list.borrow_mut().push(n);
+    }
+
+    /// Decodes deferred history icons when the notification centre opens.
+    pub fn ensure_icons(self: &Rc<Self>) {
+        let history = self.history();
+        for n in history {
+            if matches!(*n.icon.borrow(), IconState::Deferred(_)) {
+                icon::hydrate(self, &n);
+            }
+        }
+    }
+
+    /// Drops decoded textures for notifications whose PNG is already saved on disk.
+    pub fn release_cached_icons(&self) {
+        for n in self.list.borrow().iter() {
+            if let Some(path) = n.saved_icon.borrow().clone() {
+                let mut state = n.icon.borrow_mut();
+                if matches!(*state, IconState::Ready(Some(Icon::Texture(_)))) {
+                    *state = IconState::Deferred(path);
+                }
+            }
+        }
     }
 
     /// Removes a notification for good and tells its client why.

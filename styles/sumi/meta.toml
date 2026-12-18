@@ -1,11 +1,11 @@
-# 墨 Sumi: ink on paper turned dark. Opaque, flat, monochrome; one grey scale,
-# red only for what needs attention. No blur, shadows or motion: the cheapest
-# style to draw. No wallpaper, so whatever sets it (live-wallpaper on the
-# laptop) keeps doing so.
+# 墨 Sumi · a monochrome print and restrained motion.
 title = "墨 Sumi"
 emblem = "墨"
+wallpaper = "walls/Вулкан - 5d2pg3.jpg"
 radius = 3.0
 bar_radius = 0.0
 
 [motion]
-enabled = false
+enabled = true
+quick = { stiffness = 1950.0, damping = 1.0 }
+panel = { stiffness = 1230.0, damping = 1.0 }

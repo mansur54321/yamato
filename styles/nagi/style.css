@@ -1,0 +1,205 @@
+/* 凪 · Nagi. Pine ink, jade water, warm paper and the vermilion seal. */
+window {
+  --font: "Noto Sans", "Noto Sans CJK JP", sans-serif;
+  --font-display: "Noto Serif CJK JP", "Noto Serif", serif;
+  --font-mono: "IBM Plex Mono", "JetBrainsMono Nerd Font", monospace;
+  --font-size: 14px;
+  --fg: #ecf3ef;
+  --fg-dim: #acbec4;
+  --bar-bg: rgba(8, 22, 32, 0.91);
+  --card-bg: rgba(12, 29, 40, 0.945);
+  --opaque: #102430;
+  --well: rgba(1, 10, 17, 0.38);
+  --tile: rgba(171, 214, 226, 0.058);
+  --hover: rgba(171, 221, 227, 0.12);
+  --line: rgba(192, 224, 225, 0.15);
+  --accent: #91dece;
+  --accent-fg: #0b262a;
+  --lit: rgba(114, 224, 202, 0.14);
+  --rim: rgba(126, 225, 209, 0.33);
+  --paper: #ffdfac;
+  --lantern: #ffb679;
+  --urgent: #ff9283;
+  --shadow: rgba(0, 6, 14, 0.42);
+  --elevation: inset 0 1px rgba(230, 250, 246, 0.05), 0 3px 7px var(--shadow);
+  --bar-height: 34px;
+  --bar-pad: 0 12px;
+  --radius-small: 8px;
+  --gap: 10px;
+  --card-pad: 18px;
+  --rank-gold: var(--paper);
+  --rank-red: var(--urgent);
+  --net-tunnel: var(--accent);
+  --media-art-size: 100px;
+  --tray-menu-bg: var(--opaque);
+}
+
+selection { background: var(--accent); color: var(--accent-fg); }
+text { caret-color: var(--lantern); }
+tooltip { background: var(--opaque); backdrop-filter: none; padding: 6px 11px; box-shadow: none; }
+scrollbar slider { background: #58717a; min-width: 4px; }
+scrollbar slider:hover, scrollbar slider:active { background: var(--accent); }
+scrolledwindow > undershoot.top, scrolledwindow > undershoot.bottom {
+  background: none;
+  box-shadow: none;
+}
+
+/* The seal is always at the left edge. Only the moving workspace gets a wash of jade. */
+.bar {
+  box-shadow: inset 0 -1px var(--line);
+  font-size: 13px;
+  font-weight: 500;
+  font-feature-settings: "tnum";
+}
+.bar-left { border-spacing: 15px; }
+.bar-right { border-spacing: 9px; }
+.bar .module, .bar button {
+  margin: 4px 0;
+  padding: 0 5px;
+  border-radius: 6px;
+  transition: background-color 130ms ease-out, color 130ms ease-out, transform 105ms ease-out;
+}
+.bar .style_badge, .bar .style_badge:hover {
+  min-width: 26px;
+  padding: 0;
+  border-radius: 5px;
+  background: #a9442d;
+  box-shadow: inset 0 0 0 1px #d57551, inset 0 0 0 3px #a9442d, inset 0 0 0 4px #db845f;
+}
+.bar .style_badge .style-emblem {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffeed0;
+}
+.bar .style_badge:hover .style-emblem { color: white; }
+.bar .style_badge:hover { transform: scale(1.055); }
+.bar .module.workspaces { padding: 0; }
+.ws-items { border-spacing: 3px; }
+.ws-item {
+  min-width: 25px;
+  padding: 0;
+  font-family: "Noto Sans CJK JP", sans-serif;
+  font-weight: 500;
+  font-size: 14px;
+  transition: color 140ms ease-out;
+}
+.ws-item.empty { color: #849ca8; }
+.ws-item.active, .ws-item:hover { color: var(--accent); }
+.ws-item.urgent { color: var(--urgent); }
+.ws-indicator {
+  min-width: 25px;
+  min-height: 24px;
+  margin-bottom: 1px;
+  border-radius: 6px;
+  background: var(--lit);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+.workspaces:not(.focused) .ws-indicator { background: var(--hover); box-shadow: none; }
+.bar .title { font-weight: 400; color: var(--fg-dim); }
+.bar .module.panel-open, .bar .module.panel-open:hover { background: var(--lit); color: var(--accent); }
+.bar .clock-row { border-spacing: 8px; }
+.bar .clock-kanji { color: var(--lantern); font-size: 16px; }
+.bar .clock-time {
+  font: 650 15px "Noto Sans", sans-serif;
+  font-feature-settings: "tnum";
+  color: var(--paper);
+}
+.bar .media-text { font-weight: 400; }
+.bar .res-value, .bar .net-speed, .bar label.pixel:not(.clock-time) {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+.bar .resources { border-spacing: 8px; }
+.bar .res-pair { border-spacing: 4px; }
+.bar .res-tag { font-size: 10px; color: #a1b6c1; font-weight: 600; }
+.bar .res-value { min-width: 30px; }
+.bar .res-pair:nth-child(n+3) .res-value { min-width: 36px; }
+.bar .net-speed { min-width: 30px; }
+.bar .keyboard { font-size: 11px; color: var(--accent); }
+.bar .sidebar-toggle { font-size: 15px; color: var(--paper); }
+.bar .tray { border-spacing: 5px; }
+.bar .tray-item { padding: 1px; }
+.bar .badge { background: var(--lantern); color: #251806; border-radius: 4px; }
+.bar .urgent, .bar .urgent .res-value { color: var(--urgent); }
+
+/* Panels keep a high contrast floor, even over the morning print. */
+.panel-card, .osd-card, .notif-card, popover.tray-menu > contents {
+  box-shadow: var(--elevation);
+}
+.panel-title { font-family: var(--font); font-weight: 600; font-size: 19px; }
+.section-title { color: #acc5cb; font-weight: 600; letter-spacing: 0.065em; font-size: 11px; }
+.panel-section { border-spacing: 8px; }
+.panel-card entry, .set-entry, .net-dns-entry, .agenda-add-task {
+  background: var(--well);
+  border-radius: var(--radius-small);
+}
+.panel-card entry:focus-within { border-color: var(--rim); }
+.row, .chip, .toggle, .icon-button, .session-action, .sbr-toggle, .wps-tool, .sbr-rail-pill,
+.sbr-header-button, .ov-item, .ov-bar-button, .wps-place, .wps-crumb, .ii-tab, .notif-row {
+  transition: background-color 140ms ease-out, color 140ms ease-out, box-shadow 160ms ease-out, transform 100ms ease-out;
+}
+.row.selected, .style-row.active, .toggle.on, .session-action.selected, .chip.active,
+.set-chip:checked, .net-dns-chip.active, .net-wifi-row.on, .ii-tab.current, .ov-item:selected,
+.sbr-toggle.on, .sbr-toggle.expanded.alt.on, .sbr-rail-item.on .sbr-rail-pill, .sbr-subtab.on,
+.sbr-header-button.on, .sbr-notif-footer-button.on, .sbr-cal-cell.today, .wps-place.toggled,
+.wps-crumb.toggled, .wps-address-button.toggled, .wps-item.current {
+  background: var(--lit);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+.toggle.on:hover, .sbr-toggle.on:hover, .style-row.active:hover { background: rgba(114,224,202,0.21); }
+.session-action.armed, .toggle.notif-toggle-dt.on, .sbr-timer-button.reset {
+  background: rgba(255, 125, 106, 0.14);
+  color: var(--urgent);
+  box-shadow: inset 0 0 0 1px rgba(255, 146, 131, 0.4);
+}
+.session-action, .qs-profile, .qt, .sbr-toggle, .sbr-notif-group, .sbr-bottom, .notif-row,
+.ii-toolbar, .wps-side, .wps-address, .sbr-notif-action {
+  background-color: var(--tile);
+  border-radius: 11px;
+}
+.session-action:hover, .qs-profile:hover, .qt:hover, .sbr-toggle:hover, .notif-row:hover,
+.wps-place:hover, .wps-item:hover, .sbr-notif-action:hover { background-color: var(--hover); }
+.sbr-toggle:active, .session-action:active, .wps-tool:active, .sbr-header-button:active { transform: scale(0.965); }
+.session-glyph, .style-row-emblem, .agenda-kanji, .weather-big-glyph { color: var(--paper); }
+.style-row-mark { color: var(--accent); font-size: 11px; }
+.style-row-title { font-weight: 550; }
+.style-row-name { font-size: 12px; }
+.session-label { font-size: 13px; }
+.session-action.selected .session-label { color: var(--fg); }
+
+/* Monospaced figures, with a separate colour for the GPU meter. */
+.sys-panel { min-width: 410px; border-spacing: 13px; }
+.sys-head .mono, .sys-panel .mono { font-size: 13px; }
+.sys-panel .sys-key { font-weight: 550; font-size: 13px; }
+.sys-sort { font-size: 12px; padding: 4px 9px; color: var(--accent); }
+.sys-sort:checked, .sys-gpu { color: var(--lantern); }
+.sys-gauges meter { min-height: 5px; }
+.sys-procs { border-spacing: 12px 5px; }
+.osd-card { background: var(--opaque); backdrop-filter: none; padding: 14px 20px; }
+.osd-glyph { color: var(--paper); }
+.osd-text { font-weight: 550; color: var(--fg); }
+.osd-card meter { min-height: 5px; min-width: 208px; }
+.media-title, .notif-summary { font-weight: 600; }
+.media-art, .notif-icon-slot.photo { border-radius: 10px; }
+.media-play, .set-save, .sbr-timer-button {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-radius: 9px;
+}
+.media-play:hover, .set-save:hover, .sbr-timer-button:hover { background: #b8ecdf; }
+.media-controls { border-spacing: 14px; }
+.media-body { border-spacing: 12px; }
+.media-time { font-size: 13px; }
+.media-chip.active { color: var(--accent); }
+.media-empty { padding: 18px 6px; }
+.notif-body, .sbr-notif-body { color: #ccdadf; }
+.notif-row { margin: 0 7px 6px 0; padding: 10px; }
+.notif-row.selected { background: var(--lit); }
+.notif-close { color: var(--fg-dim); }
+.notif-close:hover { color: var(--urgent); }
+.notif-card.critical { border-color: var(--urgent); }
+.media-controls .icon-button { min-width: 32px; min-height: 34px; }
+.media-controls .media-play { min-width: 44px; }
+.media-controls .icon-button:disabled { opacity: 0.45; }

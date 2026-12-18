@@ -1,10 +1,12 @@
 //! Now playing: the MPRIS bar module and the media panel (album art, a cava
 //! spectrum, seek bar, transport buttons, one chip per player when there are several).
 
-mod art;
+pub(super) mod art;
 mod cava;
+pub(super) mod frequency;
 pub mod mpris;
-mod seek;
+pub(super) mod seek;
+pub(super) mod vinyl;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -39,11 +41,12 @@ const II_OSD_WIDTH: i32 = 180;
 struct Config {
     /// Bar text width in characters before it is ellipsized.
     max_chars: i32,
+    desktop_spectrum: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { max_chars: 40 }
+        Self { max_chars: 40, desktop_spectrum: true }
     }
 }
 
@@ -54,7 +57,7 @@ pub fn init(shell: &Shell) {
     shell.register_panel("media", move |shell| build_panel(shell, &m_panel));
     shell.register_command(
         "media",
-        "[play-pause|next|prev|status]  control or inspect the active MPRIS player",
+        "[play-pause|next|prev|status|spectrum]  control or inspect the active MPRIS player",
         move |_, args| match args.first().map(String::as_str) {
             None | Some("status") => match media.active() {
                 Some(p) => Ok(format!("{:?} · {}", p.status, now_playing_text(&p.artist, &p.title))),
@@ -72,9 +75,73 @@ pub fn init(shell: &Shell) {
                 media.previous();
                 Ok(String::new())
             }
+            Some("spectrum") => Ok(cava::spectrum()),
             Some(other) => Err(format!("unknown `media {other}`, try play-pause|next|prev|status")),
         },
     );
+}
+
+pub(super) fn show_spectrum() -> bool {
+    config::section::<Config>("media").desktop_spectrum
+}
+
+/// Keep the desktop spectrum attached to the lifetime of the player card.
+/// Mapping a second view subscribes it to the same analyser.
+pub(super) fn add_spectrum(
+    shell: &Shell, container: &gtk::Box, media: &Rc<Media>, seek: Option<&SeekBar>, enabled: bool,
+) -> bool {
+    if !enabled || glib::find_program_in_path("cava").is_none() {
+        if let Some(bar) = seek { container.append(bar); }
+        return false;
+    }
+    let cava = cava::Cava::new();
+    cava.observe_desktop(shell);
+    cava.widget().add_css_class("desk-spectrum");
+    if let Some(bar) = seek {
+        container.append(&cava.seek_track(bar));
+    } else {
+        container.append(cava.widget());
+    }
+    let weak = Rc::downgrade(&cava);
+    let update = move |m: &Media| {
+        let Some(cava) = weak.upgrade() else { return glib::ControlFlow::Break };
+        cava.set_running(m.active().is_some_and(|p| p.status == Status::Playing && !p.title.is_empty()));
+        glib::ControlFlow::Continue
+    };
+    update(media);
+    media.connect_changed(update);
+    container.connect_destroy(move |_| cava.set_running(false));
+    true
+}
+
+pub(super) fn output_meter(shell: &Shell) -> gtk::Widget {
+    let slot = gtk::Box::builder().halign(gtk::Align::End).valign(gtk::Align::Center).build();
+    let view = cava::Cava::new();
+    view.widget().add_css_class("mixer-spectrum");
+    view.widget().set_opacity(0.);
+    view.widget().set_hexpand(false);
+    slot.append(view.widget());
+    frequency::listen(shell, &view);
+    slot.connect_destroy(move |_| view.set_running(false));
+    slot.upcast()
+}
+
+pub(super) fn equalizer(slot: &gtk::Stack) -> bool {
+    if !show_spectrum() || glib::find_program_in_path("cava").is_none() {
+        return false;
+    }
+    let view = cava::Cava::new();
+    view.widget().add_css_class("mi-eq");
+    view.widget().set_hexpand(false);
+    view.widget().set_valign(gtk::Align::Center);
+    slot.add_named(view.widget(), Some("sound"));
+    view.set_running(true);
+    slot.connect_destroy(move |_| view.set_running(false));
+    true
+}
+
+pub(super) fn title_width() -> i32 {
+    config::section::<Config>("media").max_chars.clamp(8, 120)
 }
 
 /// "artist — title", or just the title.
@@ -83,13 +150,13 @@ fn now_playing_text(artist: &str, title: &str) -> String {
 }
 
 /// m:ss, or h:mm:ss from an hour on.
-fn fmt_time(us: i64) -> String {
+pub(super) fn fmt_time(us: i64) -> String {
     let secs = us.max(0) / 1_000_000;
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
-pub fn media(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
+pub fn media(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     let Some(media) = shell.get::<Media>() else {
         return util::placeholder("media");
     };
@@ -97,7 +164,9 @@ pub fn media(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let glyph = gtk::Label::builder().label("曲").css_classes(["media-glyph", "display", "dim"]).build();
     let text = gtk::Label::builder()
         .css_classes(["media-text"])
-        .max_width_chars(cfg.max_chars.max(1))
+        .max_width_chars(cfg.max_chars.clamp(1, match monitor.geometry().width() {
+            1880.. => i32::MAX, 1440.. => 25, 1280.. => 18, _ => 10,
+        }))
         .ellipsize(pango::EllipsizeMode::End)
         .single_line_mode(true)
         .build();
@@ -173,8 +242,9 @@ fn update_bar(root: &gtk::Box, glyph: &gtk::Label, text: &gtk::Label, media: &Me
 }
 
 fn build_panel(shell: &Shell, media: &Rc<Media>) -> Panel {
-    let ii = super::ii_layout();
-    let view = View::new(media.clone(), ii);
+    let ii = shell.style().meta().layout() == crate::style::Layout::Ii;
+    let studio = !ii;
+    let view = View::new(media.clone(), ii, studio, shell);
     let placement = if ii { Placement::TopLeft } else { Placement::TopRight };
     let panel = Panel::new(shell, "media", placement, Reveal::Down, &view.root);
     let window = panel.window().clone();
@@ -183,6 +253,7 @@ fn build_panel(shell: &Shell, media: &Rc<Media>) -> Panel {
     // focus; Tab still moves between the controls.
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let s = shell.clone();
     let weak = Rc::downgrade(&view);
     keys.connect_key_pressed(move |_, key, _, state| {
         let modifiers = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK;
@@ -196,6 +267,9 @@ fn build_panel(shell: &Shell, media: &Rc<Media>) -> Panel {
             gdk::Key::Right if shift => view.media.next(),
             gdk::Key::Left => view.media.seek_by(-SEEK_STEP_US),
             gdk::Key::Right => view.media.seek_by(SEEK_STEP_US),
+            gdk::Key::Down if studio && !shift => {
+                let _ = s.close_panel("media");
+            }
             _ => return glib::Propagation::Proceed,
         }
         glib::Propagation::Stop
@@ -218,6 +292,15 @@ fn build_panel(shell: &Shell, media: &Rc<Media>) -> Panel {
             view.open.set(false);
             view.cancel_tick();
             view.cava.set_running(false);
+        }
+    });
+    let weak = Rc::downgrade(&view);
+    panel.connect_hidden(move || {
+        if let Some(view) = weak.upgrade() {
+            view.art_generation.set(view.art_generation.get() + 1);
+            view.art_url.borrow_mut().clear();
+            view.show_art(None);
+            util::trim_heap();
         }
     });
     // The panel keeps the view alive through this handler.
@@ -252,7 +335,7 @@ fn ii_place(window: &gtk::Window) {
 
 struct Chip {
     bus_name: String,
-    name: String,
+    label: gtk::Label,
     button: gtk::Button,
 }
 
@@ -260,6 +343,7 @@ struct View {
     media: Rc<Media>,
     /// quickshell ii's card: blurred art behind, Material icons on the buttons.
     ii: bool,
+    studio: bool,
     /// The blurred copy of the art behind an ii card.
     backdrop: Option<gtk::Picture>,
     root: gtk::Box,
@@ -268,12 +352,14 @@ struct View {
     body: gtk::Box,
     empty: gtk::Label,
     art_glyph: gtk::Label,
+    vinyl: Option<vinyl::Vinyl>,
     picture: gtk::Picture,
     title: gtk::Label,
     artist: gtk::Label,
     album: gtk::Label,
     seek: SeekBar,
     cava: Rc<cava::Cava>,
+    spectrum: gtk::Revealer,
     /// The elapsed label follows the pointer while the seek bar is dragged.
     previewing: Cell<bool>,
     elapsed: gtk::Label,
@@ -311,9 +397,9 @@ fn set_optional(label: &gtk::Label, text: &str) {
 }
 
 impl View {
-    fn new(media: Rc<Media>, ii: bool) -> Rc<Self> {
+    fn new(media: Rc<Media>, ii: bool, studio: bool, shell: &Shell) -> Rc<Self> {
         let header = text_label(&["section-title"]);
-        header.set_visible(!ii);
+        header.set_visible(!ii && !studio);
 
         let art_glyph = gtk::Label::builder()
             .label("曲")
@@ -329,9 +415,18 @@ impl View {
             .valign(gtk::Align::Start)
             .child(&art_glyph)
             .build();
-        art.add_overlay(&picture);
+        let vinyl = if studio {
+            art_glyph.set_visible(false);
+            let record = vinyl::Vinyl::new(&picture);
+            record.add_css_class("full");
+            art.add_overlay(&record);
+            Some(record)
+        } else {
+            art.add_overlay(&picture);
+            None
+        };
         art.set_overflow(gtk::Overflow::Hidden);
-        art.set_tooltip_text(Some("Focus player"));
+        art.set_tooltip_text(Some("Открыть приложение плеера"));
         util::set_pointer(&art);
         let raise_click = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
         let m_raise = media.clone();
@@ -343,7 +438,7 @@ impl View {
         title.set_wrap(true);
         title.set_wrap_mode(pango::WrapMode::WordChar);
         title.set_lines(2);
-        if ii {
+        if ii || studio {
             title.set_max_width_chars(1);
             title.set_hexpand(true);
         } else {
@@ -353,7 +448,7 @@ impl View {
         let album = text_label(&["media-album", "dim"]);
         for label in [&artist, &album] {
             label.set_ellipsize(pango::EllipsizeMode::End);
-            label.set_max_width_chars(if ii { 1 } else { 28 });
+            label.set_max_width_chars(if ii || studio { 1 } else { 28 });
             label.set_single_line_mode(true);
         }
         let info = vbox("media-info");
@@ -368,6 +463,11 @@ impl View {
         let seek = SeekBar::new();
         seek.set_hexpand(true);
         let cava = cava::Cava::new();
+        let spectrum = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideDown)
+            .transition_duration(if studio { 0 } else { 155 })
+            .child(cava.widget())
+            .build();
         let elapsed = text_label(&["media-time", "pixel"]);
         let total = text_label(&["media-time", "pixel", "dim"]);
         total.set_hexpand(true);
@@ -382,7 +482,7 @@ impl View {
             if !ii {
                 button.set_tooltip_text(Some(tip));
             }
-            if ii {
+            if ii || studio {
                 let icon = util::icon(icon);
                 icon.add_css_class("fill");
                 button.set_child(Some(&icon));
@@ -391,11 +491,11 @@ impl View {
             }
             button
         };
-        let shuffle = button("⇄", "shuffle", "media-shuffle", "Shuffle");
-        let prev = button(PREV, "skip_previous", "media-prev", "Previous");
-        let play = button(PLAY, "play_arrow", "media-play", "Play");
-        let next = button(NEXT, "skip_next", "media-next", "Next");
-        let loop_btn = button("↻", "repeat", "media-loop", "Repeat");
+        let shuffle = button("⇄", "shuffle", "media-shuffle", "Перемешать");
+        let prev = button(PREV, "skip_previous", "media-prev", "Предыдущий трек");
+        let play = button(PLAY, "play_arrow", "media-play", "Воспроизвести");
+        let next = button(NEXT, "skip_next", "media-next", "Следующий трек");
+        let loop_btn = button("↻", "repeat", "media-loop", "Повтор");
         shuffle.set_visible(false);
         loop_btn.set_visible(false);
         for b in [&shuffle, &prev, &play, &next, &loop_btn] {
@@ -414,7 +514,45 @@ impl View {
 
         let body = vbox("media-body");
         let mut backdrop = None;
-        if ii {
+        if studio {
+            art.add_css_class("studio-cover");
+            art.set_valign(gtk::Align::Center);
+            let top = gtk::Box::builder().css_classes(["studio-caption"]).spacing(8).build();
+            top.append(&info);
+            let close = gtk::Button::builder().css_classes(["studio-close"]).child(&util::icon("keyboard_arrow_down"))
+                .tooltip_text("Свернуть").valign(gtk::Align::Start).halign(gtk::Align::End).build();
+            util::set_pointer(&close);
+            let s = shell.clone();
+            close.connect_clicked(move |_| { let _ = s.close_panel("media"); });
+            top.append(&close);
+            let details = vbox("studio-details");
+            details.set_valign(gtk::Align::Center);
+            details.set_hexpand(true);
+            times.remove(&elapsed);
+            times.remove(&total);
+            total.set_hexpand(false);
+            seek.set_valign(gtk::Align::Center);
+            let line = gtk::Box::builder().css_classes(["studio-seek"]).spacing(8).build();
+            line.append(&elapsed);
+            line.append(&seek);
+            line.append(&total);
+            for b in [&shuffle, &prev, &play, &next, &loop_btn] { controls.append(b); }
+            details.append(&top);
+            details.append(&spectrum);
+            details.append(&line);
+            details.append(&controls);
+            head.append(&details);
+            let background = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover)
+                .can_shrink(true).css_classes(["studio-backdrop"]).build();
+            let face = gtk::Overlay::builder().css_classes(["studio-card"])
+                .overflow(gtk::Overflow::Hidden).build();
+            face.add_overlay(&background);
+            face.add_overlay(&head);
+            face.set_measure_overlay(&head, true);
+            body.append(&face);
+            body.append(&chips);
+            backdrop = Some(background);
+        } else if ii {
             // Art | title, artist, album; under them the spectrum, the seek bar
             // between the times and ⏮ ⏯ ⏭, all over the blurred art.
             art_glyph.set_label("");
@@ -435,7 +573,7 @@ impl View {
             controls.append(&loop_btn);
             head.append(&info);
             let content = vbox("ii-media-content");
-            for part in [head.upcast_ref::<gtk::Widget>(), cava.widget().upcast_ref(), slider.upcast_ref(), controls.upcast_ref()] {
+            for part in [head.upcast_ref::<gtk::Widget>(), spectrum.upcast_ref(), slider.upcast_ref(), controls.upcast_ref()] {
                 content.append(part);
             }
 
@@ -444,8 +582,10 @@ impl View {
                 .can_shrink(true)
                 .css_classes(["ii-media-backdrop"])
                 .build();
-            let card = gtk::Overlay::builder().css_classes(["ii-media-card"]).child(&picture).build();
+            // The square art must not force the wide ii controls to be square.
+            let card = gtk::Overlay::builder().css_classes(["ii-media-card"]).build();
             card.set_overflow(gtk::Overflow::Hidden);
+            card.add_overlay(&picture);
             card.add_overlay(&gtk::Box::builder().css_classes(["ii-media-shade"]).build());
             card.add_overlay(&content);
             card.set_measure_overlay(&content, true);
@@ -459,12 +599,13 @@ impl View {
             controls.append(&play);
             controls.append(&next);
             controls.append(&loop_btn);
-            for part in [head.upcast_ref::<gtk::Widget>(), cava.widget().upcast_ref(), seek.upcast_ref(), times.upcast_ref(), controls.upcast_ref(), chips.upcast_ref()] {
+            for part in [head.upcast_ref::<gtk::Widget>(), spectrum.upcast_ref(), seek.upcast_ref(), times.upcast_ref(), controls.upcast_ref(), chips.upcast_ref()] {
                 body.append(part);
             }
         }
         let empty = gtk::Label::builder()
-            .label(if ii { "No active player" } else { "Nothing playing" })
+            .label("Включи музыку или видео, чтобы управлять воспроизведением")
+            .wrap(true).max_width_chars(38).justify(gtk::Justification::Center)
             .css_classes(["media-empty", "dim"])
             .build();
         let root = vbox("media-panel");
@@ -475,9 +616,11 @@ impl View {
         if ii {
             root.add_css_class("ii-media");
         }
+        if studio { root.add_css_class("studio"); }
         let view = Rc::new(View {
             media,
             ii,
+            studio,
             backdrop,
             root,
             open: Cell::new(false),
@@ -485,11 +628,13 @@ impl View {
             body,
             empty,
             art_glyph,
+            vinyl,
             picture,
             title,
             artist,
             album,
             seek,
+            spectrum,
             cava,
             previewing: Cell::new(false),
             elapsed,
@@ -574,6 +719,7 @@ impl View {
             self.body.set_visible(false);
             self.empty.set_visible(true);
             self.set_art("");
+            if let Some(record) = &self.vinyl { record.set_playing(false); }
             self.cancel_tick();
             self.cava.set_running(false);
             return;
@@ -581,26 +727,29 @@ impl View {
         self.header.set_label(&format!("再生 · {}", player.name().to_uppercase()));
         self.body.set_visible(true);
         self.empty.set_visible(false);
-        self.title.set_label(if player.title.is_empty() { "Untitled" } else { &player.title });
+        self.title.set_label(if player.title.is_empty() { player.name() } else { &player.title });
+        self.title.set_tooltip_text((!player.title.is_empty()).then_some(player.title.as_str()));
         set_optional(&self.artist, &player.artist);
         set_optional(&self.album, &player.album);
 
         let playing = player.status == Status::Playing;
-        if let Some(icon) = self.play.child().and_downcast::<gtk::Label>().filter(|_| self.ii) {
+        if let Some(record) = &self.vinyl { record.set_playing(playing); }
+        if let Some(icon) = self.play.child().and_downcast::<gtk::Label>().filter(|_| self.ii || self.studio) {
             icon.set_label(if playing { "pause" } else { "play_arrow" });
         } else {
             self.play.set_label(if playing { PAUSE } else { PLAY });
         }
         // The pause bars read better in the mono face; ii's button changes shape.
-        let class = if self.ii { "playing" } else { "mono" };
+        let class = if self.ii || self.studio { "playing" } else { "mono" };
         if playing {
             self.play.add_css_class(class);
         } else {
             self.play.remove_css_class(class);
         }
         if !self.ii {
-            self.play.set_tooltip_text(Some(if playing { "Pause" } else { "Play" }));
+            self.play.set_tooltip_text(Some(if playing { "Пауза" } else { "Воспроизвести" }));
         }
+        self.spectrum.set_reveal_child((playing || self.studio) && self.cava.widget().is_visible());
         self.cava.set_running(self.open.get() && playing);
         self.play.set_sensitive(if playing { player.can_pause } else { player.can_play });
         self.prev.set_sensitive(player.can_prev);
@@ -613,7 +762,7 @@ impl View {
         if let Some(mode) = player.loop_status.as_deref() {
             let active = mode != "None";
             if active { self.loop_btn.add_css_class("accent") } else { self.loop_btn.remove_css_class("accent") }
-            if !self.ii {
+            if !self.ii && !self.studio {
                 self.loop_btn.set_label(if mode == "Track" { "↻1" } else { "↻" });
             } else if let Some(lbl) = self.loop_btn.child().and_downcast::<gtk::Label>() {
                 lbl.set_label(if mode == "Track" { "repeat_one" } else { "repeat" });
@@ -683,7 +832,7 @@ impl View {
             return;
         }
         let weak = Rc::downgrade(self);
-        art::load(url, ART_PX, move |textures| {
+        art::load(url, if self.studio { 448 } else { ART_PX }, move |textures| {
             if let Some(view) = weak.upgrade()
                 && view.art_generation.get() == generation
             {
@@ -694,7 +843,8 @@ impl View {
     }
 
     fn show_art(&self, textures: Option<(gdk::Texture, gdk::Texture)>) {
-        self.art_glyph.set_visible(textures.is_none());
+        self.art_glyph.set_visible(textures.is_none() && !self.studio);
+        if let Some(record) = &self.vinyl { record.set_loaded(textures.is_some()); }
         let (sharp, blurred) = match textures {
             Some((s, b)) => (Some(s), Some(b)),
             None => (None, None),
@@ -709,7 +859,7 @@ impl View {
         let same = {
             let list = self.chip_list.borrow();
             list.len() == players.len()
-                && list.iter().zip(players).all(|(c, p)| c.bus_name == p.bus_name && c.name == p.name())
+                && list.iter().zip(players).all(|(c, p)| c.bus_name == p.bus_name)
         };
         if !same {
             for chip in self.chip_list.take() {
@@ -719,7 +869,11 @@ impl View {
             *self.chip_list.borrow_mut() = list;
         }
         self.chips.set_visible(players.len() > 1);
-        for chip in self.chip_list.borrow().iter() {
+        for (chip, player) in self.chip_list.borrow().iter().zip(players) {
+            let duplicate = players.iter().any(|p| p.bus_name != player.bus_name && p.name() == player.name());
+            let text = if duplicate && !player.title.is_empty() { &player.title } else { player.name() };
+            chip.label.set_label(text);
+            chip.button.set_tooltip_text(Some(&format!("{}\n{}", player.name(), player.title)));
             if active.is_some_and(|p| p.bus_name == chip.bus_name) {
                 chip.button.add_css_class("active");
             } else {
@@ -748,7 +902,7 @@ impl View {
         self.chips.append(&button);
         Chip {
             bus_name: player.bus_name.clone(),
-            name: player.name().to_owned(),
+            label,
             button,
         }
     }

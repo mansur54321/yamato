@@ -181,3 +181,28 @@
   background: var(--hover);
   font-size: 15px;
 }
+
+.wps-preview {
+  background: color-mix(in srgb, var(--card-bg) 38%, var(--accent-fg));
+  padding: 12px;
+  margin: 2px 6px 6px 0;
+  border-radius: var(--radius);
+}
+
+.wps-apply {
+  background: var(--accent);
+  color: var(--accent-fg);
+  padding: 0 18px;
+}
+
+.wps-print { border-radius: 13px; background-color: var(--hover); }
+.wps-item .wps-caption {
+  background-image: linear-gradient(0deg, rgba(5,10,20,0.90), rgba(5,10,20,0.59) 47%, transparent);
+  padding: 24px 13px 12px; color: #f4f8ff;
+}
+.wps-item .wps-name { font: 590 13px "Noto Sans", sans-serif; margin: 0; color: #f4f8ff; }
+.wps-item.album .wps-name { font-size: 18px; letter-spacing: -0.2px; }
+.wps-item .wps-caption .icon { font-size: 21px; color: #f5fcff; }
+.wps-item.current .wps-caption .icon { color: #fff; }
+.wps-item.album .wps-caption { padding: 39px 19px 16px; }
+.wps-item.album { padding: 3px; }

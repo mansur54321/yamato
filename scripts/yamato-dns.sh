@@ -29,15 +29,32 @@ resolv_servers() {
     awk '$1 == "nameserver" { printf "%s%s", sep, $2; sep = " " } END { print "" }' /etc/resolv.conf
 }
 
+is_resolved_stub() {
+    local target
+    target=$(readlink -f /etc/resolv.conf 2>/dev/null || true)
+    [[ $target == */systemd/resolve/* ]] && command -v resolvectl >/dev/null 2>&1
+}
+
+active_servers() {
+    local dev=$1
+    if is_resolved_stub; then
+        resolvectl dns "$dev" 2>/dev/null | sed -E 's/^[^:]+:[[:space:]]*//' | xargs
+    else
+        resolv_servers
+    fi
+}
+
 case ${1:-status} in
 status)
-    read -r uuid _ < <(main_conn)
+    read -r uuid dev < <(main_conn)
     ignore=$(nmcli -g ipv4.ignore-auto-dns connection show "$uuid")
     servers=$(nmcli -g ipv4.dns,ipv6.dns connection show "$uuid" | sed 's/\\:/:/g' | tr ',\n' '  ' | xargs)
     owner=$(head -n 1 /etc/resolv.conf)
-    [[ $owner == *NetworkManager* ]] && owner="nm"
+    if [[ $owner == *NetworkManager* ]] || is_resolved_stub; then
+        owner="nm"
+    fi
     printf 'mode=%s\nservers=%s\nresolv=%s\nowner=%s\n' \
-        "$([[ $ignore == yes ]] && echo manual || echo auto)" "$servers" "$(resolv_servers)" "${owner#\# }"
+        "$([[ $ignore == yes ]] && echo manual || echo auto)" "$servers" "$(active_servers "$dev")" "${owner#\# }"
     ;;
 set)
     shift
@@ -63,14 +80,17 @@ set)
         nmcli connection modify "$uuid" ipv4.dns "${v4[*]+"${v4[*]}"}" ipv4.ignore-auto-dns yes \
             ipv6.dns "${v6[*]+"${v6[*]}"}" ipv6.ignore-auto-dns yes
     fi
-    before=$(resolv_servers)
+    before=$(active_servers "$dev")
     nmcli device reapply "$dev" >/dev/null
-    # NetworkManager rewrites resolv.conf a moment later; the panel reads it next.
+    # NetworkManager updates resolv.conf / systemd-resolved a moment later; the panel reads it next.
     for _ in {1..20}; do
-        [[ $(resolv_servers) != "$before" ]] && break
+        [[ $(active_servers "$dev") != "$before" ]] && break
         sleep 0.1
     done
-    echo "resolv=$(resolv_servers)"
+    if is_resolved_stub; then
+        resolvectl flush-caches >/dev/null 2>&1 || true
+    fi
+    echo "resolv=$(active_servers "$dev")"
     ;;
 *)
     echo "usage: yamato-dns [status | set auto | set IP [IP…]]" >&2

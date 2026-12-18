@@ -3,8 +3,9 @@
 //! characters costs no shaping. Also the way a picture becomes such characters.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
-use gtk::{gdk, graphene, gsk, pango, prelude::*};
+use gtk::{gdk, glib, graphene, gsk, pango, prelude::*};
 
 use super::apple::RAMP;
 
@@ -136,6 +137,137 @@ impl Batch {
     }
 }
 
+/// Quarters of a pixel a glyph may stand off the pixel grid, across and down.
+const PHASES: usize = 4;
+
+/// A glyph's ink as the renderer draws it, cut to its box: `x`, `y` from the
+/// whole pixel its origin falls in.
+struct Ink {
+    x: i32,
+    y: i32,
+    w: usize,
+    h: usize,
+    alpha: Vec<u8>,
+}
+
+/// The characters of `RAMP` as the renderer itself draws them, white on
+/// nothing, at every quarter pixel across and down: a screen of characters is
+/// then put together as one mask on the CPU, not drawn glyph by glyph for every
+/// frame. Made for one cell size and one scale.
+pub struct Atlas {
+    scale: f32,
+    cell: (f32, f32),
+    inks: Vec<Ink>,
+}
+
+impl Atlas {
+    pub fn new(mono: &Mono, renderer: &gsk::Renderer, scale: f32) -> Option<Atlas> {
+        let (cw, ch) = (mono.cw * scale, mono.ch * scale);
+        // Room for any glyph's ink around its origin.
+        let (sw, sh) = ((cw * 3.0).ceil() as usize + 4, (ch * 3.0).ceil() as usize + 4);
+        let (ox, oy) = (cw.ceil() as usize + 2, (ch * 2.0).ceil() as usize + 2);
+        let count = RAMP.len() * PHASES * PHASES;
+        let across = 16;
+        let (tw, th) = (across * sw, count.div_ceil(across) * sh);
+        let units = pango::SCALE as f32 / scale;
+        let mut placed = Vec::with_capacity(count);
+        let mut origins = Vec::with_capacity(count);
+        for i in 0..count {
+            let (c, fy, fx) = (RAMP[i / (PHASES * PHASES)], i / PHASES % PHASES, i % PHASES);
+            let (x, y) = ((i % across * sw + ox) as f32, (i / across * sh + oy) as f32);
+            let (gx, gy) = (x + fx as f32 / PHASES as f32, y + fy as f32 / PHASES as f32);
+            origins.push((x as usize, y as usize));
+            if c != b' ' {
+                placed.push(((gx * units).round() as i32, (gy * units).round() as i32, mono.glyphs[c as usize]));
+            }
+        }
+        // All in white: the ink is the alpha.
+        let batch = Batch { runs: vec![(u32::MAX, placed)], ..Batch::default() };
+        let snapshot = gtk::Snapshot::new();
+        snapshot.scale(scale, scale);
+        batch.draw(mono, &snapshot);
+        let node = snapshot.to_node()?;
+        let texture = renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, tw as f32, th as f32)));
+        let mut pixels = vec![0u8; tw * th * 4];
+        texture.download(&mut pixels, tw * 4);
+        let inks = origins
+            .iter()
+            .enumerate()
+            .map(|(i, &(x0, y0))| {
+                let (left, top) = (i % across * sw, i / across * sh);
+                let at = |x: usize, y: usize| pixels[((top + y) * tw + left + x) * 4 + 3];
+                let rows: Vec<usize> = (0..sh).filter(|&y| (0..sw).any(|x| at(x, y) != 0)).collect();
+                let cols: Vec<usize> = (0..sw).filter(|&x| (0..sh).any(|y| at(x, y) != 0)).collect();
+                let (Some(&y1), Some(&y2), Some(&x1), Some(&x2)) = (rows.first(), rows.last(), cols.first(), cols.last())
+                else {
+                    return Ink { x: 0, y: 0, w: 0, h: 0, alpha: Vec::new() };
+                };
+                let (w, h) = (x2 - x1 + 1, y2 - y1 + 1);
+                let alpha = (y1..=y2).flat_map(|y| (x1..=x2).map(move |x| (x, y))).map(|(x, y)| at(x, y)).collect();
+                Ink { x: (left + x1) as i32 - x0 as i32, y: (top + y1) as i32 - y0 as i32, w, h, alpha }
+            })
+            .collect();
+        Some(Atlas { scale, cell: (mono.cw, mono.ch), inks })
+    }
+
+    pub fn fits(&self, mono: &Mono, scale: f32) -> bool {
+        self.scale == scale && self.cell == (mono.cw, mono.ch)
+    }
+
+    /// `picture` in characters as one node: its colours, a pixel a cell, seen
+    /// through the characters' ink. `size` is the screen's, in pixels.
+    pub fn node(&self, mono: &Mono, picture: &Picture, size: (usize, usize)) -> gsk::RenderNode {
+        let (w, h) = size;
+        // Fresh zeroed memory costs nothing until written; it goes to the texture as it is.
+        let mut mask = vec![0u8; w * h];
+        let mut colours = vec![0u8; picture.cols * picture.rows * 3];
+        let (q, scale) = (PHASES as f32, self.scale);
+        let units = pango::SCALE as f32;
+        for (i, &(level, key)) in picture.cells.iter().enumerate() {
+            if level == 0 {
+                continue;
+            }
+            colours[i * 3..i * 3 + 3].copy_from_slice(&key.to_be_bytes()[..3]);
+            let (col, row) = (i % picture.cols, i / picture.cols);
+            // Where `Batch::put` puts it, in Pango units, then on the screen.
+            let x = (col as f32 * mono.cw * units) as i32 as f32 / units * scale;
+            let y = ((row as f32 * mono.ch + mono.base) * units) as i32 as f32 / units * scale;
+            let (x, y) = ((x * q).round() as i32, (y * q).round() as i32);
+            let (fx, fy) = (x.rem_euclid(PHASES as i32) as usize, y.rem_euclid(PHASES as i32) as usize);
+            let ink = &self.inks[(level as usize * PHASES + fy) * PHASES + fx];
+            let (left, top) = (x.div_euclid(PHASES as i32) + ink.x, y.div_euclid(PHASES as i32) + ink.y);
+            for r in 0..ink.h {
+                let yy = top + r as i32;
+                if yy < 0 || yy >= h as i32 {
+                    continue;
+                }
+                let (from, to) = (left.max(0), (left + ink.w as i32).min(w as i32));
+                if from >= to {
+                    continue;
+                }
+                let src = &ink.alpha[r * ink.w + (from - left) as usize..r * ink.w + (to - left) as usize];
+                let dst = &mut mask[yy as usize * w + from as usize..yy as usize * w + to as usize];
+                for (d, s) in dst.iter_mut().zip(src) {
+                    *d = (*d).max(*s);
+                }
+            }
+        }
+        let ink = gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::A8, &glib::Bytes::from_owned(mask), w);
+        let colours = gdk::MemoryTexture::new(
+            picture.cols as i32,
+            picture.rows as i32,
+            gdk::MemoryFormat::R8g8b8,
+            &glib::Bytes::from_owned(colours),
+            picture.cols * 3,
+        );
+        let grid = graphene::Rect::new(0.0, 0.0, picture.cols as f32 * mono.cw, picture.rows as f32 * mono.ch);
+        let source = gsk::TextureScaleNode::new(&colours, &grid, gsk::ScalingFilter::Nearest);
+        let screen = graphene::Rect::new(0.0, 0.0, w as f32 / scale, h as f32 / scale);
+        let mask = gsk::TextureNode::new(&ink, &screen);
+        gsk::MaskNode::new(source, mask, gsk::MaskMode::Alpha).upcast()
+    }
+}
+
 /// A picture in characters, row by row: the index into `RAMP` (0 is nothing) and
 /// the colour of every cell.
 pub struct Picture {
@@ -151,10 +283,25 @@ pub struct Picture {
 pub fn picture(pixels: &[u8], stride: usize, bpp: usize, bgr: bool, cols: usize, rows: usize, bits: u32) -> Picture {
     let (sx, sy) = SAMPLES;
     let mut cells = Vec::with_capacity(cols * rows);
-    let n = (sx * sy) as f32 * 255.0;
-    let top = (RAMP.len() - 1) as f32;
     let levels = ((1u32 << bits) - 1) as f32;
     let (ri, bi) = if bgr { (2, 0) } else { (0, 2) };
+    // Powers by cached LUT: eliminates 9,182 powf() calls and 2 Vec allocs per frame.
+    let steps = sx * sy * 255;
+    static TABLES: OnceLock<(Vec<u8>, Vec<f32>)> = OnceLock::new();
+    let (level_of, lift_of) = TABLES.get_or_init(|| {
+        let n = (sx * sy) as f32 * 255.0;
+        let top = (RAMP.len() - 1) as f32;
+        let mut level_of = Vec::with_capacity(steps + 1);
+        let mut lift_of = Vec::with_capacity(steps + 1);
+        for i in 0..=steps {
+            let v = i as f32 / n;
+            level_of.push((v.powf(0.75) * top).round() as u8);
+            // The character carries the brightness, so the colour is lifted: dark
+            // parts stay dim but keep their hue.
+            lift_of.push(if i == 0 { 0.0 } else { v.powf(0.42) / v / n });
+        }
+        (level_of, lift_of)
+    });
     for row in 0..rows {
         for col in 0..cols {
             let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
@@ -167,18 +314,15 @@ pub fn picture(pixels: &[u8], stride: usize, bpp: usize, bgr: bool, cols: usize,
                     b += u32::from(px[bi]);
                 }
             }
-            let (r, g, b) = (r as f32 / n, g as f32 / n, b as f32 / n);
-            let light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            let level = (light.powf(0.75) * top).round() as u8;
+            let light = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+            let level = level_of[(light.round() as usize).min(steps)];
             let peak = r.max(g).max(b);
-            if level == 0 || peak <= 0.0 {
+            if level == 0 || peak == 0 {
                 cells.push((0, 0));
                 continue;
             }
-            // The character carries the brightness, so the colour is lifted:
-            // dark parts stay dim but keep their hue.
-            let lift = peak.powf(0.42) / peak;
-            let q = |v: f32| ((v * lift).min(1.0) * levels).round() / levels;
+            let lift = lift_of[peak as usize];
+            let q = |v: u32| ((v as f32 * lift).min(1.0) * levels).round() / levels;
             cells.push((level, rgba(q(r), q(g), q(b), 1.0)));
         }
     }

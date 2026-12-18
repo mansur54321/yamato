@@ -199,12 +199,31 @@ signalbars {
   font-size: 22pt;
 }
 
+.vpn-panel .vpn-head-glyph.dim {
+  background-color: var(--hover);
+  color: var(--fg-dim);
+}
+
+.vpn-sections {
+  border-spacing: 12px;
+}
+
 .vpn-list {
   border-spacing: 4px;
 }
 
+.vpn-row-wrap {
+  border-spacing: 4px;
+}
+
 .vpn-row {
-  border-spacing: 12px;
+  border-spacing: 8px;
+}
+
+/* Active local WireGuard tunnel: quietly marked without loud global VPN accent. */
+.vpn-row.vpn-local-on {
+  border-left: 2px solid var(--fg-dim);
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
 }
 
 .vpn-row-detail {
@@ -223,6 +242,10 @@ signalbars {
   background: var(--accent);
 }
 
+.vpn-row.vpn-local-on switch:checked {
+  background: color-mix(in srgb, var(--fg) 42%, var(--line));
+}
+
 .vpn-row switch slider {
   min-width: 16px;
   min-height: 16px;
@@ -236,6 +259,33 @@ signalbars {
   background: var(--accent-fg);
 }
 
+.vpn-info-card {
+  border-spacing: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-small);
+  background: var(--hover);
+}
+
+.vpn-info-grid {
+  border-spacing: 12px 4px;
+}
+
+.vpn-info-key {
+  font-size: 0.85em;
+}
+
+.vpn-info-val {
+  font: 500 12.5px var(--font-mono);
+}
+
+.vpn-info-actions {
+  border-spacing: 6px;
+}
+
+.vpn-info-actions .chip {
+  padding: 3px 10px;
+}
+
 .vpn-off-all {
   padding: 3px 10px;
 }
@@ -245,3 +295,72 @@ signalbars {
   border-color: var(--urgent);
   color: var(--urgent);
 }
+
+.vpn-form {
+  border-spacing: 6px;
+}
+
+.vpn-type-bar {
+  border-spacing: 6px;
+}
+
+.vpn-type-chip {
+  padding: 3px 10px;
+}
+
+.vpn-type-chip.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.vpn-wg-box {
+  border-spacing: 6px;
+}
+
+.vpn-wg-scroll {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  padding: 4px 6px;
+}
+
+.vpn-wg-text {
+  font: 400 12px var(--font-mono);
+  background: transparent;
+}
+
+.vpn-autostart {
+  font-size: 0.88em;
+}
+
+.vpn-form-buttons {
+  border-spacing: 6px;
+}
+
+.vpn-form-buttons .chip {
+  padding: 3px 10px;
+}
+
+.vpn-delete:hover,
+.vpn-delete-confirm {
+  border-color: var(--urgent);
+  color: var(--urgent);
+}
+
+.net-panel, .vpn-panel, .bt-panel { font: 500 14px "Noto Sans", sans-serif; min-width: 360px; }
+.net-panel .section-title, .vpn-panel .section-title, .bt-panel .section-title {
+  font: 620 14px "Noto Sans", sans-serif; letter-spacing: 0;
+}
+.net-head-glyph.icon, .net-rate-glyph.icon, .net-settings-glyph.icon, .net-conn-glyph.icon, .vpn-head-glyph.icon {
+  font-family: var(--font-icon);
+}
+.net-panel .net-head-glyph, .vpn-panel .vpn-head-glyph, .bt-panel .bt-head-glyph {
+  font-size: 24px; min-width: 44px; min-height: 44px; border-radius: 22px; padding: 0;
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent);
+}
+.net-panel .net-rate-pair { background: var(--hover); padding: 10px; border-radius: 13px; }
+.net-panel .net-rate-glyph { color: var(--accent); font-size: 18px; }
+.net-panel .net-details { border-spacing: 13px 7px; }
+.net-panel .net-value { font: 500 13px var(--font-mono); }
+.net-panel .net-dns-entry { padding: 7px 10px; border-radius: 11px; }
+.net-panel .net-dns-chip { font: 560 12.5px "Noto Sans", sans-serif; padding: 7px; border-radius: 11px; }
+.vpn-panel .vpn-list { border-spacing: 6px; }

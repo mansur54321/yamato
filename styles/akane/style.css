@@ -1,0 +1,144 @@
+/* Akane. Brush red on dark ink. The left edge is split into launch,
+   workspace navigation, and device controls. */
+window {
+  --font: "Noto Sans", "Noto Sans CJK JP", sans-serif;
+  --font-display: "Noto Serif CJK JP", "Noto Serif", serif;
+  --font-mono: "IBM Plex Mono", monospace;
+  --font-size: 14px;
+  --fg: #f5f1e9;
+  --fg-dim: #b7b9bc;
+  --accent: #ff7457;
+  --accent-fg: #230e0b;
+  --solar: #fa4d32;
+  --hot: #ff997c;
+  --card-bg: #17191e;
+  --bar-bg: #14161a;
+  --hover: #2e3137;
+  --line: #34373d;
+  --layer: #202328;
+  --light: #35383f;
+  --active: #492923;
+  --urgent: #ffbb73;
+  --shadow: rgba(0,0,0,0.36);
+  --radius-small: 7px;
+  --gap: 9px;
+  --card-pad: 17px;
+  --rank-gold: #ffc06e;
+  --rank-red: var(--solar);
+  --net-tunnel: var(--accent);
+  --media-art-size: 112px;
+}
+
+selection { background: var(--accent); color: var(--accent-fg); }
+text { caret-color: var(--accent); }
+tooltip { background: #15171c; backdrop-filter: none; border-radius: 7px; padding: 7px 12px; font-size: 13px; }
+.rail {
+  padding: 12px 0 12px 10px;
+  min-width: 56px;
+  color: #e7e3da;
+}
+.rail-head, .rail-tail, .stations {
+  margin: 0 3px;
+  min-width: 46px;
+  padding: 5px;
+  border-radius: 16px;
+  background: rgba(15,17,21,0.95);
+  box-shadow: inset 0 0 0 1px rgba(253,246,235,0.11), 0 2px 3px rgba(0,0,0,0.26);
+}
+.rail-head, .rail-tail { border-spacing: 3px; }
+.rail-middle { margin: 8px 0; }
+.rail-button, .rail .keyboard, .stop {
+  min-height: 37px;
+  border-radius: 9px;
+  color: #d5d5d3;
+  transition: background-color 145ms ease-out, color 130ms ease-out, transform 155ms cubic-bezier(0.22,0.88,0.28,1);
+}
+.rail-button:hover, .rail .keyboard:hover, .stop:hover { background: var(--hover); color: #fff; }
+.rail-button:active, .stop:active { transform: scale(0.89); }
+.rail-button.panel-open { background: var(--active); color: var(--accent); }
+.rail-button .icon { font-size: 22px; font-variation-settings: "wght" 450; }
+.rail-brand, .rail-brand.panel-open { background: var(--solar); min-height: 46px; border-radius: 12px; }
+.rail-brand:hover { background: #ff694a; }
+.swift {
+  min-width: 38px;
+  min-height: 38px;
+  background: url("@STYLE_URI@/swift.png") center / 38px 38px no-repeat;
+  transition: transform 230ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.rail-brand:hover .swift { transform: translate(1px,-1px) rotate(-7deg); }
+.rail-clock { font-family: var(--font-mono); font-size: 20px; line-height: 1; font-weight: 600; color: var(--fg); padding: 4px 0; }
+.rail .rail-weather { font-size: 11px; font-weight: 550; }
+.rail .rail-weather .icon { font-size: 15px; }
+.rail .keyboard, .rail-charge { font-size: 12px; font-weight: 650; letter-spacing: 0.05em; min-height: 28px; }
+.rail .recording { font-family: var(--font-mono); padding: 0; }
+.rail .recording label { font-size: 10px; }
+.rail .secured { color: #ffb397; }
+.rail .muted { color: #aaa; }
+.rail-tail .rail-controls { background: var(--hover); min-height: 42px; color: var(--fg); }
+.rail-controls:hover, .rail-tail .rail-controls.panel-open { color: var(--accent); background: var(--active); }
+.rail-unread { background: var(--solar); color: white; min-width: 15px; min-height: 15px; padding: 0 1px; font-size: 10px; font-weight: 700; border-radius: 7px; }
+.rack { border-spacing: 3px; }
+.rack meter { min-width: 24px; min-height: 3px; color: #ede8db; }
+.rack .gpu { color: var(--solar); }
+.rack .ram { color: #9fadc0; }
+.stations { color: #e94a31; }
+.stop { min-height: 44px; color: #93999f; }
+.stop-number { font-family: var(--font-mono); font-size: 14px; font-weight: 550; }
+.stop.occupied .stop-number { font-size: 11px; }
+.stop.occupied { color: var(--fg); }
+.stop.urgent { color: var(--urgent); }
+.stop.here { color: white; }
+.stop.here:hover { background: rgba(255,255,255,0.12); }
+.compact { padding-top: 5px; padding-bottom: 5px; }
+.compact .rail-head, .compact .rail-tail { border-spacing: 0; padding-top: 3px; padding-bottom: 3px; }
+.compact .rail-button, .compact .rail-controls { min-height: 31px; }
+.compact .rail-clock { font-size: 16px; }
+.compact .stop { min-height: 30px; }
+
+/* The desktop is a bottom layer, never a full screen blur. */
+.horizon { min-width: 418px; padding: 15px; color: #fff9e9; }
+.horizon-date, .horizon .rail-weather {
+  font-size: 17px;
+  font-weight: 550;
+  text-shadow: 0 2px 4px rgba(0,0,0,.9);
+}
+.horizon .rail-weather .icon { font-size: 23px; }
+.horizon-line { min-height: 1px; background: rgba(255,242,224,0.46); }
+.date-stamp { font-family: "Noto Serif CJK JP"; background: #e3452a; color: #fff3da; min-width: 31px; min-height: 31px; font-weight: 650; font-size: 19px; border-radius: 3px; }
+.desk-digits {
+  font-family: "League Gothic", "Roboto Condensed", sans-serif;
+  font-size: 213px;
+  font-feature-settings: "tnum";
+  line-height: 1;
+  text-shadow: 0 3px 8px rgba(0,0,0,0.35);
+}
+.horizon-time { margin-top: 7px; margin-bottom: 10px; }
+.colon { border-spacing: 40px; margin: 0 18px; }
+.colon-stop { min-width: 18px; min-height: 18px; background: var(--solar); border-radius: 1px; }
+.turntable { min-height: 56px; }
+.horizon .ak-album {
+  background: rgba(16,17,19,0.80);
+  padding: 12px 14px;
+  border-radius: 13px;
+  box-shadow: inset 0 0 0 1px rgba(255,244,226,0.16);
+}
+.sleeve { min-width: 52px; min-height: 52px; border-radius: 7px; }
+.liner { border-spacing: 3px; }
+.track { font-weight: 600; font-size: 15px; color: #fff7e8; }
+.artist { font-size: 13px; color: #c2c2c1; }
+.transport { min-width: 32px; min-height: 32px; border-radius: 20px; transition: transform 120ms ease-out, background-color 160ms ease-out; }
+.transport .icon { font-size: 23px; }
+.transport.play { min-width: 40px; min-height: 40px; background: #f7efe1; color: #19191a; }
+.transport:hover { transform: scale(1.09); color: var(--accent); }
+.transport.play:hover { background: var(--solar); color: #fff; }
+.transport:active { transform: scale(0.9); }
+.transport:disabled { opacity: .42; }
+.narrow .horizon { min-width: 330px; }
+.narrow .desk-digits { font-size: 166px; }
+.narrow .horizon-date, .narrow .horizon .rail-weather { font-size: 14px; }
+.narrow .colon { margin: 0 14px; border-spacing: 30px; }
+.narrow .colon-stop { min-width: 14px; min-height: 14px; }
+.narrow .ak-album { padding: 9px; }
+.narrow .track, .narrow .artist { font-size: 12px; }
+.narrow .sleeve { min-width: 38px; min-height: 38px; }
+.horizon .desk-spectrum { min-height: 26px; margin: 9px 1px 0; color: var(--accent); }

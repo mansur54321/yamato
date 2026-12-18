@@ -1,0 +1,10 @@
+#!/bin/sh
+# Adds, edits and deletes wifi-vpn profiles (the yamato VPN panel calls this).
+# Installed as /usr/local/bin/wifi-vpn-profiles. The work is done as root by
+# profiles-edit; `sudo -k` drops any cached sudo, so every change asks for the
+# password again.
+#   wifi-vpn-profiles add NAME LINK_FILE
+#   wifi-vpn-profiles edit ID NAME [LINK_FILE]
+#   wifi-vpn-profiles delete ID
+export SUDO_ASKPASS=/usr/local/libexec/wifi-vpn/profiles-askpass
+exec /usr/bin/sudo -k -A -- /usr/local/libexec/wifi-vpn/profiles-edit "$@"

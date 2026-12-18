@@ -69,3 +69,16 @@ audio-slider:disabled,
 .audio-empty {
   padding: 4px 0;
 }
+
+.audio-panel { min-width: 378px; font: 500 14px "Noto Sans", sans-serif; }
+.mixer-header { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.mixer-header .panel-title { font: 670 21px "Noto Sans", sans-serif; }
+.mixer-header .mixer-spectrum { min-height: 26px; min-width: 138px; color: var(--accent); }
+.audio-level .audio-mute { border-radius: 17px; background: var(--hover); min-width: 32px; min-height: 32px; padding: 0; }
+.audio-level .audio-mute .icon { color: var(--accent); font-size: 19px; }
+.audio-level.muted .audio-mute .icon { color: var(--fg-dim); }
+.audio-panel .audio-level-percent { font: 550 13px var(--font-mono); min-width: 42px; }
+.audio-panel .section-title { font: 610 14px "Noto Sans", sans-serif; letter-spacing: 0; }
+.audio-empty { font-size: 13px; }
+.audio-panel .audio-sink { padding: 8px 11px; border-radius: 12px; }
+.audio-panel .audio-app { border-spacing: 6px; padding-top: 3px; }

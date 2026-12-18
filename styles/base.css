@@ -7,7 +7,7 @@
 }
 
 window {
-  --font: "Noto Sans CJK JP", "Noto Sans", sans-serif;
+  --font: "Noto Sans", "Noto Sans CJK JP", sans-serif;
   --font-display: "Noto Serif CJK JP", serif;
   --font-mono: "JetBrainsMono Nerd Font", monospace;
   --font-pixel: "PixelMplus12", monospace;
@@ -90,6 +90,15 @@ progressbar progress {
   border-radius: 2px;
   background: var(--accent);
 }
+
+.yamato-busy {
+  min-width: 14px; min-height: 14px;
+  border: 2px solid color-mix(in srgb, var(--accent) 20%, transparent);
+  border-top-color: var(--accent); border-right-color: var(--accent);
+  border-radius: 50%;
+}
+.yamato-busy.moving { animation: yamato-rotate 760ms linear infinite; }
+@keyframes yamato-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 /* ---- bar ---------------------------------------------------------------- */
 

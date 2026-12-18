@@ -184,7 +184,6 @@ popover.ii-popup > contents {
 }
 
 .ii-side-button {
-  margin-left: 23px;
   padding: 5px;
   border-radius: 0;
 }
@@ -195,11 +194,6 @@ popover.ii-popup > contents {
 
 .ii-window-title {
   font-size: 15px;
-}
-
-.ii-scroll-hint .icon {
-  font-size: 14px;
-  margin: -2px 0;
 }
 
 .ii-resources {
@@ -341,7 +335,6 @@ popover.ii-popup > contents {
 }
 
 .ii-indicators {
-  margin-right: 23px;
   padding: 5px 10px;
   border-radius: 0;
 }

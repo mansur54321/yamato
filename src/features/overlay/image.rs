@@ -11,7 +11,7 @@ use gtk::{gdk, gdk_pixbuf, gio, glib, prelude::*};
 
 use crate::util;
 
-const HINT: &str = "Set [overlay] floating_image in config.toml\nto a file or a URL";
+const HINT: &str = "Укажите картинку в настройках\nв разделе «Виджеты»";
 
 pub fn build(source: &str, scale: f64, on_scale: impl Fn(f64) + 'static) -> gtk::Widget {
     let root = gtk::Box::builder().css_classes(["overlay-image"]).build();
@@ -45,10 +45,13 @@ pub fn build(source: &str, scale: f64, on_scale: impl Fn(f64) + 'static) -> gtk:
     });
     let weak = Rc::downgrade(&image);
     root.connect_unmap(move |_| {
-        if let Some(image) = weak.upgrade()
-            && let Some(id) = image.timer.take()
-        {
-            id.remove();
+        if let Some(image) = weak.upgrade() {
+            if let Some(id) = image.timer.take() {
+                id.remove();
+            }
+            if image.iter.borrow().is_some() {
+                image.picture.set_paintable(gdk::Paintable::NONE);
+            }
         }
     });
 
@@ -94,7 +97,7 @@ fn download(url: &str, root: gtk::Box, image: Rc<Image>) {
         Err(e) => {
             log::warn!("overlay: curl: {e}");
             root.remove(&image.picture);
-            return root.append(&hint("Could not download the image"));
+            return root.append(&hint("Не удалось загрузить изображение"));
         }
     };
     child.wait_check_async(None::<&gio::Cancellable>, move |result| {
@@ -103,7 +106,7 @@ fn download(url: &str, root: gtk::Box, image: Rc<Image>) {
         } else {
             let _ = std::fs::remove_file(&part);
             root.remove(&image.picture);
-            root.append(&hint("Could not download the image"));
+            root.append(&hint("Не удалось загрузить изображение"));
         }
     });
 }
@@ -122,28 +125,101 @@ fn texture(pixbuf: &gdk_pixbuf::Pixbuf) -> gdk::Texture {
         .upcast()
 }
 
+enum Loaded {
+    Static { orig_w: i32, orig_h: i32, pixels: glib::Bytes, w: i32, h: i32, stride: usize, alpha: bool },
+    Animated,
+}
+
+const MAX_STATIC_W: i32 = 1920;
+const MAX_STATIC_H: i32 = 1080;
+
+fn decode_file(path: &Path) -> Result<Loaded, String> {
+    if let Some((fmt, orig_w, orig_h)) = gdk_pixbuf::Pixbuf::file_info(path)
+        && orig_w > 0
+        && orig_h > 0
+        && !matches!(fmt.name().as_deref(), Some("gif" | "webp"))
+    {
+        let pixbuf = if orig_w > MAX_STATIC_W || orig_h > MAX_STATIC_H {
+            gdk_pixbuf::Pixbuf::from_file_at_scale(path, MAX_STATIC_W, MAX_STATIC_H, true)
+        } else {
+            gdk_pixbuf::Pixbuf::from_file(path)
+        }
+        .map_err(|e| e.to_string())?;
+        return Ok(Loaded::Static {
+            orig_w,
+            orig_h,
+            w: pixbuf.width(),
+            h: pixbuf.height(),
+            stride: pixbuf.rowstride() as usize,
+            alpha: pixbuf.has_alpha(),
+            pixels: pixbuf.read_pixel_bytes(),
+        });
+    }
+    let animation = gdk_pixbuf::PixbufAnimation::from_file(path).map_err(|e| e.to_string())?;
+    if !animation.is_static_image() {
+        return Ok(Loaded::Animated);
+    }
+    let (orig_w, orig_h) = (animation.width(), animation.height());
+    let pixbuf = if orig_w > MAX_STATIC_W || orig_h > MAX_STATIC_H {
+        drop(animation);
+        gdk_pixbuf::Pixbuf::from_file_at_scale(path, MAX_STATIC_W, MAX_STATIC_H, true).map_err(|e| e.to_string())?
+    } else {
+        animation.static_image().ok_or_else(|| "missing static image".to_owned())?
+    };
+    Ok(Loaded::Static {
+        orig_w,
+        orig_h,
+        w: pixbuf.width(),
+        h: pixbuf.height(),
+        stride: pixbuf.rowstride() as usize,
+        alpha: pixbuf.has_alpha(),
+        pixels: pixbuf.read_pixel_bytes(),
+    })
+}
+
 impl Image {
     fn load(self: &Rc<Self>, path: &Path, root: &gtk::Box) {
-        let animation = match gdk_pixbuf::PixbufAnimation::from_file(path) {
-            Ok(a) => a,
-            Err(e) => {
-                log::warn!("overlay: {}: {e}", path.display());
-                root.remove(&self.picture);
-                return root.append(&hint("Could not open the image"));
+        let path = path.to_path_buf();
+        let weak = Rc::downgrade(self);
+        let root_weak = root.downgrade();
+        glib::spawn_future_local(async move {
+            let decode_path = path.clone();
+            let result = gio::spawn_blocking(move || decode_file(&decode_path)).await;
+            let (Some(this), Some(root)) = (weak.upgrade(), root_weak.upgrade()) else { return };
+            match result {
+                Ok(Ok(Loaded::Static { orig_w, orig_h, pixels, w, h, stride, alpha })) => {
+                    this.size.set((orig_w, orig_h));
+                    this.resize();
+                    let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+                    let tex: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &pixels, stride).upcast();
+                    this.picture.set_paintable(Some(&tex));
+                }
+                Ok(Ok(Loaded::Animated)) => match gdk_pixbuf::PixbufAnimation::from_file(&path) {
+                    Ok(animation) => {
+                        this.size.set((animation.width(), animation.height()));
+                        this.resize();
+                        this.iter.replace(Some(animation.iter(Some(SystemTime::now()))));
+                        if this.picture.is_mapped() {
+                            this.step();
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("overlay: {}: {e}", path.display());
+                        root.remove(&this.picture);
+                        root.append(&hint("Не удалось открыть изображение"));
+                    }
+                },
+                Ok(Err(e)) => {
+                    log::warn!("overlay: {}: {e}", path.display());
+                    root.remove(&this.picture);
+                    root.append(&hint("Не удалось открыть изображение"));
+                }
+                Err(_) => {
+                    root.remove(&this.picture);
+                    root.append(&hint("Не удалось открыть изображение"));
+                }
             }
-        };
-        self.size.set((animation.width(), animation.height()));
-        self.resize();
-        if animation.is_static_image() {
-            if let Some(pixbuf) = animation.static_image() {
-                self.picture.set_paintable(Some(&texture(&pixbuf)));
-            }
-            return;
-        }
-        self.iter.replace(Some(animation.iter(Some(SystemTime::now()))));
-        if self.picture.is_mapped() {
-            self.step();
-        }
+        });
     }
 
     fn resize(&self) {

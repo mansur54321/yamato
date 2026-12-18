@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="100" viewBox="0 0 216 100" fill="none">
+  <!-- A quiet inlet. The reflected path of light leads to the moon. -->
+  <circle cx="133" cy="31" r="19" fill="#ffda9c"/>
+  <path d="M6 57L26 53 37 49 46 50 64 42 76 45 87 41 110 49 117 47 137 53 165 46 171 47 182 43 213 57Z" fill="#315563"/>
+  <path d="M8 57L40 55 52 49 60 50 68 47 85 54 99 53 108 57M149 57L183 50 192 52 202 51 215 57Z" fill="#537781"/>
+  <path d="M22 58H202M31 64H86M149 64H183M75 73H96M119 76H147M96 84H109M172 71H193M66 79H80M157 82H173M13 71H38" stroke="#55828a" stroke-linecap="round"/>
+  <path d="M115 58H151M121 61H140M126 64H148M124 67H137M130 70H145M117 73H132M127 78H140M133 82H145M122 86H131M128 90H138" stroke="#f7c282" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M93 56V30M111 56V30M88 38H116M102 31V38" stroke="#c26b4d" stroke-width="2.6"/>
+  <path d="M82 26Q102 30 122 26L120 30Q102 33 84 30Z" fill="#ef9063"/>
+  <path d="M88 61H96M94 65H99M106 61H116M104 68H112M91 69H94" stroke="#bd7958" stroke-linecap="round"/>
+  <g stroke="#83afa9" stroke-linecap="round" stroke-width="1.6">
+    <path d="M41 32q4-2 7 2 1-4 6-5M58 21q4 0 6 3 3-5 9-5"/>
+    <path d="M174 30h13M155 34h27M66 39h13" stroke-width="1"/>
+  </g>
+  <path d="M4 84H67L61 81 51 79 41 80 29 75 17 78Z" fill="#487079"/>
+  <path d="M18 81q-3-4 4-4h12q2-11 8-14l-2-4 1-10 5 5h5l5-5 1 11q-1 4-6 5l4 13q7 2 5 4H34" fill="#162c36" stroke="#83c1b5" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M40 84h15M10 87h29M55 89h10" stroke="#7ab3ac" stroke-linecap="round"/>
+</svg>

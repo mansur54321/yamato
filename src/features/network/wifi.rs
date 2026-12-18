@@ -46,15 +46,15 @@ pub struct Wifi {
 
 impl Wifi {
     pub fn new() -> Rc<Self> {
-        let power = gtk::Switch::builder().valign(gtk::Align::Center).tooltip_text("Wi-Fi radio").build();
+        let power = gtk::Switch::builder().valign(gtk::Align::Center).tooltip_text("Wi-Fi").build();
         let rescan = gtk::Button::builder()
             .child(&util::icon("refresh"))
             .css_classes(["icon-button"])
             .focus_on_click(false)
-            .tooltip_text("Scan again")
+            .tooltip_text("Обновить")
             .build();
         let title = gtk::Label::builder()
-            .label("無線 · WI-FI")
+            .label("Wi-Fi")
             .xalign(0.0)
             .hexpand(true)
             .css_classes(["section-title"])
@@ -133,19 +133,28 @@ impl Wifi {
         }
         let generation = self.scan_gen.get().wrapping_add(1);
         self.scan_gen.set(generation);
+        if rescan {
+            self.rescan.set_sensitive(false);
+            self.rescan.set_child(Some(&util::spinner()));
+        }
         let weak = Rc::downgrade(self);
         quick::run(&["nmcli", "-t", "-e", "yes", "-f", "DEVICE,TYPE", "device"], move |ok, out| {
             let Some(wifi) = weak.upgrade().filter(|w| w.scan_gen.get() == generation) else { return };
             let device = if ok { wifi_device(&out) } else { None };
             wifi.root.set_visible(device.is_some());
-            let Some(device) = device else { return };
+            let Some(device) = device else {
+                wifi.finish_scan();
+                return;
+            };
             wifi.device.replace(device);
             let w = Rc::downgrade(&wifi);
             quick::run(&["nmcli", "-t", "-f", "WIFI", "radio"], move |_, out| {
                 let Some(wifi) = w.upgrade().filter(|w| w.scan_gen.get() == generation) else { return };
                 let on = out.trim() == "enabled";
                 wifi.set_power(on);
+                if wifi.rescan.child().is_some_and(|w| w.has_css_class("yamato-busy")) { wifi.rescan.set_sensitive(false); }
                 if !on {
+                    wifi.finish_scan();
                     wifi.aps.replace(Vec::new());
                     return wifi.render();
                 }
@@ -157,10 +166,11 @@ impl Wifi {
                 ];
                 quick::run(&argv, move |ok, out| {
                     let Some(wifi) = w.upgrade().filter(|w| w.scan_gen.get() == generation) else { return };
+                    wifi.finish_scan();
                     if ok {
                         wifi.aps.replace(parse_list(&out));
                     } else {
-                        wifi.show_note(&format!("Scan: {}", first_line(&out)));
+                        wifi.show_note(&format!("Поиск сетей · {}", first_line(&out)));
                     }
                     wifi.render();
                 });
@@ -168,7 +178,16 @@ impl Wifi {
         });
     }
 
+    fn finish_scan(&self) {
+        if self.rescan.child().is_some_and(|w| w.has_css_class("yamato-busy")) {
+            self.rescan.set_child(Some(&util::icon("refresh")));
+        }
+        self.rescan.set_sensitive(self.power.is_active());
+    }
+
     pub fn close(&self) {
+        self.scan_gen.set(self.scan_gen.get().wrapping_add(1));
+        self.finish_scan();
         self.asking.replace(None);
         self.note.set_visible(false);
     }
@@ -188,7 +207,7 @@ impl Wifi {
         }
         let aps = self.aps.borrow().clone();
         if self.power.is_active() && aps.is_empty() {
-            self.list.append(&gtk::Label::builder().label("No networks found").xalign(0.0).css_classes(["dim"]).build());
+            self.list.append(&gtk::Label::builder().label("Поблизости нет сетей").xalign(0.0).css_classes(["dim"]).build());
         }
         for ap in &aps {
             self.list.append(&self.row(ap));
@@ -214,7 +233,7 @@ impl Wifi {
         text.append(&name);
         text.append(&detail);
         let inner = gtk::Box::builder().css_classes(["net-wifi-ap"]).build();
-        inner.append(&util::icon(signal_icon(ap.signal)));
+        if busy { inner.append(&util::spinner()); } else { inner.append(&util::icon(signal_icon(ap.signal))); }
         inner.append(&text);
         if !ap.security.is_empty() {
             inner.append(&util::icon("lock"));
@@ -224,7 +243,7 @@ impl Wifi {
             .css_classes(["net-wifi-row"])
             .focus_on_click(false)
             .sensitive(self.busy.borrow().is_none())
-            .tooltip_text(if ap.in_use { "Disconnect" } else { "Connect" })
+            .tooltip_text(if ap.in_use { "Отключить" } else { "Подключить" })
             .build();
         if ap.in_use {
             button.add_css_class("on");
@@ -240,7 +259,7 @@ impl Wifi {
         row.append(&button);
         if self.asking.borrow().as_deref() == Some(ap.ssid.as_str()) {
             let entry = gtk::PasswordEntry::builder()
-                .placeholder_text("Password")
+                .placeholder_text("Пароль")
                 .show_peek_icon(true)
                 .activates_default(false)
                 .css_classes(["net-dns-entry", "net-wifi-password"])
@@ -453,11 +472,11 @@ fn first_line(out: &str) -> String {
 
 fn detail(ap: &Ap, busy: bool) -> String {
     if busy {
-        return if ap.in_use { "Disconnecting…" } else { "Connecting…" }.into();
+        return if ap.in_use { "Отключение…" } else { "Подключение…" }.into();
     }
     let security = if ap.security.is_empty() { "Open" } else { ap.security.as_str() };
     if ap.in_use {
-        format!("Connected · {security} · {}%", ap.signal)
+        format!("Подключено · {security} · {}%", ap.signal)
     } else {
         format!("{security} · {}%", ap.signal)
     }

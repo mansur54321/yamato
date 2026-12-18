@@ -1,116 +1,254 @@
 #!/usr/bin/env bash
-# Screen recording with gpu-screen-recorder (NVENC, like the Hyprland record.sh),
-# or wf-recorder where gpu-screen-recorder is not installed (the laptop); a toggle: the first call starts, the next call (with either argument) stops and
-# saves to ~/Videos/Recordings. `region` records a slurp area without sound,
-# `region-sound` the same with sound, both as an MP4 any messenger takes;
-# `full` the focused output as MKV; with sound means the default output and
-# input mixed in.
+# Toggle a recording of the selected area or the focused output. The recorder
+# owns its file until it handles SIGINT, including when the shell restarts.
 set -euo pipefail
+umask 077
 
-case ${1:-} in
-region | region-sound | full) ;;
-*)
-    echo "usage: yamato-record region|region-sound|full" >&2
+usage() {
+    echo 'yamato-record {region|full} [none|system|mic|both] | stop | status' >&2
     exit 2
-    ;;
-esac
+}
 
-run=${XDG_RUNTIME_DIR:-/tmp}
+mode=${1:-}
+case $mode in
+    region) sound=${2-none} ;;
+    full) sound=${2-both} ;;
+    region-sound) mode=region; sound=both; [[ $# == 1 ]] || usage ;;
+    stop|status) sound=none; [[ $# == 1 ]] || usage ;;
+    *) usage ;;
+esac
+(( $# <= 2 )) || usage
+case $sound in none|system|mic|both) ;; *) usage ;; esac
+
+run=${XDG_RUNTIME_DIR:-$HOME/.cache/yamato}
 pidfile=$run/yamato-record.pid
+selector=$run/yamato-record.select
 log=$run/yamato-record.log
 
-# One call at a time, or two starts (one of them waiting in slurp) both launch
-# a recorder and the pidfile names only the last.
-exec 9>"$run/yamato-record.lock"
-flock -n 9 || exit 0
+notify() {
+    notify-send -a Yamato -i "$1" "Запись экрана" "$2" 2>/dev/null || :
+}
 
-# The pidfile holds the recorder's pid and the file it writes.
-if [[ -e $pidfile ]]; then
-    { read -r pid; read -r file; } <"$pidfile" || true
-    rm -f "$pidfile"
-    # comm is cut to 15 characters.
-    comm=$(cat "/proc/${pid:-x}/comm" 2>/dev/null || true)
-    if [[ ${pid:-} =~ ^[0-9]+$ && ($comm == gpu-screen-reco || $comm == wf-recorder) ]]; then
-        kill -INT "$pid"
-        # Both recorders finish the file after SIGINT.
-        for _ in {1..100}; do
-            [[ -e /proc/$pid ]] || break
-            sleep 0.1
-        done
-        if [[ -e /proc/$pid ]]; then
-            # Still ours: the next press tries to stop it again instead of starting another.
-            printf '%s\n%s\n' "$pid" "${file:-}" >"$pidfile"
-            notify-send -a yamato -i dialog-error "Запись" "Запись не остановилась, подробности в $log"
-            exit 1
-        fi
-        "$HOME/.local/bin/yamato-msg" recording stop >/dev/null 2>&1 || true
-        # The index goes to the front of an MP4, so that it plays while it loads.
-        if [[ ${file:-} == *.mp4 && -s $file ]] && command -v ffmpeg >/dev/null; then
-            if ffmpeg -v error -y -i "$file" -c copy -movflags +faststart "${file%.mp4}.part.mp4" 2>>"$log"; then
-                mv -f "${file%.mp4}.part.mp4" "$file"
-            else
-                rm -f "${file%.mp4}.part.mp4"
-            fi
-        fi
-        notify-send -a yamato -i media-record "Запись" "Сохранено: ${file:-}"
-    else
-        "$HOME/.local/bin/yamato-msg" recording stop >/dev/null 2>&1 || true
-        notify-send -a yamato -i dialog-warning "Запись" "Запись уже остановилась сама, подробности в $log"
-    fi
+fail() {
+    notify dialog-error "$1"
+    echo "$1" >&2
+    exit 1
+}
+
+bar() {
+    "$HOME/.local/bin/yamato-msg" recording "$1" >/dev/null 2>&1 || :
+}
+
+# A stale PID alone is not enough to signal a process. Older recordings have
+# just the first two lines. Require their exact output argument as well.
+active() {
+    [[ -f $pidfile ]] || return 1
+    {
+        read -r pid && IFS= read -r file || return 1
+        read -r birth || birth=
+        read -r expected || expected=none
+    } < "$pidfile"
+    [[ $pid =~ ^[1-9][0-9]*$ && -n $file && -e /proc/$pid/exe ]] || return 1
+    case $(readlink "/proc/$pid/exe") in */gpu-screen-recorder|*/wf-recorder) ;; *) return 1 ;; esac
+    [[ -z $birth || $(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null) == "$birth" ]] &&
+        grep -Fzxq -- "$file" "/proc/$pid/cmdline" 2>/dev/null
+}
+
+if [[ $mode == status ]]; then
+    if active; then echo active; else echo idle; fi
     exit 0
 fi
 
-dir=$(xdg-user-dir VIDEOS)/Recordings
-file=$dir/recording_$(date +%Y-%m-%d_%H-%M-%S)
-if [[ $1 == region* ]]; then
-    # A region is recorded to be sent on: H.264 (and AAC) in MP4 plays in every
-    # messenger as it is. 4:2:0 wants even sides.
-    pidof -q slurp && exit 0
-    read -r w h x y < <(slurp -f '%w %h %x %y') || exit 0
-    w=$((w - w % 2)) h=$((h - h % 2))
-    ((w > 0 && h > 0)) || exit 0
-    file+=.mp4
-else
-    # The whole screen is kept: HEVC in MKV, which survives a crash.
-    file+=.mkv
-    if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
-        output=$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .name')
-    else
-        output=$(niri msg --json focused-output | jq -r '.name')
+mkdir -p "$run"
+exec 9>"$run/yamato-record.lock"
+flock -w 2 9 || exit 0
+
+# Release the lock while slurp waits. A second shortcut cancels that very
+# selection, without killing an unrelated screenshot or starting a second job.
+if [[ -f $selector ]]; then
+    read -r pick token < "$selector" || :
+    rm -f -- "$selector"
+    if [[ $pick =~ ^[1-9][0-9]*$ && $(readlink "/proc/$pick/exe") == */slurp &&
+        $(awk '{print $22}' "/proc/$pick/stat" 2>/dev/null) == "$token" ]]; then
+        kill -TERM "$pick" 2>/dev/null || :
+        exit 0
     fi
 fi
-if command -v gpu-screen-recorder >/dev/null; then
-    recorder=gpu-screen-recorder
-    if [[ $1 == region* ]]; then
-        args=(-w "${w}x${h}+${x}+${y}" -k h264 -q high)
-        [[ $1 == region-sound ]] && args+=(-a 'default_output|default_input' -ac aac)
-    else
-        args=(-w "$output" -a 'default_output|default_input' -k hevc -q very_high)
+
+if active; then
+    kill -INT "$pid" 2>/dev/null || :
+    for _ in {1..120}; do
+        [[ -e /proc/$pid/exe ]] || break
+        sleep .1
+    done
+    if active; then fail "Не удалось остановить запись. Подробности в $log"; fi
+    rm -f -- "$pidfile"
+    bar stop
+    [[ -s $file ]] || fail "Запись пуста. Подробности в $log"
+    if command -v ffprobe >/dev/null; then
+        streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$file" 2>>"$log") || streams=
+        [[ $streams == *video* ]] || fail "Не удалось прочитать видео. Файл оставлен в $file"
+        if [[ $expected != none && $streams != *audio* ]]; then
+            notify dialog-warning "Видео сохранено без звука: $file"
+            exit 1
+        fi
     fi
-    args+=(-f 60 -o "$file")
+    # Repack the index without re-encoding. Keep the original on any failure.
+    if [[ $file == *.mp4 ]] && command -v ffmpeg >/dev/null; then
+        tmp=$(mktemp --tmpdir="${file%/*}" --suffix=.mp4 .yamato-XXXXXXXX)
+        if ffmpeg -nostdin -v error -y -i "$file" -map 0 -c copy -movflags +faststart "$tmp" 2>>"$log"; then
+            mv -f -- "$tmp" "$file"
+        else
+            rm -f -- "$tmp"
+        fi
+    fi
+    notify media-record "Сохранено: $file"
+    exit 0
+fi
+if [[ -e $pidfile ]]; then
+    rm -f -- "$pidfile"
+    bar stop
+    notify dialog-warning "Предыдущая запись прервалась. Подробности в $log"
+    exit 1
+fi
+if [[ $mode == stop ]]; then bar stop; exit 0; fi
+
+if [[ $mode == region ]]; then
+    command -v slurp >/dev/null || fail "Не найден slurp"
+    tmp=$(mktemp "$run/yamato-area.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    slurp -f '%w %h %x %y' >"$tmp" 9>&- &
+    pick=$!
+    token=$(awk '{print $22}' "/proc/$pick/stat" 2>/dev/null || :)
+    printf '%s %s\n' "$pick" "$token" > "$selector"
+    flock -u 9
+    rc=0; wait "$pick" || rc=$?
+    flock -w 2 9 || exit 0
+    [[ -f $selector && $(<"$selector") == "$pick $token" ]] || exit 0
+    rm -f -- "$selector"
+    (( rc == 0 )) || exit 0
+    geometry=$(<"$tmp")
+    rm -f -- "$tmp"; trap - EXIT
+    [[ $geometry =~ ^[0-9]+\ [0-9]+\ -?[0-9]+\ -?[0-9]+$ ]] || fail "Некорректная область"
+    read -r w h x y <<< "$geometry"
+    # H.264 4:2:0 requires even sides, always round inward.
+    w=$((w - w % 2)); h=$((h - h % 2))
+    (( w >= 2 && h >= 2 )) || fail "Слишком маленькая область"
+    target="Область $w×$h"
+else
+    if [[ -n ${NIRI_SOCKET:-} ]]; then
+        output=$(niri msg --json focused-output | jq -er '.name // empty') || output=
+    else
+        output=$(hyprctl -j monitors | jq -er 'first(.[] | select(.focused) | .name)') || output=
+    fi
+    [[ -n $output ]] || fail "Не найден активный монитор"
+    target="Весь экран $output"
+fi
+
+base=$(xdg-user-dir VIDEOS 2>/dev/null || :)
+dir=${base:-$HOME/Videos}/Recordings
+mkdir -p "$dir" || fail "Не удалось открыть $dir"
+file=$dir/recording_$(date +%Y-%m-%d_%H-%M-%S_%3N)
+if [[ $mode == region ]]; then file+=.mp4; else file+=.mkv; fi
+[[ ! -e $file ]] || fail "Файл уже существует: $file"
+
+case $sound in
+    none)   title="без звука" ;;
+    system) title="системный звук"; source=default_output ;;
+    mic)    title="микрофон"; source=default_input ;;
+    both)   title="звук системы и микрофон"; source='default_output|default_input' ;;
+esac
+if [[ $sound == mic || $sound == both ]]; then
+    mic=$(pactl get-default-source 2>/dev/null || :)
+    [[ -n $mic && $mic != *.monitor ]] || fail "Нет микрофона. Выберите устройство ввода или запись без микрофона."
+fi
+
+# wf-recorder accepts one audio device. For mixed sound, a temporary private
+# monitor combines the two streams without touching the default device.
+modules=()
+cleanup_mix() {
+    (( ${#modules[@]} )) || return 0
+    # Do not unload a recycled module id after a PulseAudio server restart.
+    local id owned
+    owned=$(pactl list short modules 2>/dev/null | grep -F "$mix" | cut -f1) || return 0
+    for id in "${modules[@]}"; do
+        if grep -Fxq -- "$id" <<< "$owned"; then pactl unload-module "$id" >/dev/null 2>&1 || :; fi
+    done
+}
+
+if command -v gpu-screen-recorder >/dev/null && [[ ${YAMATO_TEST:-0} != 1 ]]; then
+    recorder=gpu-screen-recorder
+    if [[ $mode == region ]]; then
+        args=(-w region -region "${w}x${h}+${x}+${y}" -k h264)
+    else
+        args=(-w "$output" -k hevc)
+    fi
+    args+=(-f 60 -fm vfr -bm qp -q very_high -tune quality -keyint 2 -exclude-metadata yes)
+    [[ $sound == none ]] || args+=(-a "$source" -ac aac -ab 192)
+    args+=(-o "$file")
 else
     recorder=wf-recorder
-    if [[ $1 == region* ]]; then
-        args=(-g "$x,$y ${w}x${h}" -c libx264 -x yuv420p)
-        [[ $1 == region-sound ]] && args+=(--audio -C aac)
-    else
-        args=(-o "$output" --audio)
+    command -v "$recorder" >/dev/null || fail "Не найден рекордер"
+    if [[ $mode == region ]]; then args=(-g "$x,$y ${w}x${h}"); else args=(-o "$output"); fi
+    # A still desktop may never send a damage event. Recording it must still
+    # produce frames for the full duration, including over a narration.
+    args+=(-D -c libx264 -p preset=veryfast -p crf=19 -x yuv420p -r 60 -B 60)
+    if [[ $sound != none ]]; then
+        if [[ $sound != mic ]]; then
+            sink=$(pactl get-default-sink 2>/dev/null || :)
+            [[ -n $sink ]] || fail "Нет устройства вывода звука"
+        fi
+        case $sound in
+            mic) device=$mic ;;
+            system) device=$sink.monitor ;;
+            both)
+                trap cleanup_mix EXIT
+                mix=yamato_record_$$
+                id=$(pactl load-module module-null-sink "sink_name=$mix" rate=48000 channels=2) || fail "Не удалось создать микшер"
+                modules+=("$id")
+                for input in "$sink.monitor" "$mic"; do
+                    id=$(pactl load-module module-loopback "source=$input" "sink=$mix" latency_msec=20 \
+                        source_dont_move=true sink_dont_move=true) || fail "Не удалось подключить звук"
+                    modules=("$id" "${modules[@]}")
+                done
+                device=$mix.monitor
+                ;;
+        esac
+        args+=("--audio=$device" -C aac -P b=192000 -R 48000)
     fi
     args+=(-f "$file")
 fi
 
-mkdir -p "$dir"
-# The recorder must not inherit the lock, or no later call could stop it.
-"$recorder" "${args[@]}" </dev/null >/dev/null 2>"$log" 9>&- &
-pid=$!
-printf '%s\n%s\n' "$pid" "$file" >"$pidfile"
-sleep 0.5
-if [[ ! -e /proc/$pid ]]; then
-    rm -f "$pidfile"
-    notify-send -a yamato -i dialog-error "Запись" "$recorder не запустился, подробности в $log"
-    exit 1
+# A tiny supervisor makes sure the virtual mix dies with the recorder, even
+# if the encoder fails or Yamato restarts. Publish the PID atomically.
+capture() {
+    trap cleanup_mix EXIT
+    env --default-signal=INT "$recorder" "${args[@]}" 9>&- &
+    pid=$!
+    birth=$(awk '{print $22}' "/proc/$pid/stat")
+    printf '%s\n%s\n%s\n%s\n' "$pid" "$file" "$birth" "$sound" >"$pidfile.tmp"
+    mv -f -- "$pidfile.tmp" "$pidfile"
+    exec 9>&-
+    wait "$pid" || :
+    cleanup_mix; trap - EXIT
+    # A normal stop owns the lock and will handle saving and notification.
+    exec 9>"$run/yamato-record.lock"
+    if flock -n 9 && [[ -f $pidfile && $(head -n1 "$pidfile") == "$pid" ]]; then
+        rm -f -- "$pidfile"
+        bar stop
+        notify dialog-warning "Запись прервалась. Подробности в $log"
+    fi
+}
+capture </dev/null >"$log" 2>&1 &
+trap - EXIT
+
+# Keep the controller lock through startup. A rapid second press waits for
+# the encoder to accept SIGINT, instead of leaving an empty or orphaned file.
+sleep .4
+if ! active; then
+    rm -f -- "$pidfile"
+    fail "$recorder не запустился. Подробности в $log"
 fi
-# A stop press must not wait for the notification below.
+bar start
 exec 9>&-
-"$HOME/.local/bin/yamato-msg" recording start >/dev/null 2>&1 || true
-notify-send -a yamato -i media-record "Запись" "Идёт запись, повторное нажатие остановит"
+notify media-record "$target · $title"

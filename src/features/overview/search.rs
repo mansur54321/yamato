@@ -123,7 +123,30 @@ impl Item {
     }
 }
 
+// Groups follow desktop entry keys. Specific keys win over broad ones,
+// e.g. a chat app can also advertise Network and Utility.
+pub const GROUPS: &[(&str, &str, &[&str])] = &[
+    ("Частые", "history", &[]),
+    ("Все", "apps", &[]),
+    ("Общение", "forum", &["Chat", "InstantMessaging", "Email", "Telephony", "VideoConference"]),
+    ("Интернет", "language", &["Network", "WebBrowser", "FileTransfer"]),
+    ("Разработка", "code", &["Development", "IDE", "Debugger", "RevisionControl"]),
+    ("Графика", "palette", &["Graphics", "Photography", "RasterGraphics", "VectorGraphics"]),
+    ("Мультимедиа", "headphones", &["AudioVideo", "Audio", "Video", "Player", "Recorder"]),
+    ("Игры", "sports_esports", &["Game"]),
+    ("Офис и учёба", "school", &["Office", "Education", "Science", "Documentation"]),
+    ("Система", "memory", &["System", "Settings", "Monitor", "TerminalEmulator"]),
+    ("Утилиты", "build", &["Utility", "Accessories", "TextEditor"]),
+    ("Другое", "more_horiz", &[]),
+];
+
+fn category(keys: &str) -> usize {
+    GROUPS.iter().position(|(_, _, tags)| keys.split(';').any(|k| tags.contains(&k)))
+        .unwrap_or(GROUPS.len() - 1)
+}
+
 pub struct App {
+    pub category: usize,
     pub info: gio::AppInfo,
     pub id: String,
     pub name: String,
@@ -146,10 +169,11 @@ pub fn apps() -> Vec<App> {
             // gio's AppInfo has no Terminal key, keywords or desktop actions; read from the file.
             let file = (!id.is_empty()).then(|| {
                 let key = gtk::glib::KeyFile::new();
-                key.load_from_data_dirs(format!("applications/{id}"), gtk::glib::KeyFileFlags::NONE)
+                key.load_from_data_dirs(format!("applications/{id}"), gtk::glib::KeyFileFlags::KEEP_TRANSLATIONS)
                     .ok()
                     .map(|_| key)
             }).flatten();
+            let category = category(&file.as_ref().and_then(|key| key.string("Desktop Entry", "Categories").ok()).unwrap_or_default());
             let (mut terminal, mut actions) = (false, Vec::new());
             let mut kw = Vec::new();
             if let Some(exe) = info.executable().file_name() {
@@ -163,6 +187,9 @@ pub fn apps() -> Vec<App> {
                 if let Ok(generic) = key.locale_string("Desktop Entry", "GenericName", None) {
                     kw.push(generic.to_string());
                 }
+                for field in ["Name[ru]", "GenericName[ru]", "Keywords[ru]"] {
+                    if let Ok(extra) = key.string("Desktop Entry", field) { kw.push(extra.to_string()); }
+                }
                 if let Ok(list) = key.locale_string_list("Desktop Entry", "Keywords", None) {
                     for w in list {
                         kw.push(w.to_string());
@@ -170,12 +197,13 @@ pub fn apps() -> Vec<App> {
                 }
                 for a in key.string_list("Desktop Entry", "Actions").unwrap_or_default().iter().take(4) {
                     let group = format!("Desktop Action {a}");
-                    if let (Ok(name), Ok(exec)) = (key.locale_string(&group, "Name", None), key.string(&group, "Exec")) {
+                    if let (Ok(name), Ok(exec)) = (key.locale_string(&group, "Name", Some("ru")), key.string(&group, "Exec")) {
                         actions.push((name.to_string(), strip_field_codes(&exec)));
                     }
                 }
             }
             App {
+                category,
                 name: info.name().to_string(),
                 id,
                 keywords: kw.join(" "),
@@ -276,6 +304,42 @@ fn first_word(s: &str) -> &str {
     s.split_whitespace().next().unwrap_or("")
 }
 
+// Use the other keyboard layout for matching only. The text passed to an
+// action, web search or command must always be what the user actually typed.
+fn other_layout(needle: &[char]) -> Option<Vec<char>> {
+    const EN: &str = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./";
+    const RU: &str = "ёйцукенгшщзхъфывапролджэячсмитьбю.";
+    if needle.len() < 2 || needle.len() > 64 { return None; }
+    let latin = needle.iter().any(char::is_ascii_alphabetic);
+    let cyrillic = needle.iter().any(|&c| ('а'..='я').contains(&c) || c == 'ё');
+    if latin == cyrillic { return None; }
+    let (from, to) = if latin { (EN, RU) } else { (RU, EN) };
+    Some(needle.iter().map(|&c| from.chars().zip(to.chars())
+        .find_map(|(a, b)| (a == c).then_some(b)).unwrap_or(c)).collect())
+}
+
+fn find_name(needle: &[char], alternate: Option<&[char]>, name: &str) -> Option<i64> {
+    let exact = fuzzy_prepared(needle, name);
+    let other = alternate.and_then(|n| fuzzy_prepared(n, name)).map(|s| s - 350);
+    exact.max(other)
+}
+
+fn matching_windows(query: &str, windows: &[WinEntry], limit: usize) -> Vec<(i64, Item)> {
+    let needle = prepare_needle(query);
+    let alternate = other_layout(&needle);
+    let mut matches: Vec<_> = windows.iter().filter_map(|w| {
+        let title = find_name(&needle, alternate.as_deref(), &w.title);
+        let app = find_name(&needle, alternate.as_deref(), &w.app_id).map(|s| s - 150);
+        title.max(app).map(|s| (s, w))
+    }).collect();
+    matches.sort_by_key(|(score, _)| -score);
+    matches.into_iter().take(limit).map(|(score, w)| {
+        let icon = w.icon.clone().map(Icon::System).unwrap_or(Icon::Material("web_asset"));
+        let kind = if w.workspace.is_empty() { w.app_id.clone() } else { format!("Стол {} · {}", w.workspace, w.app_id) };
+        (score, Item::new(w.title.clone(), &kind, "Focus", icon, Run::FocusWindow(w.id)))
+    }).collect()
+}
+
 pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     if query.is_empty() {
         return Vec::new();
@@ -293,8 +357,8 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
                     Run::Clip(line.clone()),
                 );
                 item.actions = vec![
-                    Sub { name: "Copy".into(), icon: Icon::Material("content_copy"), run: Run::Clip(line.clone()) },
-                    Sub { name: "Delete".into(), icon: Icon::Material("delete"), run: Run::ClipDelete(line.clone()) },
+                    Sub { name: "Копировать".into(), icon: Icon::Material("content_copy"), run: Run::Clip(line.clone()) },
+                    Sub { name: "Удалить".into(), icon: Icon::Material("delete"), run: Run::ClipDelete(line.clone()) },
                 ];
                 item.clip = Some(line.clone());
                 item
@@ -311,33 +375,17 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
             .collect();
     }
     if let Some(search) = query.strip_prefix(WINDOW) {
-        let needle = prepare_needle(search);
-        let mut scored: Vec<(i64, &WinEntry)> = src
-            .windows
-            .iter()
-            .filter_map(|w| {
-                let by_title = fuzzy_prepared(&needle, &w.title);
-                let by_app = fuzzy_prepared(&needle, &w.app_id).map(|s| s - 150);
-                by_title.into_iter().chain(by_app).max().map(|s| (s, w))
-            })
-            .collect();
-        scored.sort_by_key(|(s, _)| -s);
-        return scored
-            .into_iter()
-            .map(|(_, w)| {
-                let icon = w.icon.clone().map(Icon::System).unwrap_or(Icon::Material("web_asset"));
-                let kind = if w.workspace.is_empty() {
-                    w.app_id.clone()
-                } else {
-                    format!("WS {} · {}", w.workspace, w.app_id)
-                };
-                Item::new(w.title.clone(), &kind, "Focus", icon, Run::FocusWindow(w.id))
-            })
-            .collect();
+        return matching_windows(search, src.windows, super::MAX_ROWS).into_iter().map(|(_, item)| item).collect();
     }
-
     let mut math = Item::new(src.math, "Math result", "Copy", Icon::Material("calculate"), Run::Copy(src.math.into()));
     math.mono = true;
+    // A resolved calculation has a single useful action. Explicit shell and
+    // search prefixes are still available, as are mixed text and number queries.
+    let arithmetic = query.contains(['+', '-', '*', '/', '^', '%', '×', '÷'])
+        && query.chars().all(|c| c.is_ascii_digit() || "+-*/^%×÷()., ".contains(c));
+    if !src.math.is_empty() && (query.starts_with(MATH) || arithmetic) {
+        return vec![math];
+    }
     let command_line = clean_prefix(query, SHELL).replace("file://", "");
     let run = if query.starts_with("sudo") {
         let escaped = command_line.replace('\'', r"'\''");
@@ -381,11 +429,12 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     }
 
     let app_needle = prepare_needle(clean_prefix(query, APP));
+    let alternate = other_layout(&app_needle);
     let mut app_scored: Vec<(i64, &App)> = src
         .apps
         .iter()
         .filter_map(|a| {
-            let by_name = fuzzy_prepared(&app_needle, &a.name);
+            let by_name = find_name(&app_needle, alternate.as_deref(), &a.name);
             let by_kw = if app_needle.len() >= 2 && !a.keywords.is_empty() {
                 fuzzy_prepared(&app_needle, &a.keywords).map(|s| s - 450)
             } else {
@@ -397,7 +446,16 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
         })
         .collect();
     app_scored.sort_by_key(|(s, _)| -s);
-    out.extend(app_scored.into_iter().map(|(_, a)| app_item(a)));
+    if query.starts_with(APP) {
+        return app_scored.into_iter().map(|(_, a)| app_item(a)).collect();
+    }
+    let mut results = app_scored.into_iter().take(super::MAX_ROWS)
+        .map(|(score, app)| (score, app_item(app))).collect::<Vec<_>>();
+    if active_prefix(query).is_none() && query.trim().chars().count() > 1 {
+        results.extend(matching_windows(query, src.windows, 4));
+        results.sort_by_key(|(score, _)| -score);
+    }
+    out.extend(results.into_iter().take(super::MAX_ROWS).map(|(_, item)| item));
 
     let args = query.split(' ').skip(1).collect::<Vec<_>>().join(" ");
     let builtin = ACTIONS.iter().map(|a| (a.to_string(), None));
@@ -452,7 +510,7 @@ pub fn currency_items(amount: f64, rates: Option<&super::rates::Rates>, note: &s
     out
 }
 
-fn app_item(app: &App) -> Item {
+pub(super) fn app_item(app: &App) -> Item {
     let icon = app.info.icon().map(Icon::System).unwrap_or(Icon::Material("apps"));
     let mut item = Item::new(
         app.name.clone(),
@@ -473,17 +531,19 @@ fn prepare_needle(needle: &str) -> Vec<char> {
     needle.chars().flat_map(char::to_lowercase).filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Items matching `needle`, best first; all of them, in order, for an empty one.
+/// Rank before constructing the visible items. With no filter the result is
+/// already ordered, so only visit the first page of the source.
 fn ranked<'a, T>(items: impl Iterator<Item = &'a T>, needle: &str, key: impl Fn(&T) -> &str) -> impl Iterator<Item = &'a T>
 where
     T: 'a + ?Sized,
 {
     let prepared = prepare_needle(needle);
-    let mut scored: Vec<(i64, &T)> = items
-        .filter_map(|t| fuzzy_prepared(&prepared, key(t)).map(|s| (s, t)))
-        .collect();
+    if prepared.is_empty() {
+        return items.take(super::MAX_ROWS).collect::<Vec<_>>().into_iter();
+    }
+    let mut scored: Vec<(i64, &T)> = items.filter_map(|t| fuzzy_prepared(&prepared, key(t)).map(|s| (s, t))).collect();
     scored.sort_by_key(|(s, _)| -s);
-    scored.into_iter().map(|(_, t)| t)
+    scored.into_iter().take(super::MAX_ROWS).map(|(_, t)| t).collect::<Vec<_>>().into_iter()
 }
 
 /// Zero-allocation streaming fuzzy score against a pre-lowercased needle.
@@ -562,6 +622,16 @@ pub fn highlight(name: &str, query: &str, color: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_categories_prioritize_specific_actions() {
+        let group = |tags| super::GROUPS[super::category(tags)].0;
+        assert_eq!(group("Network;InstantMessaging;"), "Общение");
+        assert_eq!(group("Utility;Development;IDE;"), "Разработка");
+        assert_eq!(group("AudioVideo;Audio;"), "Мультимедиа");
+        assert_eq!(group("X-Unknown;"), "Другое");
+        assert_eq!(group(""), "Другое");
+    }
+
     use super::*;
 
     fn src<'a>(clips: &'a [String], emojis: &'a [&'static str], frec: &'a HashMap<String, u32>) -> Sources<'a> {
@@ -598,8 +668,10 @@ mod tests {
     fn prefixes_pick_the_first_result() {
         let f = HashMap::new();
         let s = src(&[], &[], &f);
-        assert_eq!(kinds(&query("2+2", &s)), ["Math result", "Command", "Web search"]);
-        assert_eq!(kinds(&query("=2+2", &s)), ["Math result", "Command", "Web search"]);
+        assert_eq!(kinds(&query("2+2", &s)), ["Math result"]);
+        assert_eq!(kinds(&query("=2+2", &s)), ["Math result"]);
+        assert_eq!(kinds(&query("(2 + 2) * 5", &s)), ["Math result"]);
+        assert_eq!(query("?2+2", &s)[0].kind, "Web search");
         assert_eq!(kinds(&query("$ls", &s)), ["Command", "Web search"]);
         assert_eq!(kinds(&query("?rust", &s)), ["Web search", "Command"]);
         assert_eq!(kinds(&query("hello", &s)), ["Command", "Web search"]);
@@ -630,6 +702,16 @@ mod tests {
         assert_eq!(r[0].name, "/todo buy milk");
         assert!(matches!(&r[0].run, Run::Action(a, args) if a == "todo" && args == "buy milk"));
         assert!(query("dark", &s).iter().all(|i| i.kind != "Action"));
+    }
+
+    #[test]
+    fn ranking_limits_rows_after_matching() {
+        let mut entries: Vec<_> = (0..250).map(|n| format!("item {n}")).collect();
+        entries.push("target".to_owned());
+        let all: Vec<_> = ranked(entries.iter(), "", String::as_str).collect();
+        assert_eq!(all.len(), super::super::MAX_ROWS);
+        assert_eq!(all[0], "item 0");
+        assert_eq!(ranked(entries.iter(), "target", String::as_str).next().unwrap(), "target");
     }
 
     #[test]
@@ -668,6 +750,17 @@ mod tests {
         let r = query("@nvim", &s);
         assert_eq!(r.len(), 1);
         assert!(matches!(r[0].run, Run::FocusWindow(10)));
+        assert!(matches!(query("cargo", &s)[0].run, Run::FocusWindow(10)));
+        assert!(matches!(query("нщгегиу", &s)[0].run, Run::FocusWindow(20)));
+        assert!(query(">cargo", &s).is_empty());
+        assert!(matches!(&query("$сфкпщ", &s)[0].run, Run::Shell(cmd) if cmd == "сфкпщ"));
+    }
+
+    #[test]
+    fn keyboard_layout_matching_is_bidirectional_and_does_not_mangle_mixed_words() {
+        assert_eq!(other_layout(&prepare_needle("ашкуащч")), Some(prepare_needle("firefox")));
+        assert_eq!(other_layout(&prepare_needle("ghbdtn")), Some(prepare_needle("привет")));
+        assert!(other_layout(&prepare_needle("Miku музыка")).is_none());
     }
 
     #[test]

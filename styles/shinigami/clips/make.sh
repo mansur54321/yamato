@@ -6,8 +6,11 @@
 # uploads "at 60 fps" are interpolated and smear every movement.
 # One file, from the first picture to the last: the scene plays it through and
 # shows it as slides that begin where its shots change (the `from` and `to` of
-# meta.toml, seconds into this file; a key frame is put at each). 1440p: a
-# 2560 px wide screen shows it pixel for pixel.
+# meta.toml, seconds into this file; a key frame is put at each). 1080p: the
+# upload is 2160p, but measured it holds no more than about 720p (scaled down
+# to that and back up it differs by 55 dB PSNR); 1080p keeps all of it, and
+# the card scales it to the screen at a quarter less CPU than 1440p.
+# The 1440p clip made before 08.12.2026: ~/.cache/yamato/shinigami/opening-1440-20261208.mp4
 # The clip is not in the repository; this script makes it again.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +27,7 @@ keys=$(for c in "${cuts[@]}"; do awk -v c="$c" -v f="$from" 'BEGIN { printf "%.3
 # Four reference frames: the decoder keeps that many whole pictures, and
 # x264's "animation" would ask for ten.
 ffmpeg -v error -y -ss "$from" -to "$to" -i "$src/$id.mkv" -an \
-    -vf "scale=2560:1440:flags=lanczos,setpts=PTS-STARTPTS" \
+    -vf "scale=1920:1080:flags=lanczos,setpts=PTS-STARTPTS" \
     -c:v libx264 -preset slow -tune animation -refs 4 -crf 19 -pix_fmt yuv420p -g 48 \
     -force_key_frames "${keys%,}" -movflags +faststart "$here/opening.mp4"
 echo "opening.mp4 $(ffprobe -v error -show_entries format=duration,size -of csv=p=0 "$here/opening.mp4")"

@@ -1,0 +1,29 @@
+layout {
+    gaps 9
+    focus-ring {
+        width 2
+        active-gradient from="#f05b3e" to="#893c30" angle=100
+        inactive-color "#303136"
+        urgent-color "#ffc06e"
+    }
+    border { off; }
+    shadow {
+        on
+        softness 18
+        offset x=0 y=5
+        color "#07070b99"
+    }
+}
+overview { backdrop-color "#111114"; }
+window-rule {
+    geometry-corner-radius 10
+    clip-to-geometry true
+}
+animations {
+    workspace-switch { spring damping-ratio=0.96 stiffness=995 epsilon=0.0001; }
+    window-open { duration-ms 210; curve "ease-out-cubic"; }
+    window-close { duration-ms 145; curve "ease-out-cubic"; }
+    window-movement { spring damping-ratio=0.96 stiffness=1070 epsilon=0.0001; }
+    horizontal-view-movement { spring damping-ratio=1.0 stiffness=940 epsilon=0.0001; }
+    overview-open-close { spring damping-ratio=0.94 stiffness=890 epsilon=0.0001; }
+}

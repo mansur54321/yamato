@@ -1,10 +1,8 @@
-# 紙 Kami: ink on paper. Flat paper surfaces, one ink, IBM Plex Mono, square
-# corners and dashed rules; a small ASCII cat sits in the bar. The wallpaper is
-# yamato's paper wall: ASCII landscapes from gen_wall.py in sheets/, panned by
-# workspace. On the laptop Hyprland takes hyprland.lua and apps.sh dresses GTK
-# and Qt apps (gtk.css, Kami.colors).
+# 紙 Kami · ink on paper, with a daylight album and moving sheets.
 title = "紙 Kami"
 emblem = "紙"
+ii_bar = true
+wallpaper = "walls/Весна на бумаге - 276274.jpg"
 radius = 0.0
 bar_radius = 0.0
 cat = true

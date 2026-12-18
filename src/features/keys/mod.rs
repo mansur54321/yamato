@@ -1,11 +1,9 @@
-//! The "keys" panel: ii's cheatsheet. A card with a Keybinds tab, parsed from the
-//! Hyprland keybinds.conf files the way ii's get_keybinds.py does (re-read on each
-//! opening), and an Elements tab with the periodic table. niri has its own hotkey
-//! overlay.
+//! The keys panel uses Hyprland's active bindings or niri's public overlay titles.
 
 mod elements;
 
 use gtk::{gdk, glib, prelude::*};
+use gtk4_layer_shell::LayerShell;
 
 use crate::app::Shell;
 use crate::niri::Backend;
@@ -14,9 +12,9 @@ use crate::util;
 use crate::widgets::Reveal;
 
 /// (icon, label) of the tabs, as in ii's Cheatsheet.qml.
-const TABS: [(&str, &str); 2] = [("keyboard", "Keybinds"), ("experiment", "Elements")];
+const TABS: [(&str, &str); 2] = [("keyboard", "Клавиши"), ("experiment", "Элементы")];
 /// ii's `cheatsheet.superKey`.
-const SUPER_KEY: &str = "\u{e8e5}";
+const SUPER_KEY: &str = "Super";
 /// Keys shown without a keycap of their own (ii's keyBlacklist).
 const KEY_BLACKLIST: [&str; 1] = ["Super_L"];
 
@@ -35,15 +33,15 @@ struct Bind {
 }
 
 pub fn init(shell: &Shell) {
-    if shell.niri().backend() == Backend::Hyprland || util::is_test() {
-        shell.register_panel("keys", build);
-    }
+    shell.register_panel("keys", build);
 }
 
 fn build(shell: &Shell) -> Panel {
     let tabs = gtk::Box::builder().css_classes(["ii-toolbar", "keys-tabs"]).halign(gtk::Align::Center).build();
     let stack = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::SlideLeftRight)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
         .margin_top(5)
         .css_classes(["keys-pages"])
         .build();
@@ -51,7 +49,6 @@ fn build(shell: &Shell) -> Panel {
     let table = gtk::ScrolledWindow::builder()
         .propagate_natural_width(true)
         .propagate_natural_height(true)
-        .child(&periodic_table())
         .build();
     stack.add_named(&keybinds, Some("0"));
     stack.add_named(&table, Some("1"));
@@ -71,8 +68,12 @@ fn build(shell: &Shell) -> Panel {
         })
         .collect();
     let mark = buttons.clone();
+    let table_lazy = table.clone();
     stack.connect_visible_child_name_notify(move |s| {
         let current = s.visible_child_name().unwrap_or_default();
+        if current == "1" && table_lazy.child().is_none() {
+            table_lazy.set_child(Some(&periodic_table()));
+        }
         for (i, b) in mark.iter().enumerate() {
             if current == i.to_string() {
                 b.add_css_class("current");
@@ -84,10 +85,10 @@ fn build(shell: &Shell) -> Panel {
     buttons[0].add_css_class("current");
 
     let search = gtk::Entry::builder()
-        .placeholder_text("Filter keybinds…")
+        .placeholder_text("Клавиша или действие")
         .css_classes(["set-entry", "keys-search"])
         .halign(gtk::Align::Center)
-        .width_chars(28)
+        .width_chars(35)
         .build();
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -117,12 +118,13 @@ fn build(shell: &Shell) -> Panel {
     close.connect_clicked(move |_| p.close());
 
     let all_columns: std::rc::Rc<std::cell::RefCell<Vec<Section>>> = std::rc::Rc::default();
-    let (kb_ref, cols_ref) = (keybinds.clone(), all_columns.clone());
+    let index: std::rc::Rc<std::cell::RefCell<Option<KeybindIndex>>> = std::rc::Rc::default();
+    let idx_search = index.clone();
     search.connect_changed(move |entry| {
         let q = entry.text().trim().to_lowercase();
-        let cols = cols_ref.borrow();
-        let filtered = filter_columns(&cols, &q);
-        kb_ref.set_child(Some(&keybind_columns(&filtered)));
+        if let Some(idx) = idx_search.borrow().as_ref() {
+            idx.apply_filter(&q);
+        }
     });
     let s_vis = search.clone();
     stack.connect_visible_child_name_notify(move |s| {
@@ -166,51 +168,153 @@ fn build(shell: &Shell) -> Panel {
     });
     tabs.add_controller(scroll);
 
-    let (window, search_open, cols_open) = (panel.window().clone(), search.clone(), all_columns);
+    let (window, search_open, cols_open, idx_open) = (panel.window().clone(), search.clone(), all_columns.clone(), index.clone());
+    let live = shell.niri().backend() == Backend::Hyprland;
+    let generation = std::rc::Rc::new(std::cell::Cell::new(0_u64));
+    let (kb_open, table_open, gen_open) = (keybinds.clone(), table.clone(), generation.clone());
     panel.connect_opened(move || {
-        let config = glib::user_config_dir().join("hypr");
-        let mut columns = Vec::new();
+        search_open.set_text("");
+        let request = gen_open.get().wrapping_add(1);
+        gen_open.set(request);
+        let (seq, cols, idx, search, view) =
+            (gen_open.clone(), cols_open.clone(), idx_open.clone(), search_open.clone(), kb_open.clone());
+        glib::spawn_future_local(async move {
+            let Ok(columns) = gtk::gio::spawn_blocking(move || read_bindings(live)).await else { return };
+            if seq.get() != request || (view.child().is_some() && *cols.borrow() == columns) { return; }
+            let query = search.text().trim().to_lowercase();
+            let (root, built) = keybind_columns(&columns);
+            built.apply_filter(&query);
+            view.set_child(Some(&root));
+            *idx.borrow_mut() = Some(built);
+            *cols.borrow_mut() = columns;
+        });
+        // As large as the content, but never past the screen.
+        let (w, h) = window
+            .monitor()
+            .map(|m| (m.geometry().width(), m.geometry().height()))
+            .unwrap_or((1920, 1080));
+        for page in [&kb_open, &table_open] {
+            page.set_max_content_width((w - 120).max(280));
+            page.set_max_content_height((h - 245).max(120));
+        }
+        search_open.grab_focus();
+    });
+    panel.connect_hidden(move || {
+        generation.set(generation.get().wrapping_add(1));
+        keybinds.set_child(gtk::Widget::NONE);
+        table.set_child(gtk::Widget::NONE);
+        all_columns.borrow_mut().clear();
+        index.borrow_mut().take();
+        util::trim_heap();
+    });
+    panel
+}
+
+/// A Lua desktop may still have the old .conf files on disk. Only show
+/// bindings the compositor actually registered, without command arguments.
+fn read_bindings(live: bool) -> Vec<Section> {
+    if !live {
+        let path = std::env::var_os("NIRI_CONFIG").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| glib::user_config_dir().join("niri/config.kdl"));
+        return std::fs::read_to_string(path).map(|file| niri_columns(&file)).unwrap_or_default();
+    }
+    if let Ok(reply) = crate::hypr::request("j/binds") {
+        let mut local = std::fs::read_to_string(crate::util::config_dir().join("desktop-test.lua"))
+            .map(|s| parse_lua_binds(&s)).unwrap_or_default();
+        if let Ok(lua) = std::fs::read_to_string(glib::user_config_dir().join("hypr/recovered/keybinds.lua")) {
+            local.extend(lua.lines().filter(|line| line.contains("yamato-")).flat_map(parse_lua_binds));
+        }
+        let columns = active_columns(&reply, &local);
+        if !columns.is_empty() { return columns; }
+    }
+    let config = glib::user_config_dir().join("hypr");
+    let mut columns = Vec::new();
+    if config.join("hyprland.lua").is_file() {
+        for (name, path) in [
+            ("Yamato", crate::util::config_dir().join("desktop-test.lua")),
+            ("Hyprland", config.join("hyprland.lua")),
+        ] {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                add_column(&mut columns, name, parse_lua_binds(&text));
+            }
+        }
+    } else {
         for file in ["hyprland/keybinds.conf", "custom/keybinds.conf"] {
             if let Ok(text) = std::fs::read_to_string(config.join(file)) {
                 columns.extend(parse(&text).children);
             }
         }
-        // Also pick up Hyprland 0.57 Lua bindings (yamato/desktop-test.lua + hyprland.lua).
-        let lua_paths = [
-            crate::util::config_dir().join("desktop-test.lua"),
-            config.join("hyprland.lua"),
-        ];
-        let mut lua_sections = Vec::new();
-        for path in lua_paths {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let binds = parse_lua_binds(&text);
-                if !binds.is_empty() {
-                    lua_sections.push(Section { name: title, binds, children: Vec::new() });
-                }
-            }
-        }
-        if !lua_sections.is_empty() {
-            columns.push(Section { name: "Lua".into(), binds: Vec::new(), children: lua_sections });
-        }
-        *cols_open.borrow_mut() = columns.clone();
-        search_open.set_text("");
-        keybinds.set_child(Some(&keybind_columns(&columns)));
-        // As large as the content, but never past the screen.
-        let (w, h) = window
-            .surface()
-            .and_then(|s| gdk::Display::default()?.monitor_at_surface(&s))
-            .map(|m| (m.geometry().width(), m.geometry().height()))
-            .unwrap_or((1920, 1080));
-        for page in [&keybinds, &table] {
-            page.set_max_content_width(w - 120);
-            page.set_max_content_height(h - 220);
-        }
-        search_open.grab_focus();
-    });
-    panel
+    }
+    columns
 }
 
+fn niri_columns(text: &str) -> Vec<Section> {
+    let (mut shell, mut desktop, mut apps) = (Vec::new(), Vec::new(), Vec::new());
+    let mut inside = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("binds {") { inside = true; continue; }
+        if line == "}" { inside = false; }
+        if !inside || line.starts_with('/') { continue; }
+        let Some((prefix, rest)) = line.split_once("hotkey-overlay-title=") else { continue };
+        if !rest.starts_with('"') { continue; }
+        let Some(title) = quoted_strings(rest).into_iter().next().filter(|t| !t.is_empty()) else { continue };
+        let Some(combo) = prefix.split_whitespace().next() else { continue };
+        let Some(binding) = lua_combo_to_bind(combo, &title) else { continue };
+        if line.contains("yamato-") { shell.push(binding); }
+        else if line.contains("spawn") { apps.push(binding); }
+        else { desktop.push(binding); }
+    }
+    let mut columns = Vec::new();
+    add_column(&mut columns, "Yamato", shell);
+    add_column(&mut columns, "Окна и столы", desktop);
+    add_column(&mut columns, "Приложения", apps);
+    columns
+}
+
+fn add_column(columns: &mut Vec<Section>, name: &str, binds: Vec<Bind>) {
+    if binds.is_empty() { return; }
+    let section = Section { name: name.to_owned(), binds, children: vec![] };
+    columns.push(Section { children: vec![section], ..Section::default() });
+}
+
+fn active_columns(reply: &str, local: &[Bind]) -> Vec<Section> {
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Shortcut {
+        modmask: u32,
+        key: String,
+        description: String,
+        submap: String,
+        arg: String,
+    }
+    let Ok(bindings) = serde_json::from_str::<Vec<Shortcut>>(reply) else { return vec![] };
+    let mut desktop = Vec::new();
+    let mut shell = Vec::new();
+    for b in bindings {
+        if b.description.trim().is_empty() || b.key.is_empty() || !matches!(b.submap.as_str(), "" | "global") {
+            continue;
+        }
+        let mods: Vec<String> = [(64, "Super"), (4, "Ctrl"), (8, "Alt"), (1, "Shift"), (128, "Mod5")]
+            .into_iter()
+            .filter(|(bit, _)| b.modmask & bit != 0)
+            .map(|(_, name)| name.to_owned())
+            .collect();
+        // Lua dispatchers expose an opaque numeric ID in arg. Use the
+        // documented local chord only to group bindings present in j/binds.
+        let ours = b.arg.contains("yamato") || local.iter().any(|reference| {
+            reference.key.eq_ignore_ascii_case(&b.key) && reference.comment == b.description
+                && reference.mods.len() == mods.len() && reference.mods.iter().all(|m| mods.contains(m))
+        });
+        let column = if ours { &mut shell } else { &mut desktop };
+        column.push(Bind { mods, key: b.key, comment: b.description });
+    }
+    let mut columns = vec![];
+    add_column(&mut columns, "Yamato", shell);
+    add_column(&mut columns, "Hyprland", desktop);
+    columns
+}
+
+#[cfg(test)]
 fn filter_columns(columns: &[Section], query: &str) -> Vec<Section> {
     if query.is_empty() {
         return columns.to_vec();
@@ -228,6 +332,7 @@ fn filter_columns(columns: &[Section], query: &str) -> Vec<Section> {
                         .filter(|b| {
                             b.comment.to_lowercase().contains(query)
                                 || chord(b).to_lowercase().contains(query)
+                                || format!("{} {}", b.mods.join(" "), b.key).to_lowercase().contains(query)
                                 || sec.name.to_lowercase().contains(query)
                         })
                         .cloned()
@@ -244,33 +349,102 @@ fn tab_index(stack: &gtk::Stack) -> usize {
     stack.visible_child_name().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
+struct KeybindRow {
+    cap: gtk::Label,
+    comment: gtk::Label,
+    haystack: String,
+}
+
+struct KeybindSection {
+    block: gtk::Box,
+    name_lower: String,
+    rows: Vec<KeybindRow>,
+}
+
+struct KeybindColumn {
+    container: gtk::Box,
+    sections: Vec<KeybindSection>,
+}
+
+struct KeybindIndex {
+    empty: gtk::Label,
+    columns: Vec<KeybindColumn>,
+}
+
+impl KeybindIndex {
+    fn apply_filter(&self, query: &str) {
+        let mut any_col = false;
+        for col in &self.columns {
+            let mut any_sec = false;
+            for sec in &col.sections {
+                let sec_match = query.is_empty() || sec.name_lower.contains(query);
+                let mut any_row = false;
+                for row in &sec.rows {
+                    let vis = sec_match || row.haystack.contains(query);
+                    row.cap.set_visible(vis);
+                    row.comment.set_visible(vis);
+                    any_row |= vis;
+                }
+                sec.block.set_visible(any_row);
+                any_sec |= any_row;
+            }
+            col.container.set_visible(any_sec);
+            any_col |= any_sec;
+        }
+        self.empty.set_visible(!any_col);
+    }
+}
+
 /// ii's CheatsheetKeybinds: a row of columns, each a column of the sections under
 /// a `#!` heading; binds outside such a heading are not shown, as in ii.
-fn keybind_columns(columns: &[Section]) -> gtk::Box {
+fn keybind_columns(columns: &[Section]) -> (gtk::Box, KeybindIndex) {
     let row = gtk::Box::builder().spacing(20).css_classes(["keys-binds"]).build();
+    let empty = gtk::Label::builder()
+        .label("Сочетания не найдены")
+        .css_classes(["dim"])
+        .visible(columns.is_empty())
+        .build();
+    row.append(&empty);
+    let mut col_idx = Vec::with_capacity(columns.len());
     for column in columns {
         let sections = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(20).build();
+        let mut sec_idx = Vec::with_capacity(column.children.len());
         for section in &column.children {
             let block = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(7).build();
             block.append(&gtk::Label::builder().label(&section.name).xalign(0.0).css_classes(["keys-title"]).build());
             let grid = gtk::Grid::builder().row_spacing(4).column_spacing(4).build();
+            let mut rows = Vec::with_capacity(section.binds.len());
             for (i, bind) in section.binds.iter().enumerate() {
+                let text = chord(bind);
+                let haystack = format!(
+                    "{}\0{}\0{} {}",
+                    bind.comment.to_lowercase(),
+                    text.to_lowercase(),
+                    bind.mods.join(" ").to_lowercase(),
+                    bind.key.to_lowercase(),
+                );
                 let cap = gtk::Label::builder()
-                    .label(chord(bind))
+                    .label(&text)
                     .halign(gtk::Align::Start)
                     .valign(gtk::Align::Center)
                     .css_classes(["keys-cap"])
                     .build();
                 grid.attach(&cap, 0, i as i32, 1, 1);
-                let comment = gtk::Label::builder().label(&bind.comment).xalign(0.0).css_classes(["keys-comment"]).build();
+                let comment = gtk::Label::builder().label(&bind.comment).xalign(0.0)
+                    .single_line_mode(true).max_width_chars(35).ellipsize(gtk::pango::EllipsizeMode::End)
+                    .tooltip_text(&bind.comment)
+                    .css_classes(["keys-comment"]).build();
                 grid.attach(&comment, 1, i as i32, 1, 1);
+                rows.push(KeybindRow { cap, comment, haystack });
             }
             block.append(&grid);
             sections.append(&block);
+            sec_idx.push(KeybindSection { block, name_lower: section.name.to_lowercase(), rows });
         }
         row.append(&sections);
+        col_idx.push(KeybindColumn { container: sections, sections: sec_idx });
     }
-    row
+    (row, KeybindIndex { empty, columns: col_idx })
 }
 
 /// One keycap with the mods and the key, substituted like ii with splitButtons off.
@@ -526,6 +700,57 @@ fn describe(dispatcher: &str, params: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_bindings_skip_hidden_and_nondefault_submaps() {
+        let columns = active_columns(r#"[
+            {"key":"D","modmask":65,"description":"Open","arg":"yamato-msg open overview"},
+            {"key":"Q","modmask":64,"description":"Close","submap":"vm"},
+            {"key":"H","modmask":64},
+            {"key":"Period","modmask":12,"description":"Test"}
+        ]"#, &[]);
+        assert_eq!(columns.len(), 2);
+        assert_eq!(columns[0].children[0].binds[0].mods, ["Super", "Shift"]);
+        assert_eq!(columns[1].children[0].binds.len(), 1);
+        assert_eq!(filter_columns(&columns, "super shift d").len(), 1);
+        assert_eq!(filter_columns(&columns, "test").len(), 1);
+    }
+
+    #[test]
+    fn laptop_global_shortcuts_are_visible_but_vm_shortcuts_are_not() {
+        let lua = r#"hl.bind("ALT + SUPER + W", hl.dsp.exec_cmd("yamato-msg toggle styles"), { description = "Темы" })"#;
+        let cols = active_columns(r#"[
+            {"key":"W","modmask":72,"description":"Темы","arg":"649","submap":"global"},
+            {"key":"W","modmask":72,"description":"Гостевая ОС","submap":"virtual-machine"}
+        ]"#, &parse_lua_binds(lua));
+        assert_eq!(cols.len(), 1);
+        assert_eq!(cols[0].children[0].name, "Yamato");
+        assert_eq!(cols[0].children[0].binds.len(), 1);
+        assert_eq!(cols[0].children[0].binds[0].comment, "Темы");
+    }
+
+    #[test]
+    fn niri_shortcuts_show_labels_but_not_spawn_arguments_or_hidden_bindings() {
+        let columns = niri_columns(r#"binds {
+            Super+D repeat=false hotkey-overlay-title="Приложения" { spawn "yamato-msg" "toggle" "overview"; }
+            Super+F hotkey-overlay-title=null { fullscreen-window; }
+            // Super+S hotkey-overlay-title="Пропуск" { spawn "shortcut"; }
+        }"#);
+        assert_eq!(columns.len(), 1);
+        let keys = &columns[0].children[0].binds;
+        assert_eq!(keys.len(), 1);
+        assert_eq!(chord(&keys[0]), "Super D");
+        assert_eq!(keys[0].comment, "Приложения");
+        let packaged = niri_columns(include_str!("../../../session/niri/config.kdl"));
+        assert!(packaged.iter().flat_map(|col| &col.children).map(|section| section.binds.len()).sum::<usize>() >= 30);
+    }
+
+    #[test]
+    fn numeric_lua_dispatchers_are_classified_by_live_chord() {
+        let local = parse_lua_binds(r#"{ "CTRL + SUPER + T", "yamato-msg toggle wallpaper", "Wallpaper" }"#);
+        let columns = active_columns(r#"[{"key":"T","modmask":68,"description":"Wallpaper","arg":"402"}]"#, &local);
+        assert_eq!(columns[0].children[0].name, "Yamato");
+    }
 
     #[test]
     fn parses_lua_keybinds() {

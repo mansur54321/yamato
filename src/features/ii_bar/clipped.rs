@@ -181,19 +181,27 @@ impl Clipped {
     }
 
     pub fn set_fraction(&self, fraction: f64) {
-        let fraction = fraction.clamp(0.0, 1.0);
-        let anim = self.imp().anim.get_or_init(|| {
-            let anim = Anim::new(self, self.imp().fraction.get(), Motion::Quick).with_epsilon(0.002);
+        let fraction = (fraction.clamp(0.0, 1.0) * 200.0).round() / 200.0;
+        let imp = self.imp();
+        if imp.anim.get().is_none() && (imp.fraction.get() - fraction).abs() <= 0.005 {
+            return;
+        }
+        let anim = imp.anim.get_or_init(|| {
+            let anim = Anim::new(self, imp.fraction.get(), Motion::Quick).with_epsilon(0.004);
             let weak = self.downgrade();
+            let last = Cell::new((imp.fraction.get() * 200.0).round() as i32);
             anim.connect_update(move |v| {
-                if let Some(c) = weak.upgrade() {
+                let q = (v * 200.0).round() as i32;
+                if last.replace(q) != q
+                    && let Some(c) = weak.upgrade()
+                {
                     c.imp().fraction.set(v);
                     c.queue_draw();
                 }
             });
             anim
         });
-        if (anim.target() - fraction).abs() > 0.002 {
+        if (anim.target() - fraction).abs() > 0.004 {
             anim.animate_to(fraction);
         }
     }

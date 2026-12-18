@@ -12,19 +12,21 @@
 /* ---- taskbar ------------------------------------------------------------- */
 
 .overlay-taskbar {
-  padding: 6px;
-  border-spacing: 4px;
-  background: var(--card-bg);
+  padding: 6px 8px;
+  border-spacing: 5px;
+  background: linear-gradient(150deg, color-mix(in srgb,var(--fg) 10%, transparent), transparent 55%), var(--card-bg);
   backdrop-filter: blur(12px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: 0 10px 28px var(--shadow);
   opacity: 0;
-  transition: opacity 160ms ease-out;
+  transform: translateY(-10px) scale(0.965);
+  transition: opacity 155ms ease-out, transform 165ms cubic-bezier(0.18,0.8,0.28,1);
 }
 
 .overlay-root.open .overlay-taskbar {
   opacity: 1;
+  transform: none;
 }
 
 .overlay-toggle {
@@ -32,15 +34,18 @@
   min-height: 40px;
   border-radius: var(--radius-small);
   color: var(--fg-dim);
+  transition: transform 160ms ease-out, background-color 170ms ease-out, color 130ms ease-out;
 }
 
 .overlay-toggle:hover {
   background: var(--hover);
+  transform: translateY(-2px);
 }
 
 .overlay-toggle.on {
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent), inset 0 1px color-mix(in srgb, var(--fg) 10%, transparent);
 }
 
 .overlay-taskbar-separator {
@@ -49,7 +54,7 @@
 
 .overlay-clock {
   padding: 0 8px;
-  font-size: 22px;
+  font: 23px "Yamato Dial", sans-serif;
   font-feature-settings: "tnum";
 }
 
@@ -66,15 +71,16 @@
 
 .overlay-frame {
   padding: 8px; /* frame::MARGIN, the resize grip */
-  transition: opacity 160ms ease-out;
+  transition: opacity 155ms ease-out, transform 160ms cubic-bezier(0.17,0.84,0.21,1);
 }
 
 .overlay-root:not(.open) .overlay-frame:not(.pinned) {
   opacity: 0;
+  transform: translateY(10px) scale(0.978);
 }
 
 .overlay-card {
-  background: var(--card-bg);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--fg) 7%, transparent), transparent 55%), var(--card-bg);
   backdrop-filter: blur(12px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -91,7 +97,7 @@
 }
 
 .overlay-titlebar {
-  padding: 4px 4px 4px 12px;
+  padding: 6px 8px 6px 14px;
   border-spacing: 6px;
   transition: opacity 160ms ease-out;
 }
@@ -107,8 +113,12 @@
 }
 
 .overlay-title {
-  font-weight: bold;
+  font-size: 15px;
+  font-weight: 650;
 }
+.overlay-titlebar > .icon { color: var(--accent); }
+.overlay-title-button:hover { background-color: var(--hover); }
+.overlay-title-button:last-child:hover { color: var(--urgent); }
 
 .overlay-title-button {
   color: var(--fg-dim);
@@ -158,8 +168,14 @@
 
 .overlay-tab.on {
   color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
   box-shadow: inset 0 -2px var(--accent);
 }
+.overlay-frame.resources .overlay-tab { padding: 7px 1px; font-size: 13px; font-weight: 600; }
+.overlay-tab, .overlay-title-button, .overlay-capture, .overlay-pill {
+  transition: transform 135ms ease-out, background-color 170ms ease-out, color 150ms ease-out;
+}
+.overlay-taskbar button:active, .overlay-frame button:active { transform: scale(0.955); }
 
 /* ---- widgets ------------------------------------------------------------- */
 
@@ -189,21 +205,17 @@
   color: var(--fg-dim);
 }
 
-.overlay-round {
-  min-width: 66px;
-  min-height: 66px;
-  border-radius: 33px;
-  background: var(--hover);
+.overlay-capture {
+  min-height: 76px;
+  padding: 5px 1px;
+  border-radius: min(14px, var(--radius));
+  background-color: color-mix(in srgb,var(--fg) 6%,transparent);
 }
-
-.overlay-round:hover {
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-
-.overlay-round .icon {
-  font-size: 28px;
-}
+.overlay-capture:hover { transform: translateY(-2px); background-color: var(--hover); }
+.overlay-capture .capture-mode { font-size: 13px; font-weight: 630; }
+.overlay-capture .capture-area { font-size: 12px; color: var(--fg-dim); }
+.overlay-capture .icon { font-size: 24px; color: var(--accent); }
+.overlay-capture.video .icon { color: var(--echo, var(--accent)); }
 
 .overlay-pill {
   padding: 8px 16px;
@@ -230,13 +242,10 @@
 }
 
 .overlay-resource-total {
-  padding-bottom: 4px;
+  font-size: 13px;
 }
-
-.overlay-graph-frame {
-  background: var(--hover);
-  border-radius: var(--radius-small);
-}
+.overlay-range { font: 12px "IBM Plex Mono", monospace; }
+.overlay-graph.graphics { color: var(--echo, var(--accent)); }
 
 .overlay-graph {
   min-height: 60px;
@@ -290,11 +299,11 @@
 }
 
 .overlay-recorder {
-  border-spacing: 12px;
+  border-spacing: 7px;
 }
 
 .overlay-recorder-buttons {
-  border-spacing: 12px;
+  border-spacing: 6px;
 }
 
 .overlay-pill > box {

@@ -26,7 +26,7 @@ const DNS_PRESETS: [(&str, &str); 5] = [
 /// Height of the other-connections list before it scrolls (about five rows).
 const OTHERS_MAX_HEIGHT: i32 = 240;
 
-const FIELDS: [&str; 8] = ["Interface", "IPv4", "IPv6", "Gateway", "DNS", "Network", "Signal", "Speed"];
+const FIELDS: [&str; 8] = ["Интерфейс", "IPv4", "IPv6", "Шлюз", "DNS", "Сеть", "Сигнал", "Скорость"];
 
 struct Sample {
     iface: String,
@@ -70,7 +70,7 @@ pub fn build(shell: &Shell) -> Panel {
         opened.wifi.refresh(false);
         opened.sample.replace(None);
         sample(&opened);
-        schedule(&opened);
+        schedule(&opened, Duration::from_millis(260));
     });
     let closed = view.clone();
     panel.connect_closed(move || {
@@ -97,7 +97,9 @@ pub fn build(shell: &Shell) -> Panel {
 
 impl View {
     fn new(shell: &Shell) -> Self {
-        let glyph = label("", &["net-head-glyph", "display"]);
+        let glyph = crate::util::icon("");
+        glyph.add_css_class("net-head-glyph");
+        glyph.set_valign(gtk::Align::Center);
         let title = label("", &["panel-title"]);
         title.set_ellipsize(pango::EllipsizeMode::End);
         title.set_max_width_chars(28);
@@ -123,7 +125,9 @@ impl View {
                 // one pass instead of height-for-width. Click copies to clipboard.
                 let value = label("", &["net-value", "mono"]);
                 value.set_hexpand(true);
-                value.set_tooltip_text(Some("Click to copy"));
+                value.set_max_width_chars(37);
+                value.set_ellipsize(pango::EllipsizeMode::Middle);
+                value.set_tooltip_text(Some("Нажми, чтобы скопировать"));
                 crate::util::set_pointer(&value);
                 let click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_PRIMARY).build();
                 let (v_weak, s_copy, field_name) = (value.downgrade(), shell.clone(), *name);
@@ -132,7 +136,7 @@ impl View {
                         let text = lbl.label();
                         if !text.is_empty() {
                             crate::util::spawn_argv(&["wl-copy", "--", &text]);
-                            s_copy.osd().show("写", &format!("Copied {field_name}"), None);
+                            s_copy.osd().show("写", &format!("Скопировано · {field_name}"), None);
                         }
                     }
                 });
@@ -142,19 +146,19 @@ impl View {
                 (key, value)
             })
             .collect();
-        let details = section("接続 · CONNECTION", &grid);
+        let details = section("Подключение", &grid);
 
         // Mono, not pixel: the pixel font draws Cyrillic units full-width.
         let rx = label("—", &["net-rate", "mono"]);
         let tx = label("—", &["net-rate", "mono"]);
-        let rates = gtk::Box::builder().css_classes(["net-traffic"]).build();
-        for (glyph, value) in [("受", &rx), ("送", &tx)] {
+        let rates = gtk::Box::builder().homogeneous(true).css_classes(["net-traffic"]).build();
+        for (glyph, value) in [("south", &rx), ("north", &tx)] {
             let pair = gtk::Box::builder().css_classes(["net-rate-pair"]).hexpand(true).build();
-            pair.append(&label(glyph, &["net-rate-glyph", "dim"]));
+            pair.append(&label(glyph, &["net-rate-glyph", "icon"]));
             pair.append(value);
             rates.append(&pair);
         }
-        let traffic = section("流量 · TRAFFIC", &rates);
+        let traffic = section("Передача данных", &rates);
 
         let others = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -168,11 +172,11 @@ impl View {
             .max_content_height(OTHERS_MAX_HEIGHT)
             .child(&others)
             .build();
-        let others_section = section("他 · OTHERS", &others_scroll);
+        let others_section = section("Другие подключения", &others_scroll);
 
         let settings_content = gtk::Box::builder().css_classes(["net-settings-content"]).build();
-        settings_content.append(&label("設", &["net-settings-glyph", "accent"]));
-        settings_content.append(&label("Network settings", &[]));
+        settings_content.append(&label("tune", &["net-settings-glyph", "accent", "icon"]));
+        settings_content.append(&label("Настройки сети", &[]));
         let settings = gtk::Button::builder()
             .css_classes(["row", "net-settings"])
             .child(&settings_content)
@@ -224,8 +228,8 @@ impl View {
     }
 
     fn render(&self, state: &NetState) {
-        let (glyph, title, subtitle) = headline(state);
-        self.glyph.set_label(glyph);
+        let (_, title, subtitle) = headline(state);
+        self.glyph.set_label(super::link_icon(state));
         set_class(&self.glyph, "urgent", is_urgent(state));
         self.title.set_label(&title);
         self.subtitle.set_label(&subtitle);
@@ -302,8 +306,10 @@ impl Dns {
         now.set_wrap(true);
         let note = label("", &["net-conn-detail", "dim"]);
         note.set_wrap(true);
+        note.set_max_width_chars(42);
+        note.set_wrap_mode(pango::WrapMode::WordChar);
         note.set_visible(false);
-        let chips: Vec<_> = [("Auto", "auto"), ("Router", "")]
+        let chips: Vec<_> = [("Авто", "auto"), ("Роутер", "")]
             .into_iter()
             .chain(DNS_PRESETS)
             .map(|(name, servers)| {
@@ -327,7 +333,7 @@ impl Dns {
             flow.append(button);
         }
         let entry = gtk::Entry::builder()
-            .placeholder_text("Custom: IP addresses, space-separated")
+            .placeholder_text("IP-адреса через пробел")
             .css_classes(["net-dns-entry"])
             .build();
         let body = gtk::Box::builder()
@@ -339,7 +345,7 @@ impl Dns {
         body.append(&flow);
         body.append(&entry);
         let dns = Rc::new(Self {
-            root: section("名 · DNS", &body),
+            root: section("Серверы DNS", &body),
             now,
             note,
             chips,
@@ -379,6 +385,11 @@ impl Dns {
     }
 
     fn refresh(self: &Rc<Self>) {
+        if !glib::home_dir().join(".local/bin/yamato-dns").is_file() {
+            self.root.set_visible(false);
+            return;
+        }
+        self.root.set_visible(true);
         let weak = Rc::downgrade(self);
         run_dns(&["status"], move |ok, out, err| {
             let Some(dns) = weak.upgrade() else { return };
@@ -388,12 +399,12 @@ impl Dns {
             }
             let status = parse_dns_status(&out);
             let resolv = status.resolv.split_whitespace().collect::<Vec<_>>().join(" · ");
-            dns.now.set_label(if resolv.is_empty() { "no servers in resolv.conf" } else { &resolv });
+            dns.now.set_label(if resolv.is_empty() { "Серверы DNS не указаны" } else { &resolv });
             set_class(&dns.now, "urgent", resolv.is_empty());
             if status.owner == "nm" {
                 dns.note.set_visible(false);
             } else {
-                dns.show_note(&format!("resolv.conf is not NetworkManager's: {}", status.owner), true);
+                dns.show_note(&format!("Файлом resolv.conf управляет {}", status.owner), true);
             }
             dns.status.replace(status);
             dns.mark();
@@ -423,7 +434,7 @@ impl Dns {
         args.extend(servers);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let weak = Rc::downgrade(self);
-        self.show_note("applying…", false);
+        self.show_note("Применяю…", false);
         run_dns(&args, move |ok, _, err| {
             let Some(dns) = weak.upgrade() else { return };
             if ok {
@@ -477,10 +488,13 @@ fn parse_dns_status(text: &str) -> DnsStatus {
 }
 
 fn conn_row(conn: &Conn) -> gtk::Box {
+    let wg_quick = conn.kind == "wireguard" && super::vpn::is_wg_quick_unit(&conn.iface);
     let mut detail = vec![kind_label(&conn.kind).to_owned()];
     detail.extend([conn.iface.clone()].into_iter().chain(conn.ip4.first().cloned()).filter(|s| !s.is_empty()));
-    if !conn.managed {
-        detail.push("outside NetworkManager".into());
+    if wg_quick {
+        detail.push("wg-quick".into());
+    } else if !conn.managed {
+        detail.push("вне NetworkManager".into());
     }
     if !conn.activated {
         detail.push("connecting…".into());
@@ -495,25 +509,35 @@ fn conn_row(conn: &Conn) -> gtk::Box {
     detail.set_max_width_chars(36);
     text.append(&detail);
     let row = gtk::Box::builder().css_classes(["net-conn"]).build();
-    row.append(&label(kind_glyph(&conn.kind), &["net-conn-glyph"]));
+    let symbol = crate::util::icon(kind_glyph(&conn.kind));
+    symbol.add_css_class("net-conn-glyph");
+    row.append(&symbol);
     row.append(&text);
-    // Managed VPN/WireGuard tunnels can be toggled right from the list.
-    if conn.managed && matches!(conn.kind.as_str(), "vpn" | "wireguard") {
+    // VPN/WireGuard tunnels (both NM-managed and systemd wg-quick) can be toggled right here.
+    if wg_quick || (conn.managed && matches!(conn.kind.as_str(), "vpn" | "wireguard")) {
         let toggle = gtk::Button::builder()
-            .label(if conn.activated { "Disconnect" } else { "Connect" })
+            .label(if conn.activated { "Отключить" } else { "Подключить" })
             .focus_on_click(false)
             .valign(gtk::Align::Center)
             .css_classes(["chip", "net-dns-chip"])
             .build();
         crate::util::set_pointer(&toggle);
         let name = conn.name.clone();
-        let verb = if conn.activated { "down" } else { "up" };
+        let iface = conn.iface.clone();
+        let activated = conn.activated;
         toggle.connect_clicked(move |btn| {
             if crate::util::is_test() {
                 return;
             }
             btn.set_sensitive(false);
-            crate::features::quick::run(&["nmcli", "connection", verb, "id", &name], |_, _| {});
+            if wg_quick {
+                let verb = if activated { "stop" } else { "start" };
+                let unit = format!("wg-quick@{iface}.service");
+                crate::features::quick::run(&["systemctl", verb, &unit], |_, _| {});
+            } else {
+                let verb = if activated { "down" } else { "up" };
+                crate::features::quick::run(&["nmcli", "connection", verb, "id", &name], |_, _| {});
+            }
         });
         text.set_hexpand(true);
         row.append(&toggle);
@@ -532,12 +556,12 @@ fn section(title: &str, body: &impl IsA<gtk::Widget>) -> gtk::Box {
 }
 
 fn label(text: &str, classes: &[&str]) -> gtk::Label {
-    gtk::Label::builder().label(text).xalign(0.0).css_classes(classes).build()
+    gtk::Label::builder().label(text).xalign(if classes.contains(&"icon") { 0.5 } else { 0. }).css_classes(classes).build()
 }
 
-fn schedule(view: &Rc<View>) {
+fn schedule(view: &Rc<View>, delay: Duration) {
     let weak = Rc::downgrade(view);
-    let id = glib::timeout_add_local_once(until_next_second(), move || {
+    let id = glib::timeout_add_local_once(delay, move || {
         let Some(view) = weak.upgrade() else {
             return;
         };
@@ -545,7 +569,7 @@ fn schedule(view: &Rc<View>) {
         view.timer.take();
         if view.open.get() {
             sample(&view);
-            schedule(&view);
+            schedule(&view, until_next_second());
         }
     });
     if let Some(old) = view.timer.replace(Some(id)) {

@@ -11,14 +11,14 @@
 # yamato at logout; Requisite keeps it from starting with no session at all.
 
 [Unit]
-Description=yamato shell for niri
+Description=Yamato desktop shell
 PartOf=graphical-session.target
 After=graphical-session.target
 After=niri.service
 Requisite=graphical-session.target
 
 [Service]
-ExecStartPre=-/usr/bin/systemctl --user stop mako.service
+ExecStartPre=-/usr/bin/sh -c 'if /usr/bin/systemctl --user is-active --quiet mako.service; then exec /usr/bin/systemctl --user stop mako.service; fi'
 ExecStart=%h/.local/bin/yamato
 Restart=on-failure
 RestartSec=1

@@ -12,10 +12,12 @@
 //! toggleClipboard / toggleEmojis.
 
 mod grid;
+mod launcher;
 mod rates;
+mod results;
 mod search;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -26,8 +28,6 @@ use crate::anim::{Anim, Motion};
 use crate::app::Shell;
 use crate::features::ii_bar::SuperNumbers;
 use crate::global_shortcuts;
-use crate::hypr::{self, Dispatch};
-use crate::niri::Backend;
 use crate::panel::{Panel, Placement};
 use crate::util;
 use crate::widgets::Reveal;
@@ -46,17 +46,20 @@ const ICON_SIZE: i32 = 35;
 const MATH_KIND: &str = "Math result";
 /// Rows built before the first paint; the rest follow, a batch per frame, so a long
 /// clipboard history opens and filters without waiting for all of them.
-const FIRST_ROWS: usize = 12;
+const FIRST_ROWS: usize = 16;
 const ROWS_PER_FRAME: usize = 8;
 /// The rows past the first screen wait for this long a pause in the typing.
 const APPEND_DELAY: Duration = Duration::from_millis(350);
 const IMAGE_MAX_HEIGHT: f64 = 140.0;
 const IMAGE_MAX_WIDTH: f64 = 420.0;
+const MAX_CACHED_ICONS: usize = 64;
+const MAX_CACHED_IMAGES: usize = 24;
 
 thread_local! {
     static CURRENT: RefCell<Weak<State>> = RefCell::default();
     /// Text to open with, set by `overview search <prefix>` before the panel opens.
     static PENDING: RefCell<Option<String>> = const { RefCell::new(None) };
+    static WORKSPACES: Cell<bool> = const { Cell::new(false) };
 }
 
 struct State {
@@ -69,16 +72,23 @@ struct State {
     list: gtk::ListBox,
     grid: Rc<grid::Grid>,
     grid_slot: gtk::Box,
+    search_box: gtk::Box,
+    results: results::Results,
+    launcher: launcher::Launcher,
+    desktops: Cell<bool>,
     music: gtk::Button,
     probe: gtk::Label,
     width: Anim,
     items: RefCell<Vec<Item>>,
     apps: RefCell<Vec<search::App>>,
+    app_index: RefCell<HashMap<String, gio::Icon>>,
     apps_dirty: Cell<bool>,
     frecency: RefCell<HashMap<String, u32>>,
-    emojis: Vec<&'static str>,
+    emojis: OnceCell<Vec<&'static str>>,
     clips: RefCell<Vec<String>>,
     clips_loaded: Cell<bool>,
+    clip_generation: Cell<u64>,
+    clip_jobs: async_channel::Sender<(String, glib::WeakRef<gtk::Picture>)>,
     /// What is on the clipboard now, for the check mark on its history entry.
     clipboard: RefCell<String>,
     images: RefCell<HashMap<String, gdk::Texture>>,
@@ -92,6 +102,7 @@ struct State {
     math_timer: RefCell<Option<glib::SourceId>>,
     math_proc: RefCell<Option<gio::Subprocess>>,
     math_gen: Cell<u64>,
+    append_timer: RefCell<Option<glib::SourceId>>,
     /// Bumped by every render and on close, so rows still pending stop.
     render_gen: Cell<u64>,
     /// Number of rows currently materialized in `self.list`.
@@ -105,6 +116,10 @@ struct State {
     keep_prefix: RefCell<String>,
 }
 
+pub(crate) fn workspace_request(shell: &Shell) -> bool {
+    !launcher::enabled(shell) || WORKSPACES.with(Cell::get)
+}
+
 pub fn init(shell: &Shell) {
     shell.register_panel("overview", build);
     shell.register_command(
@@ -113,6 +128,25 @@ pub fn init(shell: &Shell) {
         |shell, args| {
             let current = CURRENT.with(|c| c.borrow().upgrade()).filter(|s| s.panel.is_open());
             match args.first().map(String::as_str).unwrap_or("toggle") {
+                "workspaces" if launcher::enabled(shell) => {
+                    if let Some(state) = current {
+                        if state.desktops.get() && state.text().is_empty() {
+                            state.panel.close();
+                        } else {
+                            state.desktops.set(true);
+                            state.entry.set_text("");
+                            state.changed();
+                        }
+                    } else {
+                        WORKSPACES.with(|pending| pending.set(true));
+                        shell.open_panel("overview")?;
+                    }
+                }
+                "toggle" if current.as_ref().is_some_and(|s| s.desktops.get()) && launcher::enabled(shell) => {
+                    let state = current.unwrap();
+                    state.panel.close();
+                    shell.open_panel("overview")?;
+                }
                 "toggle" | "workspaces" => shell.toggle_panel("overview")?,
                 "search" => {
                     let prefix = args.get(1).cloned().unwrap_or_default();
@@ -162,13 +196,14 @@ fn build(shell: &Shell) -> Panel {
     icon.add_css_class("ov-search-icon");
     icon.set_valign(gtk::Align::Center);
     let entry = gtk::Entry::builder()
-        .placeholder_text("Search, calculate or run")
+        .placeholder_text("Поиск и команды")
+        .hexpand(true)
         .css_classes(["ov-entry"])
         .valign(gtk::Align::Center)
         .build();
     entry.set_width_request(WIDTH_COLLAPSED as i32);
-    let lens = icon_button("image_search", "Google Lens");
-    let music = icon_button("music_cast", "Recognize music");
+    let lens = icon_button("image_search", "Google Lens · выбранная область будет отправлена в Google");
+    let music = icon_button("music_cast", "Распознать музыку");
     let bar = gtk::Box::builder().css_classes(["ov-bar"]).spacing(6).build();
     bar.append(&icon);
     bar.append(&entry);
@@ -185,6 +220,7 @@ fn build(shell: &Shell) -> Panel {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .propagate_natural_height(true)
         .max_content_height(600)
+        .vexpand(true)
         .css_classes(["ov-scroll"])
         .child(&list)
         .visible(false)
@@ -227,10 +263,16 @@ fn build(shell: &Shell) -> Panel {
         .halign(gtk::Align::Center)
         .build();
     root.append(&search_box);
+    let launcher = launcher::Launcher::new();
+    root.append(&launcher.root);
     root.append(&grid_slot);
-    let panel = Panel::new(shell, "overview", Placement::TopCenter, Reveal::Down, &root);
+    let results = results::Results::new(&root, &bar);
+    let panel = Panel::new(shell, "overview", Placement::TopCenter, Reveal::Down, &results);
     let _ = held.set(panel.clone());
 
+    let (clip_jobs, jobs) = async_channel::unbounded();
+    let initial_apps = search::apps();
+    let initial_index = build_app_index(&initial_apps);
     let state = Rc::new(State {
         shell: shell.clone(),
         panel: panel.clone(),
@@ -242,15 +284,22 @@ fn build(shell: &Shell) -> Panel {
         list: list.clone(),
         grid,
         grid_slot,
+        search_box,
+        results,
+        launcher,
+        desktops: Cell::new(false),
         music: music.clone(),
         probe,
         items: RefCell::default(),
-        apps: RefCell::new(search::apps()),
+        apps: RefCell::new(initial_apps),
+        app_index: RefCell::new(initial_index),
         apps_dirty: Cell::new(false),
         frecency: RefCell::new(load_frecency()),
-        emojis: search::emojis(),
+        emojis: OnceCell::new(),
         clips: RefCell::default(),
         clips_loaded: Cell::new(false),
+        clip_generation: Cell::new(0),
+        clip_jobs,
         clipboard: RefCell::default(),
         images: RefCell::default(),
         icons: RefCell::default(),
@@ -261,6 +310,7 @@ fn build(shell: &Shell) -> Panel {
         math_timer: RefCell::default(),
         math_proc: RefCell::default(),
         math_gen: Cell::new(0),
+        append_timer: RefCell::default(),
         render_gen: Cell::new(0),
         built_rows: Cell::new(0),
         render_highlight: RefCell::default(),
@@ -270,6 +320,20 @@ fn build(shell: &Shell) -> Panel {
         keep_query: Cell::new(false),
         keep_prefix: RefCell::default(),
     });
+    state.launcher.wire(&state);
+    // Bound both the number of cliphist processes and full-size image buffers.
+    // Jobs for list rows removed by typing or closing are skipped before spawn.
+    for _ in 0..2 {
+        let (queue, weak) = (jobs.clone(), Rc::downgrade(&state));
+        glib::spawn_future_local(async move {
+            while let Ok((line, picture)) = queue.recv().await {
+                if picture.upgrade().is_none() { continue; }
+                let Some(s) = weak.upgrade() else { break };
+                if !s.panel.is_open() { continue; }
+                s.decode_image(line, picture).await;
+            }
+        });
+    }
     // Re-index desktop entries only when installed apps actually change.
     let weak = Rc::downgrade(&state);
     let app_mon = gio::AppInfoMonitor::get();
@@ -302,9 +366,14 @@ fn build(shell: &Shell) -> Panel {
     panel.connect_opened(move || s.opened());
     let s = state.clone();
     panel.connect_closed(move || {
+        s.shell.mark_anchor("overview", false);
+        s.shell.mark_anchor("desktops", false);
         s.keep_query.set(false);
         s.keep_prefix.borrow_mut().clear();
         s.render_gen.set(s.render_gen.get().wrapping_add(1));
+        if let Some(id) = s.append_timer.take() {
+            id.remove();
+        }
         s.math_gen.set(s.math_gen.get().wrapping_add(1));
         if let Some(id) = s.math_timer.take() {
             id.remove();
@@ -313,14 +382,21 @@ fn build(shell: &Shell) -> Panel {
             proc.force_exit();
         }
         s.math.borrow_mut().clear();
+        s.clip_generation.set(s.clip_generation.get().wrapping_add(1));
+        s.clips.take();
+        s.clipboard.take();
+    });
+    let s = state.clone();
+    panel.connect_hidden(move || {
         s.grid.set_open(false);
-        // Drop materialized rows so full clipboard/icon textures free RAM/VRAM at once.
+        s.launcher.clear();
         while let Some(child) = s.list.first_child() {
             s.list.remove(&child);
         }
         s.built_rows.set(0);
         s.items.borrow_mut().clear();
         s.images.borrow_mut().clear();
+        util::trim_heap();
     });
 
     let s = Rc::downgrade(&state);
@@ -343,6 +419,12 @@ fn build(shell: &Shell) -> Panel {
         Some(s) if s.panel.is_open() => s.key(key, mods),
         _ => glib::Propagation::Proceed,
     });
+    let s = Rc::downgrade(&state);
+    keys.connect_key_released(move |_, key, _, _| {
+        if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) && let Some(s) = s.upgrade() {
+            s.launcher.root.remove_css_class("show-shortcuts");
+        }
+    });
     panel.window().add_controller(keys);
 
     let s = Rc::downgrade(&state);
@@ -363,13 +445,21 @@ fn build(shell: &Shell) -> Panel {
 
 impl State {
     fn opened(self: &Rc<Self>) {
+        self.results.reset();
+        let launcher = launcher::enabled(&self.shell);
+        crate::features::power::set_class(self.panel.window(), "with-launcher", launcher);
+        self.desktops.set(WORKSPACES.with(Cell::take));
+        self.show_songrec(None);
+        let height = self.shell.focused_monitor().map_or(1080, |m| m.geometry().height());
+        self.scroller.set_max_content_height((height - 190).clamp(140, 600));
         if self.apps_dirty.replace(false) {
-            self.apps.replace(search::apps());
+            let apps = search::apps();
+            self.app_index.replace(build_app_index(&apps));
+            self.apps.replace(apps);
             self.scripts.replace(user_scripts());
         }
         self.clips_loaded.set(false);
-        self.read_clipboard();
-        self.grid.set_open(true);
+        if launcher && !self.desktops.get() { self.launcher.populate(self); }
         let prev = self.text();
         match PENDING.with(|p| p.take()) {
             Some(text) => {
@@ -397,7 +487,7 @@ impl State {
         self.keep_prefix.replace(text.to_owned());
         self.entry.set_text(text);
         self.entry.set_position(-1);
-        if jump {
+        if jump && !launcher::enabled(&self.shell) {
             let w = if text.is_empty() { WIDTH_COLLAPSED } else { WIDTH_TYPING };
             self.width.jump(w);
             self.entry.set_width_request(w as i32);
@@ -410,14 +500,34 @@ impl State {
 
     fn changed(self: &Rc<Self>) {
         let text = self.text();
-        self.width.animate_to(if text.is_empty() { WIDTH_COLLAPSED } else { WIDTH_TYPING });
+        let launcher = launcher::enabled(&self.shell);
+        if launcher {
+            // A fixed-width launcher never reallocates the list while typing.
+            self.width.jump(435.0);
+        } else {
+            self.width.animate_to(if text.is_empty() { WIDTH_COLLAPSED } else { WIDTH_TYPING });
+        }
         self.icon.set_label(prefix_icon(&text));
-        self.grid_slot.set_visible(text.is_empty());
+        self.icon.remove_css_class("working");
+        let spaces = text.is_empty() && (!launcher || self.desktops.get());
+        let home = text.is_empty() && !spaces;
+        self.launcher.root.set_visible(home);
+        // Keep the action buttons under the pointer while results replace the grid.
+        let in_menu = launcher && !self.desktops.get();
+        self.search_box.set_width_request(if in_menu { self.launcher.root.width_request() } else { -1 });
+        self.search_box.set_halign(if in_menu { gtk::Align::Fill } else { gtk::Align::Center });
+        if spaces { self.panel.center_top(); }
+        self.shell.mark_anchor("overview", !self.desktops.get());
+        self.shell.mark_anchor("desktops", self.desktops.get());
+        self.grid_slot.set_visible(spaces);
+        self.grid.set_open(spaces);
         if text.starts_with(search::CLIPBOARD) && !self.clips_loaded.replace(true) {
+            self.read_clipboard();
             self.load_clips();
         }
         if rates::amount(&text).is_some() {
             self.load_rates();
+            crate::features::power::set_class(&self.icon, "working", self.rates_loading.get());
         }
         if search::wants_math(&text) {
             self.schedule_math(&text);
@@ -436,7 +546,7 @@ impl State {
 
     fn open_windows(&self) -> Vec<search::WinEntry> {
         let state = self.shell.niri().state();
-        let apps = self.apps.borrow();
+        let index = self.app_index.borrow();
         let mut wins: Vec<search::WinEntry> = state
             .windows
             .windows
@@ -450,13 +560,7 @@ impl State {
                     .map(|ws| ws.name.clone().unwrap_or_else(|| ws.idx.to_string()))
                     .unwrap_or_default();
                 let lower = app_id.to_lowercase();
-                let icon = apps
-                    .iter()
-                    .find(|a| {
-                        let stem = a.id.trim_end_matches(".desktop").to_lowercase();
-                        stem == lower || stem.rsplit('.').next() == Some(lower.as_str())
-                    })
-                    .and_then(|a| a.info.icon());
+                let icon = index.get(&lower).cloned();
                 search::WinEntry { id: w.id, title, app_id, workspace, icon }
             })
             .collect();
@@ -466,19 +570,26 @@ impl State {
 
     fn query(&self, text: &str) -> Vec<Item> {
         let apps = self.apps.borrow();
-        let windows = if text.starts_with(search::WINDOW) { self.open_windows() } else { Vec::new() };
+        let windows = if text.starts_with(search::WINDOW)
+            || (search::active_prefix(text).is_none() && text.trim().chars().nth(1).is_some())
+        { self.open_windows() } else { Vec::new() };
         let frecency = self.frecency.borrow();
         let clips = self.clips.borrow();
+        let emojis: &[&'static str] = if text.starts_with(search::EMOJIS) {
+            self.emojis.get_or_init(search::emojis).as_slice()
+        } else {
+            &[]
+        };
         let math = self.math.borrow();
         let scripts = self.scripts.borrow();
         let rates = self.rates.borrow();
-        let rates_note = if self.rates_failed.get() { "Rates unavailable (National Bank of Kazakhstan)" } else { "Loading today's rates…" };
+        let rates_note = if self.rates_failed.get() { "Нацбанк РК не ответил" } else { "Загружаю курс на сегодня…" };
         let src = search::Sources {
             apps: &apps,
             windows: &windows,
             frecency: &frecency,
             clips: &clips,
-            emojis: &self.emojis,
+            emojis,
             math: &math,
             rates: rates.as_ref(),
             rates_note,
@@ -508,8 +619,11 @@ impl State {
     }
 
     fn render(self: &Rc<Self>, select: usize) {
+        if !self.panel.is_open() { return; }
+        self.results.transition();
         let text = self.text();
-        let items = self.query(&text);
+        let mut items = self.query(&text);
+        if !text.starts_with(search::APP) { items.truncate(MAX_ROWS); }
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
@@ -520,7 +634,7 @@ impl State {
         let color = hex(&self.probe.color());
         self.render_highlight.replace(highlight.clone());
         self.render_color.replace(color.clone());
-        let total = items.len().min(MAX_ROWS);
+        let total = items.len();
         let initial = FIRST_ROWS.min(total);
         for item in items.iter().take(initial) {
             let row = self.row(item, &highlight, &color);
@@ -544,6 +658,9 @@ impl State {
         self.built_rows.set(initial);
         let generation = self.render_gen.get().wrapping_add(1);
         self.render_gen.set(generation);
+        if let Some(id) = self.append_timer.take() {
+            id.remove();
+        }
         if total > initial {
             self.append_later(generation, highlight, color);
         }
@@ -557,7 +674,7 @@ impl State {
     /// waiting for the 350ms background append delay.
     fn ensure_rows(self: &Rc<Self>, target: usize) {
         let items = self.items.borrow();
-        let total = items.len().min(MAX_ROWS);
+        let total = items.len();
         let need = target.min(total);
         let have = self.built_rows.get();
         if have >= need {
@@ -574,11 +691,18 @@ impl State {
 
     /// Appends the rows past `built_rows`, a batch per frame, once typing has paused.
     fn append_later(self: &Rc<Self>, generation: u64, highlight: String, color: String) {
+        if let Some(id) = self.append_timer.take() {
+            id.remove();
+        }
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(APPEND_DELAY, move || {
-            let Some(s) = weak.upgrade().filter(|s| s.render_gen.get() == generation) else { return };
-            s.append_rows(generation, highlight, color);
+        let id = glib::timeout_add_local_once(APPEND_DELAY, move || {
+            let Some(s) = weak.upgrade() else { return };
+            s.append_timer.take();
+            if s.render_gen.get() == generation {
+                s.append_rows(generation, highlight, color);
+            }
         });
+        self.append_timer.replace(Some(id));
     }
 
     fn append_rows(self: &Rc<Self>, generation: u64, highlight: String, color: String) {
@@ -589,7 +713,7 @@ impl State {
                 return glib::ControlFlow::Break;
             }
             let items = s.items.borrow();
-            let total = items.len().min(MAX_ROWS);
+            let total = items.len();
             let from = s.built_rows.get().min(total);
             let end = (from + ROWS_PER_FRAME).min(total);
             for item in &items[from..end] {
@@ -627,7 +751,12 @@ impl State {
             .valign(gtk::Align::Center)
             .build();
         if !item.kind.is_empty() && item.kind != "App" {
-            text.append(&label(&item.kind, &["ov-item-type"]));
+            let kind = match item.kind.as_str() {
+                "Action" => "Действие", "Command" => "Команда", "Math result" => "Результат",
+                "Emoji" => "Эмодзи", "Web search" => "Поиск в интернете", "Currency" => "Валюта",
+                other => other,
+            };
+            text.append(&label(kind, &["ov-item-type"]));
         }
         let line = gtk::Box::builder().spacing(4).build();
         if item.clip.is_some() && !item.name.is_empty() && *self.clipboard.borrow() == item.name {
@@ -653,11 +782,22 @@ impl State {
         body.append(&text);
 
         if !item.verb.is_empty() {
-            let verb = label(&item.verb, &["ov-verb"]);
+            let action = match item.verb.as_str() {
+                "Run" => "Запустить", "Open" => "Открыть", "Copy" => "Копировать",
+                "Focus" => "Перейти", "Search" => "Найти", other => other,
+            };
+            let verb = label(action, &["ov-verb"]);
             verb.set_valign(gtk::Align::Center);
             body.append(&verb);
         }
-        if !item.actions.is_empty() {
+        if !item.actions.is_empty() && matches!(&item.run, Run::App(..)) {
+            let button = icon_button("more_horiz", "Действия приложения");
+            let (actions, weak) = (item.actions.clone(), Rc::downgrade(self));
+            button.connect_clicked(move |b| {
+                if let Some(state) = weak.upgrade() { state.application_menu(b, &actions); }
+            });
+            body.append(&button);
+        } else if !item.actions.is_empty() {
             let actions = gtk::Box::builder().spacing(4).valign(gtk::Align::Start).css_classes(["ov-item-actions"]).build();
             for sub in &item.actions {
                 let b = gtk::Button::builder().css_classes(["ov-action"]).tooltip_text(&sub.name).focusable(false).build();
@@ -678,6 +818,34 @@ impl State {
         gtk::ListBoxRow::builder().css_classes(["ov-item"]).focusable(false).child(&body).build()
     }
 
+    fn application_menu(self: &Rc<Self>, anchor: &gtk::Button, actions: &[search::Sub]) {
+        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).build();
+        let popup = gtk::Popover::builder().has_arrow(false).child(&list).css_classes(["tray-menu"]).build();
+        popup.set_parent(anchor);
+        for action in actions {
+            let label = gtk::Label::builder().label(&action.name).xalign(0.).max_width_chars(36)
+                .ellipsize(pango::EllipsizeMode::End).build();
+            let b = gtk::Button::builder().child(&label).css_classes(["app-menu-entry"]).build();
+            util::set_pointer(&b);
+            let (weak, menu, run) = (Rc::downgrade(self), popup.downgrade(), action.run.clone());
+            b.connect_clicked(move |_| {
+                if let Some(popup) = menu.upgrade() { popup.popdown(); }
+                if let Some(state) = weak.upgrade() { state.execute(&run); }
+            });
+            list.append(&b);
+        }
+        self.panel.hold(true);
+        let panel = self.panel.clone();
+        popup.connect_unmap(move |p| {
+            panel.hold(false);
+            let p = p.clone();
+            glib::idle_add_local_once(move || {
+                if p.parent().is_some() { p.unparent(); }
+            });
+        });
+        popup.popup();
+    }
+
     fn app_icon(&self, gicon: &gio::Icon) -> Option<gtk::IconPaintable> {
         let scale = self.list.scale_factor();
         let key = format!("{}@{scale}", IconExt::to_string(gicon)?);
@@ -689,6 +857,9 @@ impl State {
         // Preload: decoded on a thread, not in the frame that first shows the row.
         let icon =
             theme.lookup_by_gicon(gicon, ICON_SIZE, scale, gtk::TextDirection::None, gtk::IconLookupFlags::PRELOAD);
+        if icons.len() >= MAX_CACHED_ICONS {
+            icons.clear();
+        }
         icons.insert(key, icon.clone());
         Some(icon)
     }
@@ -702,40 +873,66 @@ impl State {
             .build();
         if let Some(texture) = self.images.borrow().get(line) {
             size_image(&picture, texture);
-            return picture;
+        } else {
+            let queued = Cell::new(false);
+            let line = line.to_owned();
+            let jobs = self.clip_jobs.clone();
+            picture.connect_map(move |p| {
+                if !queued.replace(true) {
+                    let _ = jobs.try_send((line.clone(), p.downgrade()));
+                }
+            });
         }
+        picture
+    }
+
+    async fn decode_image(&self, line: String, picture: glib::WeakRef<gtk::Picture>) {
+        if let Some(texture) = self.images.borrow().get(&line) {
+            if let Some(p) = picture.upgrade() { size_image(&p, texture); }
+            return;
+        }
+        let generation = self.clip_generation.get();
         let Ok(proc) = gio::Subprocess::newv(
             &["cliphist".as_ref(), "decode".as_ref()],
             gio::SubprocessFlags::STDIN_PIPE | gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
         ) else {
-            return picture;
+            return;
         };
-        let (weak, p, line) = (Rc::downgrade(self), picture.downgrade(), line.to_owned());
-        glib::spawn_future_local(async move {
-            let input = glib::Bytes::from(line.as_bytes());
-            let Ok((Some(bytes), _)) = proc.communicate_future(Some(&input)).await else { return };
-            // Decode and downscale off the main thread so 4K clipboard screenshots
-            // never stall the UI or consume ~33 MB each in VRAM.
-            let decoded = gio::spawn_blocking(move || decode_scaled_clip(&bytes)).await.ok().flatten();
-            let Some((pixels, w, h, stride, alpha)) = decoded else { return };
-            let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
-            let texture: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &pixels, stride).into();
-            if let Some(p) = p.upgrade() {
-                size_image(&p, &texture);
-            }
-            if let Some(s) = weak.upgrade()
-                && s.panel.is_open()
-            {
-                s.images.borrow_mut().insert(line, texture);
-            }
-        });
-        picture
+        let input = glib::Bytes::from(line.as_bytes());
+        let Ok((Some(bytes), _)) = proc.communicate_future(Some(&input)).await else { return };
+        if generation != self.clip_generation.get() || picture.upgrade().is_none() { return; }
+        let decoded = gio::spawn_blocking(move || decode_scaled_clip(&bytes)).await.ok().flatten();
+        let Some((pixels, w, h, stride, alpha)) = decoded else { return };
+        if generation != self.clip_generation.get() { return; }
+        let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+        let texture: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &pixels, stride).into();
+        if let Some(p) = picture.upgrade() {
+            size_image(&p, &texture);
+        }
+        let mut images = self.images.borrow_mut();
+        if images.len() >= MAX_CACHED_IMAGES {
+            images.clear();
+        }
+        images.insert(line, texture);
     }
 
     fn select(self: &Rc<Self>, index: usize) {
         self.ensure_rows(index + 1);
         let Some(row) = self.list.row_at_index(index as i32) else { return };
         self.list.select_row(Some(&row));
+        if row.width() == 0 || row.height() == 0 {
+            // A new row still has only its CSS padding before the first layout.
+            let weak = Rc::downgrade(self);
+            row.add_tick_callback(move |row, _| {
+                if !row.is_selected() || !row.is_mapped() { return glib::ControlFlow::Break; }
+                if row.width() == 0 || row.height() == 0 { return glib::ControlFlow::Continue; }
+                if let Some(s) = weak.upgrade() { s.reveal_row(row); }
+                glib::ControlFlow::Break
+            });
+        } else { self.reveal_row(&row); }
+    }
+
+    fn reveal_row(&self, row: &gtk::ListBoxRow) {
         // Scroll it into view without taking the focus from the entry.
         let adj = self.scroller.vadjustment();
         if let Some(b) = row.compute_bounds(&self.list) {
@@ -754,7 +951,10 @@ impl State {
 
     fn key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagation {
         let empty = self.entry.text().is_empty();
-        let rows = self.items.borrow().len().min(MAX_ROWS);
+        if empty && self.launcher.root.is_visible() && self.launcher.key(self, key, mods) {
+            return glib::Propagation::Stop;
+        }
+        let rows = self.items.borrow().len();
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
         if ctrl && rows > 0 {
             // Ctrl+J/N and Ctrl+K/P navigate without leaving home row; Ctrl+1..9 launch directly.
@@ -854,21 +1054,9 @@ impl State {
                     util::launch_app_info(info);
                 }
             }
-            Run::FocusWindow(id) => {
-                let id = *id;
-                match self.shell.niri().backend() {
-                    Backend::Hyprland => {
-                        let addr = format!("0x{id:x}");
-                        gio::spawn_blocking(move || {
-                            if let Err(e) = hypr::dispatch(Dispatch::FocusWindow(&addr)) {
-                                log::warn!("overview: focus window {addr}: {e}");
-                            }
-                        });
-                    }
-                    Backend::Niri => self.shell.niri().action(niri_ipc::Action::FocusWindow { id }),
-                    Backend::None => {}
-                }
-            }
+            Run::FocusWindow(id) => self.shell.niri().action(niri_ipc::Action::FocusWindow { id: *id }),
+            // A calculation or rate lookup may still be in progress.
+            Run::Copy(text) if text.is_empty() => return,
             Run::Copy(text) => util::spawn_argv(&["wl-copy", "--", text]),
             Run::Clip(line) => {
                 util::spawn_argv(&["sh", "-c", r#"printf '%s' "$1" | cliphist decode | wl-copy"#, "sh", line]);
@@ -885,7 +1073,10 @@ impl State {
                         return;
                     };
                     let input = glib::Bytes::from(line.as_bytes());
-                    let _ = proc.communicate_future(Some(&input)).await;
+                    if proc.communicate_future(Some(&input)).await.is_err() || !proc.is_successful() {
+                        log::warn!("overview: cliphist could not remove the entry");
+                        return;
+                    }
                     if let Some(s) = weak.upgrade() {
                         s.clips.borrow_mut().retain(|l| *l != line);
                         s.render(index);
@@ -998,6 +1189,7 @@ impl State {
     }
 
     fn load_clips(self: &Rc<Self>) {
+        let generation = self.clip_generation.get();
         let Ok(proc) = gio::Subprocess::newv(
             &["cliphist".as_ref(), "list".as_ref()],
             gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
@@ -1007,7 +1199,7 @@ impl State {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let Ok((Some(out), _)) = proc.communicate_future(None).await else { return };
-            let Some(s) = weak.upgrade() else { return };
+            let Some(s) = weak.upgrade().filter(|s| s.clip_generation.get() == generation) else { return };
             let text = String::from_utf8_lossy(&out);
             s.clips.replace(text.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
             if s.text().starts_with(search::CLIPBOARD) {
@@ -1017,12 +1209,13 @@ impl State {
     }
 
     fn read_clipboard(self: &Rc<Self>) {
+        let generation = self.clip_generation.get();
         let Some(display) = gdk::Display::default() else { return };
         let clipboard = display.clipboard();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let text = clipboard.read_text_future().await.ok().flatten().map(|t| t.to_string()).unwrap_or_default();
-            let Some(s) = weak.upgrade() else { return };
+            let Some(s) = weak.upgrade().filter(|s| s.clip_generation.get() == generation) else { return };
             let changed = *s.clipboard.borrow() != text;
             s.clipboard.replace(text);
             if changed && s.text().starts_with(search::CLIPBOARD) {
@@ -1044,12 +1237,14 @@ impl State {
             return;
         }
         self.rates_loading.set(true);
+        self.icon.add_css_class("working");
         self.rates_failed.set(false);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(rates::fetch).await.unwrap_or_else(|_| Err("worker panicked".into()));
             let Some(s) = weak.upgrade() else { return };
             s.rates_loading.set(false);
+            s.icon.remove_css_class("working");
             match result {
                 Ok(r) => {
                     s.rates.replace(Some(r));
@@ -1066,6 +1261,8 @@ impl State {
     }
 
     fn schedule_math(self: &Rc<Self>, text: &str) {
+        // Enter during the debounce must never copy the previous answer.
+        self.math.borrow_mut().clear();
         if let Some(id) = self.math_timer.take() {
             id.remove();
         }
@@ -1110,30 +1307,62 @@ impl State {
         self.math_timer.replace(Some(id));
     }
 
+    fn show_songrec(&self, result: Option<&str>) {
+        let busy = self.songrec.borrow().is_some();
+        let hint = if busy {
+            "Остановить распознавание"
+        } else {
+            "Распознать музыку"
+        };
+        if busy {
+            let bars = gtk::Box::builder().spacing(2).halign(gtk::Align::Center)
+                .valign(gtk::Align::Center).can_target(false).css_classes(["ov-wave"]).build();
+            for _ in 0..5 {
+                bars.append(&gtk::Box::builder().css_classes(["ov-band"]).build());
+            }
+            self.music.set_child(Some(&bars));
+        } else {
+            self.music.set_child(Some(&util::icon("music_cast")));
+        }
+        crate::features::power::set_class(&self.music, "toggled", busy);
+        self.music.set_tooltip_text(Some(hint));
+        self.music.update_property(&[gtk::accessible::Property::Label(hint)]);
+        self.entry.set_placeholder_text(Some(if busy {
+            "Слушаю… Нажми на волну для отмены"
+        } else if let Some(result) = result {
+            result
+        } else if launcher::enabled(&self.shell) {
+            "Найти приложение или окно"
+        } else {
+            "Поиск и команды"
+        }));
+    }
+
     fn toggle_songrec(self: &Rc<Self>) {
         if let Some(proc) = self.songrec.take() {
             proc.send_signal(15);
-            self.music.remove_css_class("toggled");
+            self.show_songrec(None);
             return;
         }
-        let proc = match gio::Subprocess::newv(&["yamato-songrec".as_ref()], gio::SubprocessFlags::NONE) {
+        let proc = match gio::Subprocess::newv(&["yamato-songrec".as_ref()], gio::SubprocessFlags::STDOUT_PIPE) {
             Ok(p) => p,
             Err(e) => {
-                self.shell.notify("Couldn't recognize music", &format!("yamato-songrec: {e}"));
+                self.shell.notify("Не удалось распознать трек", &format!("yamato-songrec: {e}"));
                 return;
             }
         };
-        self.music.add_css_class("toggled");
         self.songrec.replace(Some(proc.clone()));
+        self.show_songrec(None);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let _ = proc.wait_future().await;
+            let output = proc.communicate_utf8_future(None).await;
             let Some(s) = weak.upgrade() else { return };
-            let same = s.songrec.borrow().as_ref().is_some_and(|p| *p == proc);
-            if same {
-                s.songrec.take();
-                s.music.remove_css_class("toggled");
-            }
+            // A cancelled request may finish after another recording started.
+            if s.songrec.borrow().as_ref() != Some(&proc) { return; }
+            s.songrec.take();
+            let title = output.ok().and_then(|(out, _)| out);
+            let text = title.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            s.show_songrec(text.or(Some("Не удалось распознать трек")));
         });
     }
 }
@@ -1176,6 +1405,21 @@ fn decode_scaled_clip(bytes: &glib::Bytes) -> Option<(glib::Bytes, i32, i32, usi
     Some((pixels, w, h, stride, alpha))
 }
 
+fn build_app_index(apps: &[search::App]) -> HashMap<String, gio::Icon> {
+    let mut index = HashMap::with_capacity(apps.len() * 2);
+    for a in apps {
+        let Some(icon) = a.info.icon() else { continue };
+        let stem = a.id.trim_end_matches(".desktop").to_lowercase();
+        if let Some(tail) = stem.rsplit('.').next()
+            && tail != stem
+        {
+            index.entry(tail.to_owned()).or_insert_with(|| icon.clone());
+        }
+        index.entry(stem).or_insert(icon);
+    }
+    index
+}
+
 fn frecency_path() -> std::path::PathBuf {
     util::state_dir().join("launch-history.json")
 }
@@ -1189,18 +1433,24 @@ fn load_frecency() -> HashMap<String, u32> {
 
 fn save_frecency(map: &HashMap<String, u32>) {
     if let Ok(json) = serde_json::to_vec(map) {
-        let _ = util::write_atomic(&frecency_path(), &json);
+        let path = frecency_path();
+        gio::spawn_blocking(move || {
+            let _ = util::write_atomic(&path, &json);
+        });
     }
 }
 
 fn icon_button(name: &str, tooltip: &str) -> gtk::Button {
-    gtk::Button::builder()
+    let button = gtk::Button::builder()
         .css_classes(["ov-bar-button"])
         .child(&util::icon(name))
         .tooltip_text(tooltip)
         .valign(gtk::Align::Center)
         .focusable(false)
-        .build()
+        .build();
+    util::set_pointer(&button);
+    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    button
 }
 
 fn label(text: &str, classes: &[&str]) -> gtk::Label {

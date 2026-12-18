@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib, prelude::*};
 
 use super::Backlight;
 use crate::app::Shell;
@@ -125,32 +125,64 @@ pub struct Screens {
     external: RefCell<HashMap<String, (u32, Rc<Ddc>)>>,
     /// Connector -> bus as `ddcutil detect` found them, for drivers that give the
     /// connector no `ddc` link (NVIDIA's).
-    detected: Rc<RefCell<HashMap<String, u32>>>,
-    detecting: Rc<Cell<bool>>,
+    detected: RefCell<HashMap<String, u32>>,
+    detecting: Cell<bool>,
     /// Connectors a detection already ran for, so a monitor without DDC/CI does not
     /// start one on every wheel notch.
     asked: RefCell<Vec<String>>,
 }
 
 impl Screens {
-    pub fn new(panel: Option<Rc<Backlight>>) -> Rc<Self> {
+    pub fn new(panel: Option<Rc<Backlight>>, display: &gdk::Display) -> Rc<Self> {
         let screens = Rc::new(Self {
             panel,
             external: RefCell::default(),
-            detected: Rc::default(),
-            detecting: Rc::default(),
+            detected: RefCell::default(),
+            detecting: Cell::new(false),
             asked: RefCell::default(),
         });
-        // Ready before the first wheel notch when a monitor needs it.
-        let unlinked = unlinked_connectors();
-        if !unlinked.is_empty() {
-            screens.asked.borrow_mut().extend(unlinked);
-            screens.detect();
-        }
+        // DDC reads can stall the graphics driver even in a separate
+        // process. Start them on connector changes, never on panel map.
+        let outputs = display.monitors();
+        screens.refresh(&outputs);
+        let weak = Rc::downgrade(&screens);
+        outputs.connect_items_changed(move |outputs, _, _, _| {
+            if let Some(screens) = weak.upgrade() { screens.refresh(outputs); }
+        });
         screens
     }
 
-    fn detect(&self) {
+    fn refresh(self: &Rc<Self>, outputs: &gio::ListModel) {
+        if crate::util::is_test() { return; }
+        let active: Vec<_> = outputs.iter::<gdk::Monitor>().flatten()
+            .filter_map(|m| m.connector().map(|s| s.to_string()))
+            .collect();
+        self.external.borrow_mut().retain(|name, _| active.contains(name));
+        self.detected.borrow_mut().retain(|name, _| active.contains(name));
+        self.asked.borrow_mut().retain(|name| active.contains(name));
+        for name in active {
+            if internal(&name) || self.asked.borrow().contains(&name) { continue; }
+            self.asked.borrow_mut().push(name.clone());
+            let Some(path) = drm_connector(&name) else { continue };
+            if let Some(bus) = ddc_bus(&path) {
+                self.detected.borrow_mut().insert(name, bus);
+            } else {
+                self.detect();
+            }
+        }
+        self.read_new();
+    }
+
+    fn read_new(&self) {
+        let mut external = self.external.borrow_mut();
+        for (name, &bus) in self.detected.borrow().iter() {
+            if external.get(name).is_none_or(|(prev, _)| *prev != bus) {
+                external.insert(name.clone(), (bus, Ddc::new(bus)));
+            }
+        }
+    }
+
+    fn detect(self: &Rc<Self>) {
         if self.detecting.replace(true) {
             return;
         }
@@ -163,44 +195,28 @@ impl Screens {
                 return self.detecting.set(false);
             }
         };
-        let (detected, detecting) = (self.detected.clone(), self.detecting.clone());
+        let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            if let Ok((Some(out), _)) = proc.communicate_utf8_future(None::<String>).await {
+            let reply = proc.communicate_utf8_future(None::<String>).await;
+            let Some(screens) = weak.upgrade() else { return };
+            screens.detecting.set(false);
+            if let Ok((Some(out), _)) = reply {
                 let found = parse_detect(&out);
                 log::info!("brightness: ddcutil found {found:?}");
-                *detected.borrow_mut() = found;
+                let names = screens.asked.borrow();
+                screens.detected.borrow_mut().extend(found.into_iter().filter(|(k, _)| names.contains(k)));
+                screens.read_new();
             }
-            detecting.set(false);
         });
-    }
-
-    fn bus(&self, connector: &str) -> Option<u32> {
-        if let Some(&bus) = self.detected.borrow().get(connector) {
-            return Some(bus);
-        }
-        if let Some(bus) = ddc_bus(connector) {
-            self.detected.borrow_mut().insert(connector.to_owned(), bus);
-            return Some(bus);
-        }
-        if !self.asked.borrow().iter().any(|c| c == connector) {
-            self.asked.borrow_mut().push(connector.to_owned());
-            self.detect();
-        }
-        None
     }
 
     /// The screen on `connector`; None for a monitor that does not do DDC/CI.
     pub fn for_output(&self, connector: &str) -> Option<Rc<dyn Screen>> {
-        if ["eDP", "LVDS", "DSI"].iter().any(|p| connector.starts_with(p)) {
+        if internal(connector) {
             return self.panel.clone().map(|b| b as Rc<dyn Screen>);
         }
-        let bus = self.bus(connector)?;
-        let mut external = self.external.borrow_mut();
-        let entry = external.entry(connector.to_owned()).or_insert_with(|| (bus, Ddc::new(bus)));
-        if entry.0 != bus {
-            *entry = (bus, Ddc::new(bus));
-        }
-        Some(Rc::new(entry.1.clone()))
+        let ddc = self.external.borrow().get(connector)?.1.clone();
+        Some(Rc::new(ddc))
     }
 
     /// The screen of the focused workspace, the laptop panel when that is not known.
@@ -216,32 +232,25 @@ impl Screens {
     }
 }
 
-/// `/sys/class/drm/card1-DP-1/ddc` points at the connector's `i2c-N`.
-fn ddc_bus(connector: &str) -> Option<u32> {
+fn internal(name: &str) -> bool {
+    ["eDP", "LVDS", "DSI"].iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn drm_connector(connector: &str) -> Option<std::path::PathBuf> {
     std::fs::read_dir("/sys/class/drm").ok()?.flatten().find_map(|entry| {
         let name = entry.file_name();
         let (card, rest) = name.to_str()?.split_once('-')?;
         if !card.starts_with("card") || rest != connector {
             return None;
         }
-        let target = std::fs::read_link(entry.path().join("ddc")).ok()?;
-        target.file_name()?.to_str()?.strip_prefix("i2c-")?.parse().ok()
+        Some(entry.path())
     })
 }
 
-/// Connected outside screens whose connector has no `ddc` link.
-fn unlinked_connectors() -> Vec<String> {
-    let Ok(dir) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };
-    dir.flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_owned();
-            let (card, connector) = name.split_once('-')?;
-            let connected = std::fs::read_to_string(entry.path().join("status")).is_ok_and(|s| s.trim() == "connected");
-            let internal = ["eDP", "LVDS", "DSI"].iter().any(|p| connector.starts_with(p));
-            (card.starts_with("card") && connected && !internal && !entry.path().join("ddc").exists())
-                .then(|| connector.to_owned())
-        })
-        .collect()
+/// `/sys/class/drm/card1-DP-1/ddc` points at the connector's `i2c-N`.
+fn ddc_bus(path: &std::path::Path) -> Option<u32> {
+    let target = std::fs::read_link(path.join("ddc")).ok()?;
+    target.file_name()?.to_str()?.strip_prefix("i2c-")?.parse().ok()
 }
 
 /// `ddcutil detect --brief`: each display block names its "I2C bus: /dev/i2c-N"

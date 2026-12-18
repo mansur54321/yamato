@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gtk::glib;
+use gtk::{gio, glib};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -22,10 +22,7 @@ const FIRST_RETRY: Duration = Duration::from_secs(30);
 const MAX_RETRY: Duration = Duration::from_secs(30 * 60);
 
 pub fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .into()
+    util::http_agent().clone()
 }
 
 pub fn describe(e: &ureq::Error) -> Failure {
@@ -53,28 +50,35 @@ pub fn encode_segment(s: &str) -> String {
     out
 }
 
-/// Runs `work` for every request on its own thread (which may keep secrets in its
-/// memory) and hands each reply to `on_reply` on the main loop.
+/// Runs `work` sequentially on GLib's shared blocking thread pool (keeping zero
+/// idle OS threads or glibc thread arenas between polls) and hands each reply to
+/// `on_reply` on the main loop.
 pub fn spawn_worker<Req: Send + 'static, Rep: Send + 'static>(
     name: &str,
-    mut work: impl FnMut(Req) -> Rep + Send + 'static,
+    work: impl FnMut(Req) -> Rep + Send + 'static,
     on_reply: impl Fn(Rep) + 'static,
 ) -> async_channel::Sender<Req> {
     let (requests, inbox) = async_channel::unbounded::<Req>();
-    let (outbox, replies) = async_channel::unbounded::<Rep>();
-    let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
-        while let Ok(request) = inbox.recv_blocking() {
-            if outbox.send_blocking(work(request)).is_err() {
-                break;
-            }
-        }
-    });
-    if let Err(e) = spawned {
-        log::warn!("{name}: cannot start thread: {e}");
-    }
+    let name = name.to_owned();
     glib::spawn_future_local(async move {
-        while let Ok(reply) = replies.recv().await {
-            on_reply(reply);
+        let mut work = Some(work);
+        while let Ok(request) = inbox.recv().await {
+            let Some(mut worker) = work.take() else { break };
+            match gio::spawn_blocking(move || {
+                let reply = worker(request);
+                (worker, reply)
+            })
+            .await
+            {
+                Ok((worker, reply)) => {
+                    work = Some(worker);
+                    on_reply(reply);
+                }
+                Err(_) => {
+                    log::warn!("{name}: worker task panicked");
+                    break;
+                }
+            }
         }
     });
     requests
@@ -122,6 +126,15 @@ impl Poller {
     pub fn refresh_if_older(self: &Rc<Self>, age: Duration) {
         if !self.busy.get() && self.last.get().is_none_or(|t| t.elapsed() >= age) {
             self.fetch_now();
+        }
+    }
+
+    /// Stops scheduled retries (e.g. when credentials are not configured).
+    pub fn stop(&self) {
+        self.busy.set(false);
+        self.again.set(false);
+        if let Some(old) = self.timer.take() {
+            old.remove();
         }
     }
 

@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::{Rc, Weak};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use gtk::{gdk, gio, glib, prelude::*};
 
@@ -16,6 +16,9 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 pub const TIMEOUT_MS: i32 = 5_000;
 /// Bigger pixmaps are skipped: nothing drawn at 16 px needs them.
 const MAX_PIXMAP: i32 = 1024;
+/// Downscale oversized SNI pixmaps on ingestion (covers 16 px @ 3x HiDPI cleanly)
+/// so multi-megabyte Electron/Telegram buffers never stay pinned in RAM.
+const MAX_STORED_PIXMAP: i32 = 48;
 /// The properties the tray uses; changes to the others are not read.
 const USED: [&str; 11] = [
     "Id",
@@ -39,12 +42,13 @@ pub enum Status {
     NeedsAttention,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pixmap {
     pub width: i32,
     pub height: i32,
     /// ARGB32 in network byte order, `width * 4` bytes per row.
     pub argb: glib::Bytes,
+    pub premultiplied: bool,
 }
 
 /// A pixmap's index in its list and the width and height it is drawn at.
@@ -56,6 +60,12 @@ type DrawKey = (usize, i32, i32);
 pub struct Pixmaps {
     pub list: Vec<Pixmap>,
     drawn: Rc<RefCell<Vec<(DrawKey, gdk::Texture)>>>,
+}
+
+impl PartialEq for Pixmaps {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list
+    }
 }
 
 impl Pixmaps {
@@ -76,7 +86,7 @@ impl Pixmaps {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Props {
     pub id: String,
     pub title: String,
@@ -162,8 +172,8 @@ pub struct Item {
     /// Reads again after a failed first one: how many so far, and the next.
     attempts: Cell<u32>,
     retry: RefCell<Option<glib::SourceId>>,
-    /// The icon theme of the item's IconThemePath, that path and its mtime.
-    theme: RefCell<Option<(String, Option<SystemTime>, gtk::IconTheme)>>,
+    /// The icon theme of the item's IconThemePath, that path, its mtime, and last stat time.
+    theme: RefCell<Option<(String, Option<SystemTime>, Instant, gtk::IconTheme)>>,
     changed: Subscribers<Props>,
     _signal: gio::SignalSubscription,
 }
@@ -236,23 +246,26 @@ impl Item {
             *theme = None;
             return None;
         }
-        // GTK looks at the directory again only every 5 s, but some apps write a
-        // new icon file there and switch to it at once.
-        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        if let Some((current, seen, own)) = theme.as_mut()
+        let now = Instant::now();
+        if let Some((current, seen, checked, own)) = theme.as_mut()
             && current == path
         {
-            if *seen != modified {
-                *seen = modified;
-                own.set_search_path(&[Path::new(path)]);
+            if now.duration_since(*checked) >= Duration::from_millis(500) {
+                *checked = now;
+                let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+                if *seen != modified {
+                    *seen = modified;
+                    own.set_search_path(&[Path::new(path)]);
+                }
             }
             return Some(own.clone());
         }
+        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         let own = gtk::IconTheme::new();
         own.set_search_path(&[Path::new(path)]);
         // GTK's built-in icons would shadow the user's theme, which is asked next.
         own.set_resource_path(&[]);
-        *theme = Some((path.to_owned(), modified, own.clone()));
+        *theme = Some((path.to_owned(), modified, now, own.clone()));
         Some(own)
     }
 
@@ -275,17 +288,20 @@ impl Item {
         if values.is_empty() {
             return;
         }
-        let props = {
+        let changed = {
             let mut props = self.props.borrow_mut();
             let Some(props) = props.as_mut() else {
                 return;
             };
+            let before = props.clone();
             for (name, value) in values {
                 props.apply(name, value);
             }
-            props.clone()
+            (*props != before).then(|| props.clone())
         };
-        self.changed.emit(&props);
+        if let Some(props) = changed {
+            self.changed.emit(&props);
+        }
     }
 
     /// Reads `names` again, a Get each, and emits once all have answered. Names
@@ -336,8 +352,9 @@ impl Item {
                     if let Some(value) = value
                         && let Some(props) = item.props.borrow_mut().as_mut()
                     {
+                        let before = props.clone();
                         props.apply(name, &value);
-                        changed = true;
+                        changed |= *props != before;
                     }
                     round.set((left - 1, changed));
                     if left > 1 {
@@ -354,7 +371,7 @@ impl Item {
     }
 
     /// Reads every property: at first, and for changes that may touch any of them.
-    fn fetch_all(self: &Rc<Self>) {
+    pub(super) fn fetch_all(self: &Rc<Self>) {
         if self.fetching.replace(true) {
             self.stale.set(true);
             return;
@@ -383,8 +400,10 @@ impl Item {
                         }
                         let map: HashMap<String, glib::Variant> = reply.child_value(0).get().unwrap_or_default();
                         let props = parse_props(&map);
-                        item.props.replace(Some(props.clone()));
-                        item.changed.emit(&props);
+                        if item.props.borrow().as_ref() != Some(&props) {
+                            item.props.replace(Some(props.clone()));
+                            item.changed.emit(&props);
+                        }
                     }
                     // Not shown until a read answers, so it is tried again.
                     Err(e) if item.props.borrow().is_none() => {
@@ -393,6 +412,11 @@ impl Item {
                         } else {
                             log::debug!("tray: {}: {e}", item.address);
                         }
+                        item.schedule_retry();
+                    }
+                    Err(e) if retired(&e) => {
+                        // Electron may drop its tray object but keep the bus name.
+                        item.update(&[("Status", "Passive".to_variant())]);
                         item.schedule_retry();
                     }
                     Err(e) => log::debug!("tray: {}: {e}", item.address),
@@ -437,8 +461,13 @@ impl Item {
         self.call("SecondaryActivate", (x, y).to_variant(), || ());
     }
 
-    pub fn context_menu(&self, x: i32, y: i32) {
-        self.call("ContextMenu", (x, y).to_variant(), || ());
+    pub fn context_menu(self: &Rc<Self>, x: i32, y: i32) {
+        let weak = Rc::downgrade(self);
+        self.call("ContextMenu", (x, y).to_variant(), move || {
+            if let Some(item) = weak.upgrade() {
+                item.fetch_all();
+            }
+        });
     }
 
     /// Positive is down, as in GTK and libappindicator.
@@ -455,6 +484,11 @@ impl Item {
             }
         });
     }
+}
+
+fn retired(e: &glib::Error) -> bool {
+    e.matches(gio::DBusError::UnknownObject)
+        || (e.matches(gio::DBusError::Failed) && e.message().ends_with("Method is no longer available"))
 }
 
 /// What a signal from an item changed.
@@ -546,7 +580,24 @@ fn parse_pixmaps(value: &glib::Variant) -> Vec<Pixmap> {
             let (width, height) = (v.child_value(0).get::<i32>()?, v.child_value(1).get::<i32>()?);
             let argb = v.child_value(2).data_as_bytes();
             let sane = (1..=MAX_PIXMAP).contains(&width) && (1..=MAX_PIXMAP).contains(&height);
-            (sane && argb.len() >= (width * height * 4) as usize).then_some(Pixmap { width, height, argb })
+            if !sane || argb.len() < (width * height * 4) as usize {
+                return None;
+            }
+            let raw = Pixmap { width, height, argb, premultiplied: false };
+            let longest = width.max(height);
+            if longest > MAX_STORED_PIXMAP {
+                let dw = (width * MAX_STORED_PIXMAP / longest).max(1);
+                let dh = (height * MAX_STORED_PIXMAP / longest).max(1);
+                let small = downscale(&raw, dw as usize, dh as usize);
+                Some(Pixmap {
+                    width: dw,
+                    height: dh,
+                    argb: glib::Bytes::from_owned(small),
+                    premultiplied: true,
+                })
+            } else {
+                Some(raw)
+            }
         })
         .collect()
 }
@@ -611,7 +662,12 @@ fn draw_key(pixmaps: &[Pixmap], size: i32) -> Option<DrawKey> {
 fn texture(p: &Pixmap, width: i32, height: i32) -> gdk::Texture {
     if (width, height) == (p.width, p.height) {
         let stride = p.width as usize * 4;
-        let texture = gdk::MemoryTexture::new(p.width, p.height, gdk::MemoryFormat::A8r8g8b8, &p.argb, stride);
+        let fmt = if p.premultiplied {
+            gdk::MemoryFormat::A8r8g8b8Premultiplied
+        } else {
+            gdk::MemoryFormat::A8r8g8b8
+        };
+        let texture = gdk::MemoryTexture::new(p.width, p.height, fmt, &p.argb, stride);
         return texture.upcast();
     }
     // GTK would sample a much bigger image with a plain linear filter, which
@@ -628,8 +684,8 @@ fn texture(p: &Pixmap, width: i32, height: i32) -> gdk::Texture {
     texture.upcast()
 }
 
-/// Box filter from ARGB32 to premultiplied ARGB32 (premultiplied so transparent
-/// pixels add no colour).
+/// Box filter from ARGB32 (straight or already premultiplied) to premultiplied ARGB32
+/// (premultiplied so transparent pixels add no colour).
 fn downscale(p: &Pixmap, width: usize, height: usize) -> Vec<u8> {
     let (src_w, src_h) = (p.width as usize, p.height as usize);
     let mut out = Vec::with_capacity(width * height * 4);
@@ -643,8 +699,14 @@ fn downscale(p: &Pixmap, width: usize, height: usize) -> Vec<u8> {
                     let px = &p.argb[(sy * src_w + sx) * 4..][..4];
                     let alpha = u32::from(px[0]);
                     sum[0] += alpha;
-                    for c in 1..4 {
-                        sum[c] += u32::from(px[c]) * alpha / 255;
+                    if p.premultiplied {
+                        for c in 1..4 {
+                            sum[c] += u32::from(px[c]);
+                        }
+                    } else {
+                        for c in 1..4 {
+                            sum[c] += u32::from(px[c]) * alpha / 255;
+                        }
                     }
                 }
             }
@@ -660,7 +722,7 @@ mod tests {
     use super::*;
 
     fn pixmap(width: i32, height: i32, argb: Vec<u8>) -> Pixmap {
-        Pixmap { width, height, argb: glib::Bytes::from_owned(argb) }
+        Pixmap { width, height, argb: glib::Bytes::from_owned(argb), premultiplied: false }
     }
 
     #[test]
@@ -701,6 +763,15 @@ mod tests {
         assert_eq!(props.tooltip(), "Title\nTwo & three\nfour");
         assert!(props.item_is_menu);
         assert_eq!(props.menu, None);
+    }
+
+    #[test]
+    fn a_slow_tray_app_keeps_its_icon() {
+        use gio::DBusError::*;
+        assert!(!retired(&glib::Error::new(NoReply, "Timed out")));
+        assert!(!retired(&glib::Error::new(Failed, "Busy")));
+        assert!(retired(&glib::Error::new(Failed, "Method is no longer available")));
+        assert!(retired(&glib::Error::new(UnknownObject, "Missing tray item")));
     }
 
     #[test]

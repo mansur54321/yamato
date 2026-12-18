@@ -1,8 +1,8 @@
-//! The notification centre: quick toggles over the history, newest first. Opening
+//! Notification history, newest first. Opening
 //! it marks everything read. Up/Down move through the entries, Delete dismisses
 //! one, Enter runs its default action.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -17,12 +17,6 @@ use crate::panel::{Panel, Placement};
 use crate::widgets::Reveal;
 
 pub const NAME: &str = "notifications";
-/// Command, glyph and label of each quick toggle; a tile hides while its command is missing.
-const TOGGLES: [(&str, &str, &str); 3] = [
-    ("dnd", "静", "Do not disturb"),
-    ("dt", "魔", "Devil Trigger"),
-    ("bar", "帯", "Bar"),
-];
 /// The list scrolls past this height.
 const MAX_LIST_HEIGHT: i32 = 560;
 
@@ -32,9 +26,12 @@ struct Center {
     list: gtk::ListBox,
     scroller: gtk::ScrolledWindow,
     empty: gtk::Box,
+    total: gtk::Label,
     clear: gtk::Button,
-    toggles: Vec<(&'static str, gtk::Button)>,
+    quiet: gtk::Button,
     rows: RefCell<HashMap<u32, (gtk::ListBoxRow, Card)>>,
+    open: Cell<bool>,
+    dirty: Cell<bool>,
     ticker: MinuteTicker,
 }
 
@@ -44,35 +41,45 @@ pub fn register(shell: &Shell, service: &Rc<Notifications>) {
 }
 
 fn build(shell: &Shell, service: &Rc<Notifications>) -> Panel {
-    let tiles = gtk::Box::builder().css_classes(["notif-toggles"]).homogeneous(true).build();
-    let toggles = TOGGLES
-        .iter()
-        .map(|&(cmd, glyph, text)| {
-            let column = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .css_classes(["notif-toggle-box"])
-                .build();
-            column.append(&gtk::Label::builder().label(glyph).css_classes(["notif-toggle-glyph", "display"]).build());
-            column.append(&gtk::Label::builder().label(text).css_classes(["notif-toggle-text"]).build());
-            let class = format!("notif-toggle-{cmd}");
-            let button = gtk::Button::builder()
-                .child(&column)
-                .css_classes(["toggle", "notif-toggle", class.as_str()])
-                .build();
-            tiles.append(&button);
-            (cmd, button)
-        })
-        .collect();
+    if shell.style().meta().layout() == crate::style::Layout::Ii {
+        return crate::features::sidebar_right::history(shell);
+    }
+    let quiet = gtk::Button::builder().css_classes(["icon-button", "notif-quiet"]).build();
+    let symbol = crate::util::icon("notifications_off");
+    let text = gtk::Label::new(Some("Тишина"));
+    let row = gtk::Box::builder().spacing(5).halign(gtk::Align::Center).build();
+    row.append(&symbol);
+    row.append(&text);
+    quiet.set_child(Some(&row));
+    let weak = quiet.downgrade();
+    let refresh = move |on: &bool| {
+        let Some(button) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let hint = if *on { "Включить уведомления" } else { "Не беспокоить" };
+        symbol.set_label(if *on { "check" } else { "notifications_off" });
+        button.set_tooltip_text(Some(hint));
+        button.update_property(&[gtk::accessible::Property::Label(hint)]);
+        crate::features::power::set_class(&button, "on", *on);
+        glib::ControlFlow::Continue
+    };
+    refresh(&shell.dnd());
+    shell.connect_dnd(refresh);
+    let s = shell.clone();
+    quiet.connect_clicked(move |_| s.set_dnd(!s.dnd()));
+    crate::util::set_pointer(&quiet);
 
     let title = gtk::Label::builder()
-        .label("通知 · NOTIFICATIONS")
-        .css_classes(["section-title"])
+        .label("Уведомления")
+        .css_classes(["panel-title"])
         .xalign(0.0)
         .hexpand(true)
         .build();
-    let clear = gtk::Button::builder().label("Clear").css_classes(["chip", "notif-clear"]).build();
+    let clear = gtk::Button::builder().child(&crate::util::icon("delete_sweep"))
+        .tooltip_text("Очистить историю").css_classes(["icon-button", "notif-clear"]).build();
+    let total = gtk::Label::builder().css_classes(["notif-total"]).build();
     let head = gtk::Box::builder().css_classes(["notif-center-head"]).build();
     head.append(&title);
+    head.append(&total);
+    head.append(&quiet);
     head.append(&clear);
 
     let list = gtk::ListBox::builder()
@@ -91,14 +98,16 @@ fn build(shell: &Shell, service: &Rc<Notifications>) -> Panel {
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["notif-empty"])
         .build();
-    empty.append(&gtk::Label::builder().label("静").css_classes(["notif-empty-glyph", "display", "dim"]).build());
-    empty.append(&gtk::Label::builder().label("No notifications").css_classes(["dim"]).build());
+    let bell = crate::util::icon("notifications");
+    bell.add_css_class("notif-rest");
+    empty.append(&bell);
+    empty.append(&gtk::Label::builder().label("Нет уведомлений").css_classes(["dim"]).build());
 
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["notif-center"])
         .build();
-    for widget in [tiles.upcast_ref::<gtk::Widget>(), head.upcast_ref(), scroller.upcast_ref(), empty.upcast_ref()] {
+    for widget in [head.upcast_ref::<gtk::Widget>(), scroller.upcast_ref(), empty.upcast_ref()] {
         content.append(widget);
     }
 
@@ -108,21 +117,22 @@ fn build(shell: &Shell, service: &Rc<Notifications>) -> Panel {
         list,
         scroller,
         empty,
+        total,
         clear,
-        toggles,
+        quiet,
         rows: RefCell::default(),
+        open: Cell::new(false),
+        dirty: Cell::new(true),
         ticker: MinuteTicker::default(),
     });
-    for n in service.history() {
-        center.add(&n, -1);
-    }
-    center.update_empty();
     center.connect();
 
     let panel = Panel::new(shell, NAME, Placement::TopRight, Reveal::Down, &content);
     let opened = center.clone();
     panel.connect_opened(move || opened.opened());
-    panel.connect_closed(move || center.closed());
+    let closed = center.clone();
+    panel.connect_closed(move || closed.closed());
+    panel.connect_hidden(move || center.hidden());
     panel
 }
 
@@ -152,16 +162,18 @@ impl Center {
             }
         });
         // `.row.selected` is the shared look of the keyboard cursor.
-        self.list.connect_row_selected(|list, _| {
-            let mut index = 0;
-            while let Some(row) = list.row_at_index(index) {
-                if row.is_selected() {
-                    row.add_css_class("selected");
-                } else {
-                    row.remove_css_class("selected");
-                }
-                index += 1;
+        let last_selected: Rc<RefCell<Option<gtk::ListBoxRow>>> = Rc::default();
+        self.list.connect_row_selected(move |_, row| {
+            let mut prev = last_selected.borrow_mut();
+            if let Some(old) = prev.as_ref()
+                && row != Some(old)
+            {
+                old.remove_css_class("selected");
             }
+            if let Some(new) = row {
+                new.add_css_class("selected");
+            }
+            *prev = row.cloned();
         });
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
@@ -178,30 +190,15 @@ impl Center {
                 center.focus_first();
             }
         });
-
-        for (cmd, button) in &self.toggles {
-            let (weak, cmd) = (Rc::downgrade(self), *cmd);
-            button.connect_clicked(move |_| {
-                if let Some(center) = weak.upgrade() {
-                    if let Err(e) = center.shell.run_command(&[cmd.into(), "toggle".into()]) {
-                        log::warn!("{cmd} toggle: {e}");
-                    }
-                    center.refresh_toggles();
-                }
-            });
-        }
-        let weak = Rc::downgrade(self);
-        self.shell.connect_dnd(move |_| {
-            let Some(center) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            // Devil Trigger turns DND on before it records its own state.
-            glib::idle_add_local_once(move || center.refresh_toggles());
-            glib::ControlFlow::Continue
-        });
     }
 
     fn on_event(&self, event: &Event) {
+        if !self.open.get() {
+            if !matches!(event, Event::Read | Event::Panel(_)) {
+                self.dirty.set(true);
+            }
+            return;
+        }
         match event {
             Event::Added(n) if !n.transient => self.add(n, 0),
             Event::Replaced(n) => {
@@ -219,6 +216,21 @@ impl Center {
                 return;
             }
             Event::Added(_) | Event::Read | Event::Panel(_) => return,
+        }
+        self.update_empty();
+    }
+
+    fn clear_rows(&self) {
+        self.rows.borrow_mut().clear();
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
+        }
+    }
+
+    fn rebuild(&self) {
+        self.clear_rows();
+        for n in self.service.history() {
+            self.add(&n, -1);
         }
         self.update_empty();
     }
@@ -254,7 +266,10 @@ impl Center {
     }
 
     fn update_empty(&self) {
-        let any = !self.rows.borrow().is_empty();
+        let count = self.rows.borrow().len();
+        let any = count > 0;
+        self.total.set_label(&count.to_string());
+        self.total.set_visible(any);
         self.scroller.set_visible(any);
         self.clear.set_visible(any);
         self.empty.set_visible(!any);
@@ -292,33 +307,9 @@ impl Center {
         if let Some(row) = self.list.row_at_index(0) {
             self.list.select_row(Some(&row));
             row.grab_focus();
-        } else if let Some((_, tile)) = self.toggles.iter().find(|(_, tile)| tile.is_visible()) {
-            tile.grab_focus();
+        } else {
+            self.quiet.grab_focus();
         }
-    }
-
-    fn refresh_toggles(&self) {
-        for (cmd, tile) in &self.toggles {
-            let state = self.toggle_state(cmd);
-            tile.set_visible(state.is_some());
-            if state == Some(true) {
-                tile.add_css_class("on");
-            } else {
-                tile.remove_css_class("on");
-            }
-        }
-    }
-
-    /// Whether a toggle's command exists, and if so whether it is on. A bare `bar`
-    /// toggles the bar, so it is asked to keep its current state instead.
-    fn toggle_state(&self, cmd: &str) -> Option<bool> {
-        if cmd == "bar" {
-            let shown = self.shell.bars().first().is_some_and(crate::bar::Bar::is_shown);
-            let keep = if shown { "show" } else { "hide" };
-            return self.shell.run_command(&[cmd.into(), keep.into()]).ok().map(|_| shown);
-        }
-        let status = self.shell.run_command(&[cmd.into()]).ok()?;
-        Some(status.split_whitespace().next() == Some("on"))
     }
 
     fn refresh_times(&self) {
@@ -329,8 +320,15 @@ impl Center {
     }
 
     fn opened(self: &Rc<Self>) {
+        self.open.set(true);
         self.service.set_panel_open(true);
-        self.refresh_toggles();
+        self.service.ensure_icons();
+        if self.dirty.replace(false) {
+            self.rebuild();
+        }
+        if let Some(m) = self.shell.focused_monitor() {
+            self.scroller.set_max_content_height((m.geometry().height() - 193).clamp(160, MAX_LIST_HEIGHT));
+        }
         self.refresh_times();
         let weak = Rc::downgrade(self);
         self.ticker.start(move || {
@@ -342,7 +340,18 @@ impl Center {
     }
 
     fn closed(&self) {
+        self.open.set(false);
         self.service.set_panel_open(false);
         self.ticker.stop();
+    }
+
+    fn hidden(&self) {
+        if self.open.get() {
+            return;
+        }
+        self.clear_rows();
+        self.dirty.set(true);
+        self.service.release_cached_icons();
+        crate::util::trim_heap();
     }
 }

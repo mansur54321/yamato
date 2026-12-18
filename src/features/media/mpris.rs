@@ -10,6 +10,7 @@ use gtk::{gio, glib, prelude::*};
 use crate::util::{self, Subscribers};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
+const VLC: &str = "org.mpris.MediaPlayer2.vlc";
 const ROOT_IFACE: &str = "org.mpris.MediaPlayer2";
 const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -37,7 +38,7 @@ impl Status {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Player {
     pub bus_name: String,
     pub identity: String,
@@ -58,6 +59,7 @@ pub struct Player {
     pub shuffle: Option<bool>,
     pub loop_status: Option<String>,
     owner: String,
+    pid: Option<u32>,
     position_us: i64,
     synced_at: i64,
     stamp: u64,
@@ -268,7 +270,9 @@ impl Media {
     }
 
     pub fn players(&self) -> Vec<Player> {
-        self.players.borrow().clone()
+        let mut list = self.players.borrow().clone();
+        hide_vlc_alias(&mut list, self.active.borrow().as_deref());
+        list
     }
 
     pub fn active(&self) -> Option<Player> {
@@ -384,7 +388,19 @@ impl Media {
             return;
         }
         log::debug!("mpris: {method} → {}", player.bus_name);
-        self.call(&player.owner, PLAYER_IFACE, method, args, None, |_| {});
+        let (weak, owner) = (self.me.clone(), player.owner.clone());
+        self.call(&player.owner, PLAYER_IFACE, method, args, None, move |_| {
+            // VLC may acknowledge a seek while paused without emitting Seeked.
+            if matches!(method, "Seek" | "SetPosition") {
+                glib::timeout_add_local_once(std::time::Duration::from_millis(95), move || {
+                    if let Some(media) = weak.upgrade()
+                        && media.active().is_some_and(|p| p.owner == owner)
+                    {
+                        media.fetch_position(&owner);
+                    }
+                });
+            }
+        });
     }
 
     fn next_stamp(&self) -> u64 {
@@ -516,6 +532,22 @@ impl Media {
             players.push(Player::new(name, owner, stamp));
         }
         log::debug!("mpris: player {name}");
+        if name == VLC && let Some(bus) = self.bus.get() {
+            let (weak, who) = (self.me.clone(), owner.to_owned());
+            bus.call(
+                Some(DBUS), DBUS_PATH, DBUS, "GetConnectionUnixProcessID", Some(&(owner,).to_variant()),
+                None, gio::DBusCallFlags::NONE, TIMEOUT_MS, gio::Cancellable::NONE,
+                move |reply| {
+                    let Some(media) = weak.upgrade() else { return };
+                    if let Ok(Some((pid,))) = reply.map(|r| r.get::<(u32,)>()) {
+                        if let Some(p) = media.players.borrow_mut().iter_mut().find(|p| p.bus_name == VLC && p.owner == who) {
+                            p.pid = Some(pid);
+                        }
+                        media.changed.emit(&media);
+                    }
+                },
+            );
+        }
         self.fetch_player(owner);
         let weak = self.me.clone();
         let who = owner.to_owned();
@@ -565,27 +597,40 @@ impl Media {
         }
         let dict = glib::VariantDict::new(Some(props));
         let text = |key: &str| dict.lookup::<String>(key).ok().flatten().unwrap_or_default();
-        if let Some(p) = self.players.borrow_mut().iter_mut().find(|p| p.owner == owner) {
-            p.identity = text("Identity");
-            p.desktop_entry = text("DesktopEntry");
+        let changed = if let Some(p) = self.players.borrow_mut().iter_mut().find(|p| p.owner == owner) {
+            let id = text("Identity");
+            let de = text("DesktopEntry");
+            let diff = p.identity != id || p.desktop_entry != de;
+            p.identity = id;
+            p.desktop_entry = de;
+            diff
+        } else {
+            false
+        };
+        if changed {
+            self.changed.emit(self);
         }
-        self.changed.emit(self);
     }
 
     fn apply_props(&self, owner: &str, props: &glib::Variant) {
         let stamp = self.next_stamp();
-        let reread = {
+        let (reread, changed) = {
             let mut players = self.players.borrow_mut();
             let Some(p) = players.iter_mut().find(|p| p.owner == owner) else {
                 return;
             };
-            apply(p, props, glib::monotonic_time(), stamp)
+            let before = p.clone();
+            let reread = apply(p, props, glib::monotonic_time(), stamp);
+            (reread, *p != before)
         };
         if reread {
             self.fetch_position(owner);
         }
+        let prev_active = self.active.borrow().clone();
         self.update_active();
-        self.changed.emit(self);
+        if changed || *self.active.borrow() != prev_active {
+            self.changed.emit(self);
+        }
     }
 
     fn on_properties_changed(&self, sender: &str, params: &glib::Variant) {
@@ -650,6 +695,17 @@ impl Media {
     }
 }
 
+// VLC can own two MPRIS names from different connections in one process.
+// Keep the active name, and leave independently running instances selectable.
+fn hide_vlc_alias(list: &mut Vec<Player>, active: Option<&str>) {
+    let Some(pid) = list.iter().find(|p| p.bus_name == VLC).and_then(|p| p.pid) else { return };
+    let instance = format!("{VLC}.instance{pid}");
+    if list.iter().any(|p| p.bus_name == instance) {
+        let skip = if active == Some(&instance) { VLC } else { &instance };
+        list.retain(|p| p.bus_name != skip);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,6 +720,23 @@ mod tests {
 
     fn player(name: &str, status: Status, stamp: u64) -> Player {
         Player { status, ..Player::new(name, ":1.1", stamp) }
+    }
+
+    #[test]
+    fn vlc_keeps_active_alias_and_other_processes() {
+        let mut players = vec![player(VLC, Status::Playing, 1), player(&format!("{VLC}.instance43"), Status::Playing, 2),
+            player(&format!("{VLC}.instance44"), Status::Paused, 3)];
+        hide_vlc_alias(&mut players, Some(VLC));
+        assert_eq!(players.len(), 3);
+        players[0].pid = Some(43);
+        let mut alternate = players.clone();
+        hide_vlc_alias(&mut players, Some(VLC));
+        assert_eq!(players.len(), 2);
+        assert_eq!(players[0].bus_name, VLC);
+        hide_vlc_alias(&mut alternate, Some(&format!("{VLC}.instance43")));
+        assert_eq!(alternate.len(), 2);
+        assert_eq!(alternate[0].bus_name, format!("{VLC}.instance43"));
+        assert_eq!(alternate[1].bus_name, format!("{VLC}.instance44"));
     }
 
     #[test]

@@ -68,7 +68,7 @@ pub fn indicator(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let button = gtk::Button::builder()
         .child(&content)
         .css_classes(["module", "notif-indicator"])
-        .tooltip_text("Notifications")
+        .tooltip_text("Уведомления")
         .build();
     shell.anchor_panel(center::NAME, &button);
     util::set_pointer(&button);
@@ -84,7 +84,7 @@ pub fn indicator(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     rclick.connect_pressed(move |_, _, _, _| {
         let next = !s_dnd.dnd();
         s_dnd.set_dnd(next);
-        s_dnd.osd().show("静", if next { "DND on" } else { "DND off" }, None);
+        s_dnd.osd().show("静", if next { "Уведомления заглушены" } else { "Уведомления включены" }, None);
     });
     button.add_controller(rclick);
 
@@ -98,7 +98,8 @@ pub fn indicator(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
                 return glib::ControlFlow::Break;
             };
             let unread = service.unread();
-            count.set_text(&if unread > 99 { "99+".to_owned() } else { unread.to_string() });
+            let text = if unread > 99 { "99+".to_owned() } else { unread.to_string() };
+            if count.label() != text { count.set_label(&text); }
             count.set_visible(unread > 0);
             dnd.set_visible(shell.dnd());
             button.set_visible(unread > 0 || shell.dnd());

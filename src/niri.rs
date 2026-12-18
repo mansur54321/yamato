@@ -84,6 +84,7 @@ impl Changed {
 pub(crate) enum Msg {
     /// A new stream starts; niri replays the full state after this.
     Reset,
+    ConfigReloaded,
     Event(Event),
 }
 
@@ -214,6 +215,7 @@ impl Inner {
     fn apply(&self, msg: Msg) -> Changed {
         let mut state = self.state.borrow_mut();
         match msg {
+            Msg::ConfigReloaded => Changed { config: true, ..Changed::default() },
             Msg::Reset => {
                 *state = EventStreamState::default();
                 self.out_of_sync.set(false);

@@ -33,12 +33,24 @@ impl Default for NightConfig {
     }
 }
 
+thread_local! {
+    static NIGHT_CFG_CACHE: Cell<Option<(u64, (u32, u32, u32))>> = const { Cell::new(None) };
+}
+
 fn load_cfg() -> (u32, u32, u32) {
+    let generation = crate::config::generation();
+    if let Some((cached_gen, values)) = NIGHT_CFG_CACHE.with(Cell::get)
+        && cached_gen == generation
+    {
+        return values;
+    }
     let cfg: NightConfig = crate::config::section("night");
     let temp = cfg.temperature.clamp(2000, 6500);
     let from = parse_hhmm(&cfg.from).unwrap_or(FROM);
     let to = parse_hhmm(&cfg.to).unwrap_or(TO);
-    (temp, from, to)
+    let values = (temp, from, to);
+    NIGHT_CFG_CACHE.with(|c| c.set(Some((generation, values))));
+    values
 }
 
 fn parse_hhmm(s: &str) -> Option<u32> {
@@ -94,7 +106,8 @@ pub fn toggle(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
         let Some(t) = weak.upgrade() else { return };
         if !available {
-            return t.set(false, "no hyprsunset");
+            t.button.set_sensitive(false);
+            return t.set(false, "Нет hyprsunset");
         }
         let weak = Rc::downgrade(&t);
         glib::spawn_future_local(async move {
@@ -104,7 +117,7 @@ pub fn toggle(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
                 let label = if on {
                     format!("{temp} K")
                 } else {
-                    format!("auto {:02}:{:02}–{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
+                    format!("Авто {:02}:{:02}–{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
                 };
                 t.set(on, &label);
             }

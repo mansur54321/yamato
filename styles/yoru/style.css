@@ -146,8 +146,40 @@ meter {
   box-shadow: none;
 }
 
-/* The paper wall is kami's sheets turned over: pencil on paper becomes chalk on
-   slate, close to --c-paper. */
-.yamato-paper {
+/* The paper wall sheets invert directly in PaperSheet's ColorMatrix shader
+   (no full-screen offscreen filter pass); sprites and notes use the matching
+   inverted ink values, while style-picker backdrop pictures keep the filter. */
+picture.yamato-paper {
   filter: invert(0.94);
+}
+
+.yamato-paper-sprite {
+  color: rgba(213, 213, 213, 0.42);
+}
+
+.yamato-paper-sprite.cloud {
+  color: rgba(213, 213, 213, 0.38);
+}
+
+.yamato-paper-sprite.star {
+  color: rgba(213, 213, 213, 0.8);
+}
+
+.yamato-paper-sprite.twinkle {
+  color: rgba(213, 213, 213, 0.85);
+}
+
+.yamato-paper-note {
+  background: #18181a;
+  border-color: rgba(213, 213, 213, 0.55);
+  box-shadow: 2px 3px 0 rgba(213, 213, 213, 0.18);
+  color: #d9d9d9;
+}
+
+.yamato-paper-note .head {
+  color: rgba(213, 213, 213, 0.6);
+}
+
+.yamato-paper-note.late .head {
+  color: #d9d9d9;
 }

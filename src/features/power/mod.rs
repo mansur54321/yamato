@@ -101,14 +101,15 @@ impl Power {
         // would never show up if the proxy could not start it.
         dbus::watch_with(gio::BusType::System, gio::DBusProxyFlags::NONE, UPOWER, DISPLAY_DEVICE, "org.freedesktop.UPower.Device", move |p| {
             let Some(power) = weak.upgrade() else { return };
+            let round_min = |s: i64| if s > 0 { ((s + 30) / 60) * 60 } else { 0 };
             let state = BatState {
                 // Type 2 is a battery; a desktop's display device is type 0.
                 present: dbus::bool_prop(p, "IsPresent") && dbus::u32_prop(p, "Type") == 2,
-                percent: dbus::f64_prop(p, "Percentage"),
+                percent: (dbus::f64_prop(p, "Percentage") * 2.0).round() / 2.0,
                 state: dbus::u32_prop(p, "State"),
-                to_empty: dbus::i64_prop(p, "TimeToEmpty"),
-                to_full: dbus::i64_prop(p, "TimeToFull"),
-                rate: dbus::f64_prop(p, "EnergyRate").abs(),
+                to_empty: round_min(dbus::i64_prop(p, "TimeToEmpty")),
+                to_full: round_min(dbus::i64_prop(p, "TimeToFull")),
+                rate: (dbus::f64_prop(p, "EnergyRate").abs() * 10.0).round() / 10.0,
             };
             if power.battery.replace(state) != state {
                 power.warn(&shell, &state);
@@ -211,7 +212,7 @@ pub fn init(shell: &Shell) {
     if let Some(backlight) = &backlight {
         shell.provide(backlight.clone());
     }
-    shell.provide(Screens::new(backlight.clone()));
+    shell.provide(Screens::new(backlight.clone(), shell.display()));
     shell.register_command("battery", "battery state", |shell, _| {
         let power = shell.get::<Power>().ok_or("power service is missing")?;
         let b = power.battery();
@@ -250,7 +251,7 @@ pub fn init(shell: &Shell) {
             _ => return Err("usage: brightness [+N|-N|N|up|down]".into()),
         };
         let now = screen.set_percent(pct);
-        shell.osd().show("光", &format!("Brightness {now}%"), Some(now as f64 / 100.0));
+        shell.osd().show("光", &format!("Яркость  {now}%"), Some(now as f64 / 100.0));
         Ok(format!("{now}%"))
     });
 }
@@ -264,19 +265,27 @@ fn show_profile(shell: &Shell, id: &str) {
 /// Battery in the bar: "電 82%", a mark while charging, red when low. A press opens
 /// the quick settings; the wheel moves the backlight.
 pub fn battery(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
+    battery_module(shell, false)
+}
+
+pub(super) fn battery_module(shell: &Shell, symbolic: bool) -> gtk::Widget {
     let Some(power) = shell.get::<Power>() else {
         return util::placeholder("battery");
     };
-    let glyph = gtk::Label::builder().label(BATTERY_GLYPH).css_classes(["bat-glyph", "display"]).build();
+    let glyph = if symbolic {
+        util::icon("battery_full")
+    } else {
+        gtk::Label::builder().label(BATTERY_GLYPH).css_classes(["bat-glyph", "display"]).build()
+    };
     let level = gtk::Label::builder().css_classes(["bat-percent", "pixel"]).build();
     let root = gtk::Box::builder().css_classes(["module", "battery"]).visible(false).build();
     root.append(&glyph);
     root.append(&level);
 
-    shell.anchor_panel("quick", &root);
+    shell.anchor_panel("energy", &root);
     let s = shell.clone();
     util::on_press(&root, move || {
-        if let Err(e) = s.toggle_panel("quick") {
+        if let Err(e) = s.toggle_panel("energy") {
             log::warn!("battery: {e}");
         }
     });
@@ -289,7 +298,7 @@ pub fn battery(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
             let step = (-dy).round() as i32 * backlight::STEP;
             if step != 0 {
                 let now = backlight.set_percent(backlight.percent() + step);
-                s.osd().show("光", &format!("Brightness {now}%"), Some(now as f64 / 100.0));
+                s.osd().show("光", &format!("Яркость  {now}%"), Some(now as f64 / 100.0));
             }
             glib::Propagation::Stop
         });
@@ -302,12 +311,28 @@ pub fn battery(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
             let (Some(root), Some(level)) = (root.upgrade(), level.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
-            root.set_visible(b.present);
-            let mark = if b.charging() { "+" } else { "" };
-            level.set_label(&format!("{:.0}%{mark}", b.percent));
+            if root.is_visible() != b.present {
+                root.set_visible(b.present);
+            }
+            if symbolic {
+                let text = if b.charging() { "battery_charging_full".into() }
+                    else if b.percent >= 98. { "battery_full".into() }
+                    else { format!("battery_{}_bar", (b.percent.clamp(0., 100.) * 0.07) as u8) };
+                if glyph.label() != text {
+                    glyph.set_label(&text);
+                }
+            }
+            let mark = if b.charging() && !symbolic { "+" } else { "" };
+            let pct_label = format!("{:.0}%{mark}", b.percent);
+            if level.label() != pct_label {
+                level.set_label(&pct_label);
+            }
             set_class(&root, "urgent", b.discharging() && b.percent <= LOW);
             set_class(&root, "charging", b.charging());
-            root.set_tooltip_text(Some(&format!("Battery {:.0}% · {}\n{:.1} W", b.percent, b.eta(), b.rate)));
+            let tip = format!("Батарея {:.0}% · {}\n{:.1} Вт", b.percent, b.eta(), b.rate);
+            if root.tooltip_text().as_deref() != Some(tip.as_str()) {
+                root.set_tooltip_text(Some(&tip));
+            }
             glib::ControlFlow::Continue
         }
     };

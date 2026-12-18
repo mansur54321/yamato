@@ -1,0 +1,13 @@
+title = "凪 Nagi"
+emblem = "凪"
+wallpaper = "walls/Храм в сумерках - 189358.jpg"
+transition = "fade"
+transition_duration = 0.85
+radius = 16.0
+bar_radius = 0.0
+
+[motion]
+quick = { stiffness = 1550.0, damping = 0.89 }
+panel = { stiffness = 860.0, damping = 0.90 }
+pop = { stiffness = 850.0, damping = 0.76 }
+calm = { stiffness = 210.0, damping = 1.0 }

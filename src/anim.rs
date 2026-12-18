@@ -19,6 +19,10 @@ impl SpringParams {
     pub const fn new(stiffness: f64, damping: f64) -> Self {
         Self { stiffness, damping }
     }
+
+    fn valid(self) -> bool {
+        self.stiffness.is_finite() && self.stiffness > 0.0 && self.damping.is_finite() && self.damping > 0.0
+    }
 }
 
 /// Motion vocabulary shared by all features; every style tunes the values.
@@ -41,7 +45,12 @@ pub struct MotionSet {
     pub panel: SpringParams,
     pub pop: SpringParams,
     pub calm: SpringParams,
-    /// `false` makes every animation jump to its target (e.g. a retro style).
+    /// Miku surface transitions and accents.
+    pub glass: bool,
+    /// Only the Miku theme has the moving highlight, including in previews.
+    #[serde(skip)]
+    pub highlight: bool,
+    /// `false` makes every animation jump to its target.
     pub enabled: bool,
 }
 
@@ -52,6 +61,8 @@ impl Default for MotionSet {
             panel: SpringParams::new(520.0, 0.86),
             pop: SpringParams::new(700.0, 0.55),
             calm: SpringParams::new(160.0, 1.0),
+            glass: false,
+            highlight: false,
             enabled: true,
         }
     }
@@ -59,14 +70,69 @@ impl Default for MotionSet {
 
 thread_local! {
     static MOTION: Cell<MotionSet> = Cell::new(MotionSet::default());
+    static GAME: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn set_motion(set: MotionSet) {
-    MOTION.with(|m| m.set(set));
+pub fn set_motion(theme: &str, set: MotionSet) {
+    // TOML accepts infinities and NaNs. An undamped spring would keep
+    // a closing panel mapped indefinitely.
+    let defaults = MotionSet::default();
+    let check = |p: SpringParams, fallback| if p.valid() { p } else { fallback };
+    let glass = theme == "miku" && set.glass && set.enabled;
+    MOTION.with(|m| m.set(MotionSet {
+        quick: check(set.quick, defaults.quick),
+        panel: check(set.panel, defaults.panel),
+        pop: check(set.pop, defaults.pop),
+        calm: check(set.calm, defaults.calm),
+        glass,
+        highlight: glass,
+        enabled: set.enabled,
+    }));
+    sync_gtk();
+}
+
+// Keep the theme intact across a preview or reload during a game.
+pub fn set_game_mode(on: bool) -> bool {
+    if GAME.replace(on) == on { return false; }
+    sync_gtk();
+    true
+}
+
+pub fn is_game_mode() -> bool {
+    GAME.with(Cell::get)
+}
+
+fn sync_gtk() {
+    if gtk::is_initialized_main_thread() && let Some(settings) = gtk::Settings::default()
+        && settings.is_gtk_enable_animations() != motion().enabled
+    {
+        settings.set_gtk_enable_animations(motion().enabled);
+    }
+}
+
+/// A mapped widget may outlive the animation setting it was created with.
+pub fn watch_enabled(widget: &impl IsA<gtk::Widget>, update: impl Fn(bool) + 'static) {
+    let settings = widget.settings();
+    let signal = Cell::new(Some(settings.connect_gtk_enable_animations_notify(move |s| {
+        update(s.is_gtk_enable_animations());
+    })));
+    widget.connect_destroy(move |_| {
+        if let Some(id) = signal.take() { settings.disconnect(id); }
+    });
+}
+
+pub fn has_lens() -> bool {
+    MOTION.get().highlight
 }
 
 pub fn motion() -> MotionSet {
-    MOTION.with(Cell::get)
+    let mut set = MOTION.get();
+    if GAME.get() {
+        set.enabled = false;
+        set.glass = false;
+        set.highlight = false;
+    }
+    set
 }
 
 pub fn params(kind: Motion) -> SpringParams {
@@ -218,6 +284,18 @@ impl Anim {
 
     fn retarget(&self, target: f64) {
         let mut s = self.0.spring.get();
+        let eps = self.0.epsilon.get();
+        if !self.is_running() && (s.value - target).abs() < eps * 0.5 && s.velocity.abs() < eps * 5.0 {
+            if s.value != target || s.velocity != 0.0 {
+                s.value = target;
+                s.target = target;
+                s.velocity = 0.0;
+                self.0.spring.set(s);
+                self.emit(target);
+            }
+            self.finish();
+            return;
+        }
         s.target = target;
         self.0.spring.set(s);
         self.start();
@@ -234,19 +312,20 @@ impl Anim {
         if self.is_running() {
             return;
         }
-        self.0
-            .last_frame
-            .set(widget.frame_clock().map_or(0, |c| c.frame_time()));
+        // Keep GTK's frame scheduling, but measure elapsed time directly.
+        // Wayland can deliver evenly spaced frames while GDK's estimated
+        // timestamps alternate between nearly zero and several intervals.
+        self.0.last_frame.set(glib::monotonic_time());
         let weak = Rc::downgrade(&self.0);
-        let id = widget.add_tick_callback(move |_, clock| match weak.upgrade() {
-            Some(inner) => Anim(inner).frame(clock.frame_time()),
+        let id = widget.add_tick_callback(move |_, _| match weak.upgrade() {
+            Some(inner) => Anim(inner).frame(glib::monotonic_time()),
             None => glib::ControlFlow::Break,
         });
         *self.0.tick.borrow_mut() = Some(id);
     }
 
     fn frame(&self, now: i64) -> glib::ControlFlow {
-        if self.0.widget.upgrade().is_none_or(|w| !w.is_mapped()) {
+        if !motion().enabled || self.0.widget.upgrade().is_none_or(|w| !w.is_mapped()) {
             self.0.tick.borrow_mut().take();
             let target = self.target();
             self.0.spring.set(Spring { value: target, velocity: 0.0, target });
@@ -261,19 +340,24 @@ impl Anim {
         }
         let mut s = self.0.spring.get();
         s.step(params(self.0.motion.get()), dt);
-        let settled = s.settled(self.0.epsilon.get());
+        // A dismissing surface is gone on the first crossing of zero. A
+        // negative overshoot would leave its last buffer on screen until rest.
+        let gone = s.target == 0. && s.value <= 0. && s.velocity < 0. && self.0.on_done.borrow().is_some();
+        let settled = gone || s.settled(self.0.epsilon.get());
         if settled {
             s.value = s.target;
             s.velocity = 0.0;
         }
         self.0.spring.set(s);
-        self.emit(s.value);
         if !settled {
+            self.emit(s.value);
             return glib::ControlFlow::Continue;
         }
-        // Returning Break removes the callback; just forget the id.
+        // A final update may start another animation with its own callback.
         self.0.tick.borrow_mut().take();
-        self.finish();
+        let done = self.0.on_done.borrow_mut().take();
+        self.emit(s.value);
+        if let Some(done) = done { done(); }
         glib::ControlFlow::Break
     }
 
@@ -320,6 +404,54 @@ mod tests {
             assert!((a - b).abs() < 1e-9 && (pa - pb).abs() < 0.05, "{p:?}");
             assert!((a - 1.0).abs() < 1e-3, "{p:?} did not settle: {a}");
         }
+    }
+
+    #[test]
+    fn invalid_theme_parameters_cannot_keep_a_panel_open() {
+        let original = motion();
+        set_motion("", MotionSet {
+            panel: SpringParams::new(500.0, 0.0),
+            quick: SpringParams::new(f64::INFINITY, 1.0),
+            pop: SpringParams::new(400.0, f64::NAN),
+            ..original
+        });
+        assert_eq!(motion().panel, MotionSet::default().panel);
+        assert_eq!(motion().quick, MotionSet::default().quick);
+        assert_eq!(motion().pop, MotionSet::default().pop);
+        set_motion("", original);
+    }
+
+    #[test]
+    fn only_miku_can_enable_glass_and_the_pointer_highlight() {
+        let set = MotionSet { glass: true, ..MotionSet::default() };
+        for name in ["miku", "yuki", "ii", "custom", "miku", "akane", "kami", "yoru"] {
+            set_motion(name, set);
+            assert_eq!(motion().highlight, name == "miku");
+            assert_eq!(motion().glass, name == "miku");
+        }
+        set_motion("miku", MotionSet { enabled: false, ..set });
+        assert!(!motion().highlight);
+        set_motion("miku", MotionSet::default());
+        assert!(!motion().highlight);
+    }
+
+    #[test]
+    fn game_mode_overrides_the_current_theme_even_while_previewing() {
+        let set = MotionSet { glass: true, ..MotionSet::default() };
+        set_motion("miku", set);
+        assert!(motion().highlight);
+        set_game_mode(true);
+        for theme in ["miku", "yoru", "miku"] {
+            set_motion(theme, set);
+            assert!(!motion().enabled && !motion().highlight && !motion().glass);
+        }
+        set_game_mode(false);
+        assert!(motion().enabled && motion().highlight);
+        set_game_mode(true);
+        set_motion("miku", MotionSet { enabled: false, ..set });
+        set_game_mode(false);
+        assert!(!motion().enabled);
+        set_motion("", MotionSet::default());
     }
 
     #[test]

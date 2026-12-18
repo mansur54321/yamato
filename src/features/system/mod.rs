@@ -3,11 +3,13 @@
 //! processes, sampled only while it is open.
 
 mod panel;
+pub(super) mod plot;
 pub mod stats;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::{gdk, glib, prelude::*};
 
@@ -16,6 +18,7 @@ use crate::util::{self, Subscribers};
 use stats::Memory;
 
 const PERIOD: Duration = Duration::from_secs(2);
+const WINDOW: Duration = Duration::from_secs(60);
 /// Above these the bar figure turns urgent.
 const CPU_HOT: f64 = 90.0;
 const MEM_HOT: f64 = 90.0;
@@ -25,11 +28,14 @@ pub struct Load {
     pub cpu: f64,
     /// Percent of the GPU in use; None where nothing says it (stats::Gpu).
     pub gpu: Option<f64>,
+    pub gpu_temp: Option<f64>,
+    pub vram_mib: Option<(u64, u64)>,
     pub mem: Memory,
 }
 
 pub struct Stats {
     load: Cell<Load>,
+    history: RefCell<VecDeque<(Instant, Load)>>,
     last_cpu: Cell<Option<(u64, u64)>>,
     gpu: stats::Gpu,
     changed: Subscribers<Load>,
@@ -39,6 +45,7 @@ impl Stats {
     fn new() -> Rc<Self> {
         let stats = Rc::new(Self {
             load: Cell::default(),
+            history: RefCell::default(),
             last_cpu: Cell::new(None),
             gpu: stats::Gpu::find(),
             changed: Subscribers::default(),
@@ -57,6 +64,7 @@ impl Stats {
 
     fn sample(&self) {
         let mut load = self.load.get();
+        let baseline = self.last_cpu.get().is_none();
         if let Some(now) = stats::cpu_times()
             && let Some(then) = self.last_cpu.replace(Some(now))
         {
@@ -66,7 +74,18 @@ impl Stats {
         if let Some(mem) = stats::memory() {
             load.mem = mem;
         }
-        load.gpu = self.gpu.load();
+        let gpu = self.gpu.reading();
+        load.gpu = gpu.load;
+        load.gpu_temp = gpu.temperature;
+        load.vram_mib = gpu.vram_mib;
+        if !baseline {
+            let now = Instant::now();
+            let mut history = self.history.borrow_mut();
+            while history.front().is_some_and(|(t, _)| now.duration_since(*t) > WINDOW) {
+                history.pop_front();
+            }
+            history.push_back((now, load));
+        }
         if self.load.replace(load) != load {
             self.changed.emit(&load);
         }
@@ -129,10 +148,26 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         }
     });
 
+    let stats_tip = stats.clone();
+    root.set_tooltip_text(Some("System"));
+    root.connect_query_tooltip(move |_, _, _, _, tip| {
+        let l = stats_tip.load();
+        let mem = pct(l.mem.used, l.mem.total);
+        tip.set_text(Some(&format!(
+            "CPU {:.0}%\n{}Memory {} of {} ({mem:.0}%)\nSwap {} of {}",
+            l.cpu,
+            l.gpu.map(|gpu| format!("GPU {gpu:.0}%\n")).unwrap_or_default(),
+            stats::size(l.mem.used),
+            stats::size(l.mem.total),
+            stats::size(l.mem.swap_used),
+            stats::size(l.mem.swap_total),
+        )));
+        true
+    });
+
     let weak = root.downgrade();
-    let last_tip = std::cell::RefCell::new(String::new());
     let render = move |l: &Load| {
-        let Some(root) = weak.upgrade() else {
+        let Some(_root) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
         let mem = pct(l.mem.used, l.mem.total);
@@ -150,24 +185,7 @@ pub fn resources(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
             if pair.is_visible() != shown {
                 pair.set_visible(shown);
             }
-            if hot {
-                pair.add_css_class("urgent");
-            } else {
-                pair.remove_css_class("urgent");
-            }
-        }
-        let tip = format!(
-            "CPU {:.0}%\n{}Memory {} of {} ({mem:.0}%)\nSwap {} of {}",
-            l.cpu,
-            l.gpu.map(|gpu| format!("GPU {gpu:.0}%\n")).unwrap_or_default(),
-            stats::size(l.mem.used),
-            stats::size(l.mem.total),
-            stats::size(l.mem.swap_used),
-            stats::size(l.mem.swap_total),
-        );
-        if *last_tip.borrow() != tip {
-            root.set_tooltip_text(Some(&tip));
-            *last_tip.borrow_mut() = tip;
+            crate::features::power::set_class(pair, "urgent", hot);
         }
         glib::ControlFlow::Continue
     };

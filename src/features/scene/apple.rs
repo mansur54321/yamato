@@ -57,8 +57,7 @@ pub struct Apple {
     /// The cells across and down that `cells` were drawn into.
     pub grid: (usize, usize),
     depth: Vec<f32>,
-    light: Vec<f32>,
-    kind: Vec<u8>,
+    winner: Vec<u32>,
     pub cells: Vec<Cell>,
 }
 
@@ -193,33 +192,27 @@ impl Apple {
         let (w, h) = (cols * 2, rows * 2);
         self.depth.clear();
         self.depth.resize(w * h, f32::NEG_INFINITY);
-        self.light.clear();
-        self.light.resize(w * h, 0.0);
-        self.kind.clear();
-        self.kind.resize(w * h, 0);
+        self.winner.clear();
+        self.winner.resize(w * h, u32::MAX);
 
-        // Rz(TILT), then Ry(yaw), then the lean towards the pointer.
+        // Precompute combined rotation matrix Rx(lean.1) * Ry(yaw + lean.0) * Rz(TILT).
         let ((st, ct), (sy, cy)) = (TILT.sin_cos(), (yaw + lean.0).sin_cos());
         let (sx, cx) = lean.1.sin_cos();
-        let turn = |v: [f32; 3]| {
-            let v = [v[0] * ct - v[1] * st, v[0] * st + v[1] * ct, v[2]];
-            let v = [v[0] * cy + v[2] * sy, v[1], -v[0] * sy + v[2] * cy];
-            [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx]
-        };
+        let r0 = [ct * cy, -st * cy, sy];
+        let r1 = [st * cx + ct * sy * sx, ct * cx - st * sy * sx, -cy * sx];
+        let r2 = [st * sx - ct * sy * cx, ct * sx + st * sy * cx, cy * cx];
+        let turn = |v: [f32; 3]| [dot(r0, v), dot(r1, v), dot(r2, v)];
+
         let kx = 2.0 * cols as f32 / SPAN;
         let ky = kx / aspect;
         let key = unit([-0.50, 0.62, 0.60]);
         let half = unit([key[0], key[1], key[2] + 1.0]);
-        for point in &self.points {
+        for (idx, point) in self.points.iter().enumerate() {
             if point.bitten && bitten || point.material == Material::Flesh && !bitten {
                 continue;
             }
-            let mut n = turn(point.n);
-            if n[2] <= 0.0 {
-                if point.material != Material::Leaf {
-                    continue;
-                }
-                n = [-n[0], -n[1], -n[2]];
+            if point.material != Material::Leaf && dot(r2, point.n) <= 0.0 {
+                continue;
             }
             let p = turn([point.p[0], point.p[1] - MIDDLE, point.p[2]]);
             let (x, y) = ((p[0] * kx + cols as f32) as isize, (rows as f32 - p[1] * ky) as isize);
@@ -231,18 +224,7 @@ impl Apple {
                 continue;
             }
             self.depth[at] = p[2];
-            let diffuse = dot(n, key).max(0.0);
-            let gloss = dot(n, half).max(0.0).powi(110);
-            // Back light on the edge away from the key light.
-            let rim = (1.0 - n[2]).powi(3) * (0.45 + 0.55 * n[0].max(0.0));
-            self.light[at] = match point.material {
-                Material::Skin => 0.15 + 0.56 * diffuse + 0.95 * gloss + 0.55 * rim,
-                Material::Flesh => 0.30 + 0.60 * diffuse + 0.2 * rim,
-                Material::Stem => 0.25 + 0.55 * diffuse,
-                Material::Leaf => 0.22 + 0.55 * diffuse + 0.25 * gloss,
-            }
-            .min(1.0);
-            self.kind[at] = point.material as u8 + 1;
+            self.winner[at] = idx as u32;
         }
         let top = (RAMP.len() - 1) as f32;
         for row in 0..rows {
@@ -250,11 +232,29 @@ impl Apple {
                 let (mut sum, mut hit, mut votes) = (0.0, 0, [0u8; 5]);
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let at = (row * 2 + dy) * w + col * 2 + dx;
-                    if self.kind[at] != 0 {
-                        sum += self.light[at];
-                        hit += 1;
-                        votes[self.kind[at] as usize] += 1;
+                    let idx = self.winner[at];
+                    if idx == u32::MAX {
+                        continue;
                     }
+                    let point = &self.points[idx as usize];
+                    let mut n = turn(point.n);
+                    if n[2] <= 0.0 {
+                        n = [-n[0], -n[1], -n[2]];
+                    }
+                    let diffuse = dot(n, key).max(0.0);
+                    let gloss = dot(n, half).max(0.0).powi(110);
+                    // Back light on the edge away from the key light.
+                    let rim = (1.0 - n[2]).powi(3) * (0.45 + 0.55 * n[0].max(0.0));
+                    let light = match point.material {
+                        Material::Skin => 0.15 + 0.56 * diffuse + 0.95 * gloss + 0.55 * rim,
+                        Material::Flesh => 0.30 + 0.60 * diffuse + 0.2 * rim,
+                        Material::Stem => 0.25 + 0.55 * diffuse,
+                        Material::Leaf => 0.22 + 0.55 * diffuse + 0.25 * gloss,
+                    }
+                    .min(1.0);
+                    sum += light;
+                    hit += 1;
+                    votes[point.material as usize + 1] += 1;
                 }
                 if hit == 0 {
                     continue;

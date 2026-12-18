@@ -1,0 +1,13 @@
+title = "茜 Akane"
+emblem = "茜"
+rail = true
+wallpaper = "walls/Башня на закате - 266186.jpg"
+transition = "wipe"
+transition_duration = 0.86
+radius = 13.0
+
+[motion]
+quick = { stiffness = 1640.0, damping = 0.93 }
+panel = { stiffness = 980.0, damping = 0.91 }
+pop = { stiffness = 960.0, damping = 0.80 }
+calm = { stiffness = 270.0, damping = 1.0 }

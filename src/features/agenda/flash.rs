@@ -179,10 +179,23 @@ impl Flash {
                 flash.rise();
             }
         });
+        let weak = Rc::downgrade(&flash);
+        shell.connect_locked(move |&locked| {
+            let Some(flash) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if locked {
+                flash.hide();
+            }
+            glib::ControlFlow::Continue
+        });
         flash
     }
 
     fn start(self: &Rc<Self>, shell: &Shell, tone: Tone, label: Option<&str>) {
+        if shell.locked() {
+            return;
+        }
         log::debug!("flash: {tone:?}");
         set_class(&self.glow, "flash-red", tone == Tone::Red);
         set_class(&self.glow, "flash-gold", tone == Tone::Gold);

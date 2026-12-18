@@ -5,6 +5,13 @@ window {
   --tray-menu-bg: var(--card-bg);
 }
 
+popover.tray-overflow > contents {
+  background: var(--card-bg); border-radius: 14px; padding: 8px;
+  box-shadow: inset 0 0 0 1px var(--line), 0 4px 10px rgba(0,0,0,0.18);
+}
+.tray-extra .tray-item { padding: 7px 9px; border-radius: 8px; }
+.tray-extra .tray-item:hover { background: var(--hover); }
+
 .tray {
   border-spacing: 6px;
 }
@@ -46,13 +53,19 @@ popover.tray-menu modelbutton {
   border-radius: var(--radius-small);
 }
 
-popover.tray-menu modelbutton:hover,
+popover.tray-menu:not(.resting) modelbutton:hover,
 popover.tray-menu modelbutton:selected {
   background: var(--hover);
 }
 
 popover.tray-menu modelbutton:selected {
   box-shadow: inset 2px 0 var(--accent);
+}
+
+popover.tray-menu.resting modelbutton:hover,
+popover.tray-menu.resting:not(.navigating) modelbutton:selected {
+  background: transparent;
+  box-shadow: none;
 }
 
 popover.tray-menu modelbutton accelerator {

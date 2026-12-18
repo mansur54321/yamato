@@ -149,7 +149,7 @@ pub fn cat(shell: &Shell, monitor: &gdk::Monitor, wrap: impl FnOnce(&gtk::Widget
     });
 
     let wrapper = wrap(face.upcast_ref());
-    wrapper.set_visible(shell.style().meta().cat);
+    wrapper.set_visible(shell.style().show_cat());
     let (s, weak) = (shell.clone(), wrapper.downgrade());
     shell.style().connect_changed(move |_| {
         let Some(wrapper) = weak.upgrade() else { return glib::ControlFlow::Break };

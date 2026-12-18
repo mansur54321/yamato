@@ -18,6 +18,7 @@ region=$(slurp) || exit 0
 grim -g "$region" "$img"
 [[ -z $freeze ]] || kill "$freeze" 2>/dev/null || true
 
+yamato-msg osd ocr "Распознаю текст…" 2>/dev/null || true
 # osd is orientation detection, not a language.
 langs=$(tesseract --list-langs 2>/dev/null | awk 'NR > 1 && $1 != "osd" { print $1 }' | paste -sd+)
 text=$(tesseract "$img" stdout -l "${langs:-eng}" 2>/dev/null)

@@ -1,0 +1,80 @@
+/* Use the same quiet edge on overlays. The moving reflection belongs to the control. */
+window {
+  --lens-ease: cubic-bezier(0.2,0.82,0.19,1);
+  --glass-line: inset 0 1px rgba(245,249,255,0.07), inset 0 0 0 1px var(--line),
+                0 3px 6px var(--shadow);
+}
+.panel-card, .notif-card, .osd-card, popover.tray-menu > contents {
+  border: 0;
+  border-radius: var(--radius);
+  box-shadow: var(--glass-line);
+}
+.mi-mark { transition: transform 185ms var(--lens-ease); }
+.mi-apps:hover .mi-mark { transform: translateY(-1px) scale(1.04); }
+.apps-mode, .app-launch { border-radius: var(--radius-small); }
+.mi-desk .mi-album .sleeve { transition: transform 230ms var(--lens-ease); }
+.mi-desk .mi-album:hover .sleeve { transform: scale(1.045) rotate(-3deg); }
+.mi-desk .transport:hover { transform: scale(1.03); }
+.mi-timeline .desk-spectrum { color: var(--accent); min-height: 34px; margin: 0; }
+.mi-timeline .mi-seek { color: var(--echo, var(--accent)); }
+.mi-player .mi-timeline { margin-top: -1px; }
+.mi-player { border-spacing: 8px; }
+.media-seek, .mi-seek { transition: color 140ms ease-out; }
+.mi-seek:hover { color: #f4ffff; }
+.panel-card button, .chip, .wps-item, .row, .ov-win, .ov-item, .app-tile, .sbr-rail-pill, modelbutton {
+  transition: background-color 150ms var(--lens-ease), color 140ms ease-out,
+              transform 165ms var(--lens-ease), box-shadow 175ms var(--lens-ease);
+}
+.app-launch:hover, .wps-item:hover, .row:hover, .toggle:hover { background-color: var(--surface); }
+.panel-card button:active { transform: scale(0.975); }
+.panel-card .sbr-toggle, .panel-card .ii-toolbar, .panel-card .qt { border-radius: 14px; }
+.media-play, .transport.play {
+  box-shadow: inset 0 1px rgba(255,255,255,0.7), inset 0 -2px rgba(32,113,137,0.23), 0 3px 6px rgba(0,16,28,0.28);
+}
+popover.tray-menu > contents { background-color: rgba(13,23,39,0.94); border-radius: 14px; }
+popover.tray-menu:not(.resting) modelbutton:hover { background: var(--lit); box-shadow: inset 0 1px rgba(180,255,253,0.24); }
+.picker-keys { background-color: rgba(14,24,43,0.82); border-radius: 17px; box-shadow: var(--glass-line); }
+.picker-key { border-radius: 8px; background-color: rgba(198,236,255,0.12); }
+
+/* The compositor supplies the blur once under the player. Keep its moving
+   spectrum free of per-frame shadow filters, including with Cairo fallback. */
+.mi-desk .mi-date { text-shadow: 0 1px rgba(3,12,24,0.55); }
+.mi-desk.porcelain { background: linear-gradient(145deg, rgba(250,252,255,0.84), rgba(239,243,254,0.58)); }
+.mi-desk.porcelain .mi-date, .mi-desk.porcelain .rail-weather, .mi-desk.porcelain .rail-weather .icon { color: #202c4b; text-shadow: none; }
+.mi-desk.porcelain .mi-rule { background: rgba(27,37,76,0.3); }
+.mi-desk.porcelain .mi-zero-one { color: #b72d62; }
+.mi-desk.porcelain .mi-face { color: #34558d; }
+.mi-desk .vinyl, .studio .vinyl { color: var(--echo, var(--accent)); }
+.mi-desk .mi-player {
+  background-color: color-mix(in srgb, var(--bar-bg) 93%, transparent);
+  box-shadow: inset 0 1px rgba(235,244,255,0.10), inset 0 0 0 1px var(--line);
+  border-radius: 16px;
+}
+.studio .studio-card { background-color: var(--night, #101a2b); }
+.studio .studio-cover { background: none; border: none; border-radius: 0; box-shadow: none; }
+.mi-desk .turntable .track { font-size: 16px; }
+.mi-desk .mi-album { transition: transform 200ms var(--lens-ease); }
+.mi-desk .mi-album:hover { transform: translateY(-1px); }
+.mi-desk.porcelain .mi-player { background-color: rgba(21,28,55,0.92); }
+.control-modes .toggle.qt, .control-modes .toggle.qt.on {
+  background-color: transparent; box-shadow: none; color: var(--fg);
+}
+.control-modes .toggle.qt.on .qt-name { color: var(--accent); }
+.control-tools .toggle.qt.on .qt-caption { color: var(--accent); }
+
+.yamato-osd .osd-card {
+  padding: 11px 18px; margin: 6px 10px 12px; border-spacing: 13px; border-radius: 21px;
+  background-color: color-mix(in srgb, var(--night, #0f182a) 94%, transparent);
+}
+.yamato-osd .osd-glyph.icon { color: var(--accent); font-size: 24px; }
+.yamato-osd .osd-text { color: var(--fg); font: 590 14px "Noto Sans", sans-serif; }
+.yamato-osd .osd-meter { min-height: 7px; min-width: 220px; color: var(--accent); }
+.notif-center .notif-row { border-radius: 16px; padding: 10px 12px; margin: 1px 0; }
+.notif-center .notif-row:selected {
+  background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 21%, transparent);
+}
+.notif-center .notif-row.critical, .notif-card.critical {
+  box-shadow: inset 0 0 0 1px var(--urgent);
+}
+.notif-card { background-color: color-mix(in srgb, var(--night,#0d1423) 94%, transparent); padding: 12px 14px; }

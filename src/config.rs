@@ -2,7 +2,7 @@
 //! `reload()` re-reads the file and notifies subscribers so settings apply live
 //! without restarting the shell.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use gtk::glib;
 use serde::de::DeserializeOwned;
@@ -11,7 +11,13 @@ use crate::util::Subscribers;
 
 thread_local! {
     static TABLE: RefCell<Option<toml::Table>> = const { RefCell::new(None) };
+    static GEN: Cell<u64> = const { Cell::new(0) };
     static CHANGED: Subscribers<()> = Subscribers::default();
+}
+
+/// Monotonic counter incremented on every `reload()`, for zero-cost cache checks.
+pub fn generation() -> u64 {
+    GEN.with(Cell::get)
 }
 
 fn load() -> toml::Table {
@@ -29,6 +35,7 @@ fn load() -> toml::Table {
 pub fn reload() {
     let fresh = load();
     TABLE.with(|cell| *cell.borrow_mut() = Some(fresh));
+    GEN.with(|g| g.set(g.get().wrapping_add(1)));
     CHANGED.with(|subs| subs.emit(&()));
 }
 

@@ -56,11 +56,11 @@ impl Frame {
                 .css_classes(["overlay-title"])
                 .build(),
         );
-        let center = title_button("center_focus_strong", "Center");
+        let center = title_button("center_focus_strong", "По центру");
         center.set_visible(kind.center_button);
-        let click = title_button("mouse", "Clickable while pinned");
-        let pin = title_button("keep", "Pin");
-        let close = title_button("close", "Close");
+        let click = title_button("mouse", "Принимать нажатия после закрепления");
+        let pin = title_button("keep", "Закрепить");
+        let close = title_button("close", "Закрыть");
         for b in [&center, &click, &pin, &close] {
             title.append(b);
         }

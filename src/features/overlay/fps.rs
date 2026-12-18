@@ -9,8 +9,8 @@ use gtk::{glib, prelude::*};
 
 use crate::util;
 
-const PLACEHOLDER: &str = "Set FPS limit";
-const INVALID: &str = "Enter a valid number";
+const PLACEHOLDER: &str = "Лимит FPS";
+const INVALID: &str = "Введите целое число";
 /// How long the button shows the outcome.
 const FEEDBACK: Duration = Duration::from_secs(1);
 
@@ -24,7 +24,7 @@ pub fn build() -> gtk::Widget {
     let glyph = util::icon("save");
     let apply = gtk::Button::builder()
         .child(&glyph)
-        .tooltip_text("Apply")
+        .tooltip_text("Применить")
         .sensitive(false)
         .valign(gtk::Align::Center)
         .css_classes(["icon-button", "overlay-apply"])

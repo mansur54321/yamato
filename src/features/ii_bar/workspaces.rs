@@ -70,12 +70,24 @@ pub fn init(shell: &Shell) {
     });
 }
 
+#[derive(Clone, Default, PartialEq, Eq)]
+struct CellState {
+    n: u64,
+    occ: bool,
+    join_l: bool,
+    join_r: bool,
+    active: bool,
+    app: Option<String>,
+    held: bool,
+}
+
 struct Cellw {
     bg: gtk::Box,
     stack: gtk::Stack,
     number: gtk::Label,
     image: gtk::Image,
     small: gtk::Image,
+    last: RefCell<Option<CellState>>,
 }
 
 struct Module {
@@ -122,7 +134,7 @@ pub fn workspaces(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
             Some(gdk::Rectangle::new(at, at, ICON_SMALL, ICON_SMALL))
         });
         numbers.append(&cell);
-        cells.push(Cellw { bg, stack, number, image, small });
+        cells.push(Cellw { bg, stack, number, image, small, last: RefCell::new(None) });
     }
 
     let Some(output) = monitor.connector() else {
@@ -257,21 +269,48 @@ impl Module {
         for (i, cell) in self.cells.iter().enumerate() {
             let n = group + i as u64 + 1;
             let occ = occupied[i];
+            let join_l = occ && i > 0 && occupied[i - 1];
+            let join_r = occ && i + 1 < SHOWN && occupied[i + 1];
             let is_active = n == active;
+            let app = apps.get(&n).and_then(|a| a.as_deref());
+            let next = CellState {
+                n,
+                occ,
+                join_l,
+                join_r,
+                active: is_active,
+                app: app.map(str::to_owned),
+                held,
+            };
+            let prev = cell.last.borrow();
+            if prev.as_ref() == Some(&next) {
+                continue;
+            }
+            let num_changed = prev.as_ref().is_none_or(|p| p.n != n);
+            let app_changed = prev.as_ref().is_none_or(|p| p.app != next.app);
+            drop(prev);
+
             set_class(&cell.bg, "occupied", occ);
-            set_class(&cell.bg, "join-left", occ && i > 0 && occupied[i - 1]);
-            set_class(&cell.bg, "join-right", occ && i + 1 < SHOWN && occupied[i + 1]);
+            set_class(&cell.bg, "join-left", join_l);
+            set_class(&cell.bg, "join-right", join_r);
             set_class(&cell.stack, "occupied", occ);
             set_class(&cell.stack, "active", is_active);
-            cell.number.set_label(&util::kanji_number(n as u32));
-            let app = apps.get(&n).and_then(|a| a.as_deref());
-            if let Some(app) = app {
+            if num_changed {
+                cell.number.set_label(&util::kanji_number(n as u32));
+            }
+            if app_changed
+                && let Some(app) = app
+            {
                 let icon = app_icon(app);
                 cell.image.set_from_gicon(&icon);
                 cell.small.set_from_gicon(&icon);
             }
-            cell.stack.set_visible_child_name(if app.is_some() && !held { "icon" } else { "number" });
+            let child_name = if app.is_some() && !held { "icon" } else { "number" };
+            if cell.stack.visible_child_name().as_deref() != Some(child_name) {
+                cell.stack.set_visible_child_name(child_name);
+            }
             set_class(&cell.small, "shown", app.is_some() && held);
+            *cell.last.borrow_mut() = Some(next);
         }
 
         let target = (active - group - 1) as f64;
@@ -290,23 +329,38 @@ fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
 }
 
 thread_local! {
-    /// Desktop entry id stem (lowercased) → its icon, read on first use.
     static APPS: HashMap<String, gio::Icon> = gio::AppInfo::all()
         .into_iter()
         .filter_map(|a| {
-            let id = a.id()?.trim_end_matches(".desktop").to_lowercase();
-            Some((id, a.icon()?))
+            let id = a.id()?;
+            Some((id.strip_suffix(".desktop").unwrap_or(&id).to_lowercase(), a.icon()?))
         })
         .collect();
+    static ICON_CACHE: RefCell<HashMap<String, gio::Icon>> = RefCell::new(HashMap::new());
 }
 
-/// The icon of the app a window class belongs to, as the overview finds it.
-pub(super) fn app_icon(class: &str) -> gio::Icon {
-    let class = class.to_lowercase();
+/// Resolve the full Wayland app ID first. For sandboxed apps the desktop
+/// entry and the window class can differ by a reverse-domain prefix.
+pub(crate) fn app_icon(class: &str) -> gio::Icon {
+    if let Some(icon) = ICON_CACHE.with(|c| c.borrow().get(class).cloned()) {
+        return icon;
+    }
+    let lower = class.to_lowercase();
+    let leaf = lower.rsplit('.').next().unwrap_or(&lower);
     let found = APPS.with(|apps| {
-        apps.get(&class)
-            .or_else(|| apps.iter().find(|(id, _)| id.rsplit('.').next() == Some(class.as_str())).map(|(_, i)| i))
+        apps.get(&lower)
+            .or_else(|| apps.get(leaf))
+            .or_else(|| apps.get(&format!("{lower}-launcher")))
+            .or_else(|| apps.iter().find(|(id, _)| id.rsplit('.').next() == Some(lower.as_str())).map(|(_, i)| i))
             .cloned()
     });
-    found.unwrap_or_else(|| gio::ThemedIcon::from_names(&[class.as_str(), "application-x-executable"]).upcast())
+    let icon = found.unwrap_or_else(|| gio::ThemedIcon::from_names(&[lower.as_str(), leaf, "application-x-executable"]).upcast());
+    ICON_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(class.to_owned(), icon.clone());
+    });
+    icon
 }

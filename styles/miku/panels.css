@@ -1,0 +1,144 @@
+/* Floating surfaces keep their own silhouettes above the artwork. */
+.panel-card, .notif-card, .osd-card, popover.tray-menu > contents {
+  background: var(--card-bg);
+  backdrop-filter: none;
+  border: 1px solid #313c52;
+  box-shadow: 0 3px 6px var(--shadow);
+}
+.panel-title, .agenda-month, .deck-title { font-size: 20px; font-weight: 650; color: var(--fg); }
+.section-title { color: var(--accent); font-size: 12px; font-weight: 650; }
+.panel-card button, .row, .ov-item, .wps-item {
+  transition: background-color 120ms ease-out, color 115ms ease-out, transform 145ms ease-out;
+}
+.panel-card button:active { transform: scale(0.97); }
+.row.selected, .ov-item:selected, .set-chip:checked, .toggle.on, .session-action.selected,
+.net-dns-chip.active, .media-chip.active, .ii-tab.current, .chip.active {
+  background: var(--lit); color: var(--accent); box-shadow: inset 0 -2px var(--accent);
+}
+.icon-button:hover, .chip:hover, .row:hover, .session-action:hover, .ov-item:hover { background: var(--hover); }
+.panel-card.overview { padding: 13px; }
+.ov-root { margin: 0; border-spacing: 13px; }
+.ov-bar { padding: 5px 10px; }
+.ov-entry { min-height: 44px; font-size: 16px; }
+.ov-search-icon, .ov-verb, .ov-bar-button:hover { color: var(--accent); background: none; }
+.ov-search { min-width: 610px; background: rgba(4,9,20,0.57); border-radius: 16px; }
+.ov-results { margin: 6px; }
+.ov-item { padding: 9px 10px; }
+.apps-home { padding: 4px; }
+.apps-modes { padding-top: 12px; border-top: 1px solid var(--line); }
+.apps-mode, .ov-item, .ov-bar-button { border-radius: 10px; }
+.apps-mode { padding: 10px 5px; font-size: 13px; color: #c6d3e7; }
+.apps-mode .icon { color: var(--accent); font-size: 18px; }
+.apps-mode:hover { background-color: var(--hover); }
+.ov-card { padding: 3px; background: none; border: none; }
+.ov-ws, .ov-ws.tl, .ov-ws.tr, .ov-ws.bl, .ov-ws.br { background-color: var(--surface); border-radius: 10px; }
+.ov-ws:hover { background-color: var(--hover); }
+.ov-ws.selected { background-color: var(--lit); }
+.ov-indicator { border: 2px solid var(--accent); }
+.ov-num { color: #939ba9; font: 630 35px var(--font-display); font-feature-settings: "tnum"; padding-bottom: 12px; }
+.ov-voice { font: 590 13px var(--font-display); color: var(--accent); }
+.ov-voice.occupied { background: rgba(14,16,23,0.94); padding: 4px 9px; border-radius: 7px; }
+.ov-win-icon.floating { margin-bottom: 9px; padding: 4px; border-radius: 11px; background: rgba(20,24,33,0.86); }
+.ov-ws.selected .ov-num { color: var(--accent); }
+.ov-win { border-radius: 7px; }
+.ov-win:hover { border-color: var(--accent); }
+.rack-panel { min-width: 356px; border-spacing: 14px; }
+.rack-heading { border-spacing: 8px; }
+.deck-tray { border-spacing: 11px; padding: 4px 2px; }
+.deck-volume, .deck-choice { background-color: var(--surface); border-radius: 10px; }
+.deck-volume { padding: 8px 10px; }
+.deck-choice { padding: 11px 6px; }
+.deck-choice:hover { color: var(--accent); background-color: var(--lit); }
+.rack-choice { border-spacing: 6px; font-size: 12px; }
+.rack-choice .icon { font-size: 23px; }
+.rack-panel .transport.play { min-height: 34px; min-width: 34px; }
+.rack-panel .track { font-size: 14px; }
+.rack-panel .sleeve { min-width: 48px; min-height: 48px; }
+.media-play { background-color: var(--accent); color: var(--accent-fg); }
+.media-play:hover { background: #c4fff7; color: #05171c; }
+.media-title { font-weight: 680; font-size: 18px; }
+.media-art { border-radius: 11px; }
+.media-controls .icon { font-size: 23px; }
+.media-time { font-family: var(--font-mono); color: var(--fg-dim); }
+.media-chips { border-spacing: 7px; }
+.media-seek, .media-cava, .osd-glyph { color: var(--accent); }
+.agenda-body { border-spacing: 16px; }
+.agenda-date { font-weight: 600; }
+.agenda-past { opacity: 0.62; }
+.session-action, .sbr-toggle, .sbr-bottom, .sbr-notif-group, .qs-profile, .qt, .keys-tabs, .ii-toolbar {
+  background-color: var(--surface); border-radius: 10px;
+}
+.session-label { font-weight: 550; color: var(--fg); }
+.session-glyph { color: var(--accent); }
+.sbr-header { padding-bottom: 11px; border-bottom: 1px solid var(--line); }
+.sbr-uptime-text, .sys-sort, .osd-text { font-family: var(--font-mono); }
+.sbr-toggle.on, .sbr-header-button.on, .sbr-rail-item.on .sbr-rail-pill, .sbr-subtab.on,
+.sbr-notif-footer-button.on { background-color: var(--lit); color: var(--accent); }
+.sbr-subtab, .sbr-header-button, .sbr-notif-footer-button, .ii-tab, .sbr-rail-pill, .sbr-toggle-icon {
+  border-radius: var(--radius-small);
+}
+.notif-row { padding: 10px; margin: 0 5px 6px 0; background: var(--surface); }
+.notif-row:hover { background-color: var(--hover); }
+.notif-count, .badge { color: var(--accent-fg); background: var(--accent); border-radius: 5px; }
+.notif-card.critical { border-color: var(--urgent); }
+.notif-close:hover { color: var(--urgent); }
+.osd-card { padding: 13px 17px; border-radius: 12px; }
+.osd-card meter { min-height: 5px; }
+.sys-cpu { color: var(--accent); }
+.sys-mem { color: var(--urgent); }
+.sys-gpu { color: #9aadff; }
+.sys-procs { border-spacing: 11px 5px; }
+.panel-card.wallpaper { margin-top: 9px; }
+.wps-title { color: var(--fg); font-weight: 650; }
+.wps-side, .wps-toolbar { background-color: var(--surface); border-radius: 10px; }
+.wps-side { margin: 6px; }
+.wps-address, .wps-crumb { background: none; padding: 4px; }
+.wps-crumb { color: var(--fg-dim); }
+.wps-place, .wps-tool, .wps-crumb, .wps-address-entry { border-radius: 7px; }
+.wps-place:disabled { min-height: 1px; margin: 6px 9px; font-size: 0; padding: 0; background: var(--line); }
+.wps-crumb:hover, .wps-item:hover { background: var(--hover); }
+.wps-item { margin: 5px; padding: 7px; border-radius: 12px; }
+.wps-crumb.toggled, .wps-place.toggled, .wps-item.current { color: var(--accent); background-color: var(--lit); }
+.wps-item.active { box-shadow: inset 0 0 0 1px var(--accent); }
+.wps-thumb { border-radius: 7px; transition: transform 180ms cubic-bezier(.2,.85,.3,1); }
+.wps-item.current .wps-thumb { transform: scale(1.02); }
+.panel-card.media { padding: 5px; background-color: #101825; border-radius: 21px; }
+.studio .studio-card { background-color: #0f1627; }
+.studio .studio-backdrop { opacity: 0.31; }
+.studio .media-info { padding: 0; }
+.studio .media-controls .icon { font-family: "Material Symbols Rounded"; }
+.with-launcher .apps-home { padding: 4px 5px 0; border-radius: 0; background-color: transparent; }
+.with-launcher .panel-card.overview { background-color: var(--card-bg); }
+.with-launcher .apps-browser { min-width: 686px; }
+.with-launcher .apps-category.current { color: var(--accent); background: var(--lit); }
+.with-launcher .app-launch { padding: 8px; }
+.with-launcher .app-kind { color: #a6afbf; }
+.with-launcher .ov-entry { font-size: 18px; }
+
+/* The control surface has one row for links and one for switches. */
+.control-center {
+  min-width: 414px;
+  border-spacing: 15px;
+  font-family: var(--font);
+  --control-fill: rgba(214,225,242,0.064);
+  --control-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.control-center .icon { font-variation-settings: "FILL" 0, "wght" 460, "opsz" 20; }
+.control-heading { padding: 0; }
+.control-heading .icon-button, .control-level .icon-button { min-width: 30px; min-height: 30px; border-radius: 8px; }
+.control-tab { padding: 4px 8px 7px; font-weight: 590; font-size: 16px; }
+.control-tab:checked { font-weight: 670; }
+.control-main { border-spacing: 12px; }
+.control-links { padding: 9px 1px; border-radius: 11px; }
+.control-center .control-links .control-link { padding: 3px 11px; border-radius: 0; }
+.control-links .control-link .icon { font-size: 20px; color: var(--fg); }
+.control-link, .control-focus, .control-tool { font-size: 14px; border-radius: 11px; }
+.control-link { padding: 11px 12px; }
+.control-state { font-size: 12px; font-weight: 480; }
+.control-center .control-modes .qt .qt-glyph { border-radius: 11px; min-width: 46px; min-height: 38px; }
+.control-center .control-modes .qt.on .qt-glyph { box-shadow: none; }
+.control-player { padding: 13px 14px; background: var(--control-fill); border-radius: 12px; }
+.control-center .control-focus .icon-button { border-radius: 8px; }
+.control-levels { padding: 0; }
+.control-value { font-size: 13px; }
+.control-center .deck-tray { padding: 2px 3px; border-spacing: 6px; }

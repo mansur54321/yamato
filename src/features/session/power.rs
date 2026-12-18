@@ -23,7 +23,7 @@ const CONFIRM_WITHIN: Duration = Duration::from_secs(3);
 /// the wait, so neither a double click nor a longer burst of clicks can confirm
 /// before the label changed. Key auto-repeat is swallowed before it gets here.
 const CONFIRM_AFTER: Duration = Duration::from_millis(300);
-const CONFIRM_LABEL: &str = "Again";
+const CONFIRM_LABEL: &str = "Ещё раз";
 /// ii's grid: four buttons per row.
 const COLUMNS: usize = 4;
 
@@ -66,8 +66,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-lock",
         icon: "lock",
         glyph: "鎖",
-        title: "Lock",
-        label: "Lock",
+        title: "Заблокировать экран",
+        label: "Блокировка",
         // Only hypridle turns the Lock signal into yamato-lock; when it is down,
         // the locker is started directly.
         command: Command::Sh(
@@ -79,8 +79,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-suspend",
         icon: "dark_mode",
         glyph: "眠",
-        title: "Sleep",
-        label: "Sleep",
+        title: "Перевести в сон",
+        label: "Сон",
         command: Command::Argv(&["systemctl", "suspend"]),
         confirm: true,
     },
@@ -88,8 +88,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-logout",
         icon: "logout",
         glyph: "退",
-        title: "Logout",
-        label: "Log out",
+        title: "Завершить сеанс",
+        label: "Выйти",
         command: Command::NiriQuit,
         confirm: true,
     },
@@ -97,8 +97,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-taskmanager",
         icon: "browse_activity",
         glyph: "管",
-        title: "Task Manager",
-        label: "Task manager",
+        title: "Открыть системный монитор",
+        label: "Процессы",
         // ii's apps.taskManager (plasma-systemmonitor) is not installed here.
         command: Command::Sh("missioncenter"),
         confirm: false,
@@ -107,8 +107,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-hibernate",
         icon: "downloading",
         glyph: "冬",
-        title: "Hibernate",
-        label: "Hibernate",
+        title: "Перейти в гибернацию",
+        label: "Гибернация",
         command: Command::Argv(&["systemctl", "hibernate"]),
         confirm: true,
     },
@@ -116,8 +116,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-poweroff",
         icon: "power_settings_new",
         glyph: "終",
-        title: "Shutdown",
-        label: "Shut down",
+        title: "Выключить компьютер",
+        label: "Выключить",
         command: Command::Argv(&["systemctl", "poweroff"]),
         confirm: true,
     },
@@ -125,8 +125,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-reboot",
         icon: "restart_alt",
         glyph: "再",
-        title: "Reboot",
-        label: "Reboot",
+        title: "Перезагрузить компьютер",
+        label: "Перезапуск",
         command: Command::Argv(&["systemctl", "reboot"]),
         confirm: true,
     },
@@ -134,8 +134,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-firmware",
         icon: "settings_applications",
         glyph: "基",
-        title: "Reboot to firmware settings",
-        label: "To UEFI",
+        title: "Перезагрузить в настройки UEFI",
+        label: "В UEFI",
         command: Command::Argv(&["systemctl", "reboot", "--firmware-setup"]),
         confirm: true,
     },
@@ -177,10 +177,10 @@ struct Menu {
     content: gtk::Box,
     title: gtk::Label,
     hint: gtk::Label,
+    cover: gtk::Overlay,
+    remaining: crate::widgets::Meter,
     description: gtk::Label,
     buttons: Vec<gtk::Button>,
-    icons: Vec<gtk::Label>,
-    glyphs: Vec<gtk::Label>,
     labels: Vec<gtk::Label>,
     armed: RefCell<Option<Armed>>,
     /// False from the start of the closing animation, while the buttons still take
@@ -188,6 +188,49 @@ struct Menu {
     open: Cell<bool>,
     /// ii's full-screen look, chosen when the menu opens.
     ii: Cell<bool>,
+}
+
+pub(super) fn mnemonic(key: gdk::Key) -> Option<usize> {
+    use gdk::Key;
+    match key {
+        Key::l | Key::L => Some(0),
+        Key::s | Key::S => Some(1),
+        Key::e | Key::E => Some(2),
+        Key::t | Key::T => Some(3),
+        Key::h | Key::H => Some(4),
+        Key::p | Key::P => Some(5),
+        Key::r | Key::R => Some(6),
+        Key::u | Key::U => Some(7),
+        _ => None,
+    }
+}
+
+fn banner(shell: &Shell) -> gtk::Overlay {
+    let cover = gtk::Overlay::builder().overflow(gtk::Overflow::Hidden).css_classes(["session-cover"]).build();
+    cover.add_overlay(&crate::features::wallpaper::cover(shell));
+    let shade = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6)
+        .css_classes(["session-shade"]).build();
+    let clock = gtk::Label::builder().xalign(0.).vexpand(true).valign(gtk::Align::End)
+        .css_classes(["session-time"]).build();
+    let day = gtk::Label::builder().xalign(0.).css_classes(["session-day"]).build();
+    shade.append(&clock);
+    shade.append(&day);
+    cover.add_overlay(&shade);
+    let weak = cover.downgrade();
+    let update = move |now: &chrono::DateTime<chrono::Local>| {
+        let Some(cover) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if cover.is_mapped() {
+            let date = now.date_naive();
+            use crate::features::agenda::dates;
+            clock.set_label(&dates::clock(*now));
+            day.set_label(&format!("{}, {}", dates::weekday(date), dates::long_date(date)));
+        }
+        glib::ControlFlow::Continue
+    };
+    let initial = update.clone();
+    cover.connect_map(move |_| { initial(&chrono::Local::now()); });
+    if let Some(ticker) = shell.get::<crate::features::agenda::Ticker>() { ticker.connect(update); }
+    cover
 }
 
 pub fn panel(shell: &Shell) -> Panel {
@@ -198,14 +241,10 @@ pub fn panel(shell: &Shell) -> Panel {
         .halign(gtk::Align::Center)
         .css_classes(["session-actions"])
         .build();
-    let (mut buttons, mut icons, mut glyphs, mut labels) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut buttons, mut labels) = (Vec::new(), Vec::new());
     for (i, choice) in CHOICES.iter().enumerate() {
         let icon = util::icon(choice.icon);
         icon.add_css_class("session-icon");
-        let glyph = gtk::Label::builder()
-            .label(choice.glyph)
-            .css_classes(["display", "session-glyph"])
-            .build();
         let label =
             gtk::Label::builder().label(choice.label).css_classes(["session-label"]).build();
         let column = gtk::Box::builder()
@@ -214,7 +253,6 @@ pub fn panel(shell: &Shell) -> Panel {
             .css_classes(["session-column"])
             .build();
         column.append(&icon);
-        column.append(&glyph);
         column.append(&label);
         let button = gtk::Button::builder()
             .child(&column)
@@ -223,13 +261,12 @@ pub fn panel(shell: &Shell) -> Panel {
             .build();
         grid.attach(&button, (i % COLUMNS) as i32, (i / COLUMNS) as i32, 1, 1);
         buttons.push(button);
-        icons.push(icon);
-        glyphs.push(glyph);
+        util::set_pointer(&buttons[i]);
         labels.push(label);
     }
     let title = gtk::Label::builder().css_classes(["section-title"]).build();
     let hint = gtk::Label::builder()
-        .label("Arrow keys to navigate, Enter to select\nEsc or click anywhere to cancel")
+        .label("Стрелки для выбора  ·  Enter для запуска  ·  Esc для отмены")
         .justify(gtk::Justification::Center)
         .css_classes(["session-hint"])
         .build();
@@ -248,7 +285,13 @@ pub fn panel(shell: &Shell) -> Panel {
     heading.append(&title);
     heading.append(&hint);
     column.append(&heading);
+    let cover = banner(shell);
+    column.append(&cover);
     column.append(&grid);
+    let remaining = crate::widgets::Meter::new();
+    remaining.add_css_class("session-timeout");
+    remaining.set_opacity(0.);
+    column.append(&remaining);
     column.append(&description);
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -265,10 +308,10 @@ pub fn panel(shell: &Shell) -> Panel {
         content: content.clone(),
         title,
         hint,
+        cover,
+        remaining,
         description,
         buttons,
-        icons,
-        glyphs,
         labels,
         armed: RefCell::new(None),
         open: Cell::new(false),
@@ -285,6 +328,8 @@ pub fn panel(shell: &Shell) -> Panel {
     let weak = Rc::downgrade(&menu);
     panel.window().connect_focus_widget_notify(move |_| {
         if let Some(menu) = weak.upgrade() {
+            let moved = menu.armed.borrow().as_ref().is_some_and(|a| !menu.buttons[a.index].is_focus());
+            if moved { menu.disarm(); }
             menu.describe();
         }
     });
@@ -293,24 +338,12 @@ pub fn panel(shell: &Shell) -> Panel {
     let m = menu.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
         use gdk::Key;
-        if !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK) {
-            // Single-key mnemonics (respecting the same two-press confirmation guard).
-            let mnemonic = match key {
-                Key::l | Key::L => Some(0), // Lock
-                Key::s | Key::S => Some(1), // Sleep
-                Key::e | Key::E => Some(2), // Logout
-                Key::t | Key::T => Some(3), // Task Manager
-                Key::h | Key::H => Some(4), // Hibernate
-                Key::p | Key::P => Some(5), // Shutdown
-                Key::r | Key::R => Some(6), // Reboot
-                Key::u | Key::U => Some(7), // UEFI
-                _ => None,
-            };
-            if let Some(idx) = mnemonic {
-                m.buttons[idx].grab_focus();
-                m.press(idx);
-                return glib::Propagation::Stop;
-            }
+        if !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK)
+            && let Some(idx) = mnemonic(key)
+        {
+            m.buttons[idx].grab_focus();
+            m.press(idx);
+            return glib::Propagation::Stop;
         }
         let focused = m.buttons.iter().position(|b| b.is_focus());
         match (key, focused) {
@@ -377,8 +410,6 @@ fn neighbour(i: usize, key: gdk::Key) -> Option<usize> {
 }
 
 impl Menu {
-    /// ii: full screen, icons, English titles and the name of the focused button
-    /// under the grid. Elsewhere: a centred card of kanji with a label on each.
     fn set_look(&self, ii: bool) {
         self.ii.set(ii);
         for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
@@ -390,16 +421,15 @@ impl Menu {
         self.window.set_exclusive_zone(if ii { -1 } else { 0 });
         self.content.set_vexpand(ii);
         self.content.set_hexpand(ii);
-        for i in 0..CHOICES.len() {
-            self.icons[i].set_visible(ii);
-            self.glyphs[i].set_visible(!ii);
-            self.labels[i].set_visible(!ii);
-        }
-        self.title.set_label(if ii { "Session" } else { "終了 · SESSION" });
+        for label in &self.labels { label.set_visible(!ii); }
+        self.cover.set_visible(!ii);
+        crate::features::power::set_class(&self.content, "session-compact", !ii);
+        self.title.set_label("Сеанс");
+        if let Some(heading) = self.title.parent() { heading.set_visible(ii); }
         self.title.set_xalign(if ii { 0.5 } else { 0.0 });
         self.title.set_css_classes(if ii { &["session-title"] } else { &["section-title"] });
         self.hint.set_visible(ii);
-        self.description.set_visible(ii);
+        self.description.set_visible(true);
     }
 
     /// The focused button's title, or the confirmation it waits for.
@@ -407,7 +437,7 @@ impl Menu {
         let Some(i) = self.buttons.iter().position(|b| b.is_focus()) else { return };
         let armed = self.armed.borrow().as_ref().is_some_and(|a| a.index == i);
         let title = CHOICES[i].title;
-        self.description.set_label(&if armed { format!("{title}: press again to confirm") } else { title.to_owned() });
+        self.description.set_label(&if armed { format!("{title} · нажми ещё раз для подтверждения") } else { title.to_owned() });
         if armed {
             self.description.add_css_class("armed");
         } else {
@@ -439,6 +469,19 @@ impl Menu {
     fn arm(self: &Rc<Self>, i: usize) {
         self.buttons[i].add_css_class("armed");
         self.labels[i].set_label(CONFIRM_LABEL);
+        self.remaining.set_opacity(1.);
+        self.remaining.set_fraction(1.);
+        let start = Instant::now();
+        let weak = Rc::downgrade(self);
+        self.remaining.add_tick_callback(move |meter, _| {
+            let Some(menu) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if menu.armed.borrow().as_ref().is_none_or(|a| a.index != i) {
+                return glib::ControlFlow::Break;
+            }
+            let elapsed = start.elapsed().as_secs_f64() / CONFIRM_WITHIN.as_secs_f64();
+            meter.set_fraction((1. - elapsed).max(0.));
+            if elapsed < 1. { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+        });
         let weak = Rc::downgrade(self);
         let timeout = glib::timeout_add_local_once(CONFIRM_WITHIN, move || {
             let Some(menu) = weak.upgrade() else { return };
@@ -461,6 +504,7 @@ impl Menu {
     }
 
     fn reset(&self, i: usize) {
+        self.remaining.set_opacity(0.);
         self.buttons[i].remove_css_class("armed");
         self.labels[i].set_label(CHOICES[i].label);
         self.describe();

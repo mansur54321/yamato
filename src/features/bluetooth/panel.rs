@@ -71,6 +71,13 @@ pub fn build(shell: &Shell) -> Panel {
             }
         }
     });
+    let hidden = view.clone();
+    panel.connect_hidden(move || {
+        clear(&hidden.known);
+        clear(&hidden.nearby);
+        hidden.shown.replace(None);
+        util::trim_heap();
+    });
     if let Some(bt) = &view.bt {
         let weak = Rc::downgrade(&view);
         bt.subscribe(move |_| {
@@ -99,7 +106,7 @@ pub fn build(shell: &Shell) -> Panel {
             let weak = Rc::downgrade(&view);
             bt.set_powered(on, move |r| {
                 if let (Some(view), Err(e)) = (weak.upgrade(), r) {
-                    view.show_note(&format!("Power: {e}"));
+                    view.show_note(&format!("Питание · {e}"));
                     if view.open.get() {
                         view.render();
                     }
@@ -113,7 +120,9 @@ pub fn build(shell: &Shell) -> Panel {
 
 impl View {
     fn new(bt: Option<Rc<Bluetooth>>) -> Self {
-        let glyph = label("bluetooth", &["icon", "bt-head-glyph"]);
+        let glyph = crate::util::icon("bluetooth");
+        glyph.add_css_class("bt-head-glyph");
+        glyph.set_valign(gtk::Align::Center);
         let title = label("Bluetooth", &["panel-title"]);
         let subtitle = label("", &["dim"]);
         let names = gtk::Box::builder()
@@ -124,7 +133,7 @@ impl View {
         names.append(&title);
         names.append(&subtitle);
         let power = gtk::Switch::builder().valign(gtk::Align::Center).build();
-        power.set_tooltip_text(Some("Adapter power"));
+        power.set_tooltip_text(Some("Питание адаптера"));
         let head = gtk::Box::builder().css_classes(["bt-head"]).build();
         head.append(&glyph);
         head.append(&names);
@@ -134,8 +143,8 @@ impl View {
         prompt_title.set_wrap(true);
         let prompt_code = label("", &["bt-prompt-code", "mono", "accent"]);
         let prompt_entry = gtk::Entry::builder().css_classes(["net-dns-entry", "bt-prompt-entry", "mono"]).visible(false).build();
-        let confirm = gtk::Button::builder().label("Confirm").css_classes(["chip", "bt-confirm"]).build();
-        let reject = gtk::Button::builder().label("Reject").css_classes(["chip", "bt-reject"]).build();
+        let confirm = gtk::Button::builder().label("Подтвердить").css_classes(["chip", "bt-confirm"]).build();
+        let reject = gtk::Button::builder().label("Отклонить").css_classes(["chip", "bt-reject"]).build();
         util::set_pointer(&confirm);
         util::set_pointer(&reject);
         if let Some(bt_c) = bt.clone() {
@@ -181,7 +190,7 @@ impl View {
         prompt_box.append(&prompt_actions);
 
         let known = list();
-        let known_section = section(&label("機器 · DEVICES", &["section-title"]), &scrolled(&known));
+        let known_section = section(&label("Мои устройства", &["section-title"]), &scrolled(&known));
         let nearby = list();
         let nearby_title = label("", &["section-title"]);
         let nearby_section = section(&nearby_title, &scrolled(&nearby));
@@ -237,7 +246,7 @@ impl View {
             .iter()
             .find(|d| d.path == p.device_path)
             .map(|d| d.name.as_str())
-            .unwrap_or("Bluetooth device");
+            .unwrap_or("Устройство Bluetooth");
         self.prompt_title.set_label(&format!("{dev}: {}", p.message));
         match &p.code {
             Some(c) => {
@@ -304,13 +313,16 @@ impl View {
         self.known_section.set_visible(state.powered && !known.is_empty());
         self.nearby_section.set_visible(state.powered);
         self.nearby_title.set_label(if state.discovering {
-            "周辺 · NEARBY · searching…"
+            "Поиск поблизости…"
         } else {
-            "周辺 · NEARBY"
+            "Поблизости"
         });
         if state.powered && nearby.is_empty() {
-            let hint = if state.discovering { "Looking for devices…" } else { "Nothing found" };
-            self.nearby.append(&label(hint, &["dim", "bt-empty"]));
+            if state.discovering {
+                self.nearby.append(&crate::util::spinner());
+            } else {
+                self.nearby.append(&label("Нет устройств поблизости", &["dim", "bt-empty"]));
+            }
         }
     }
 
@@ -348,7 +360,11 @@ impl View {
         text.append(&name);
         text.append(&detail);
         let inner = gtk::Box::builder().css_classes(["bt-device"]).build();
-        inner.append(&label(device_glyph(&device.icon), &["icon", "bt-device-glyph"]));
+        if busy {
+            inner.append(&crate::util::spinner());
+        } else {
+            inner.append(&label(device_glyph(&device.icon), &["icon", "bt-device-glyph"]));
+        }
         inner.append(&text);
 
         let main = gtk::Button::builder()
@@ -359,11 +375,11 @@ impl View {
             .sensitive(!busy)
             .build();
         main.set_tooltip_text(Some(if device.connected {
-            "Disconnect"
+            "Отключить"
         } else if device.paired {
-            "Connect"
+            "Подключить"
         } else {
-            "Pair and connect"
+            "Создать пару и подключить"
         }));
         if device.connected {
             main.add_css_class("on");
@@ -385,18 +401,18 @@ impl View {
                 .focus_on_click(false)
                 .valign(gtk::Align::Center)
                 .sensitive(!busy)
-                .tooltip_text(if armed { "Click again to forget" } else { "Forget" })
+                .tooltip_text(if armed { "Нажми ещё раз, чтобы забыть" } else { "Забыть" })
                 .build();
             let (weak, d) = (Rc::downgrade(self), device.clone());
             forget.connect_clicked(move |_| {
                 let Some(view) = weak.upgrade() else { return };
                 if view.armed_forget.borrow().as_deref() == Some(d.path.as_str()) {
                     view.armed_forget.replace(None);
-                    view.run(&d, |bt, d, done| bt.forget(d, done), "Forget");
+                    view.run(&d, |bt, d, done| bt.forget(d, done), "Забыть");
                 } else {
                     let path = d.path.clone();
                     view.armed_forget.replace(Some(path.clone()));
-                    view.show_note(&format!("Click trash again to forget {}", d.name));
+                    view.show_note(&format!("Нажми на корзину ещё раз, чтобы забыть {}", d.name));
                     view.render();
                     let w = Rc::downgrade(&view);
                     glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
@@ -419,11 +435,11 @@ impl View {
 
     fn act(self: &Rc<Self>, device: &Device) {
         if device.connected {
-            self.run(device, |bt, d, done| bt.disconnect(d, done), "Disconnect");
+            self.run(device, |bt, d, done| bt.disconnect(d, done), "Отключить");
         } else if device.paired {
-            self.run(device, |bt, d, done| bt.connect(d, done), "Connect");
+            self.run(device, |bt, d, done| bt.connect(d, done), "Подключить");
         } else {
-            self.run(device, |bt, d, done| bt.pair(d, done), "Pair");
+            self.run(device, |bt, d, done| bt.pair(d, done), "Создать пару");
         }
     }
 
@@ -465,24 +481,24 @@ impl View {
 
 fn subtitle(state: &State) -> String {
     if !state.available {
-        return "No adapter".into();
+        return "Адаптер не найден".into();
     }
     if !state.powered {
-        return "Off".into();
+        return "Выключен".into();
     }
     let connected: Vec<_> = state.devices.iter().filter(|d| d.connected).map(|d| d.name.as_str()).collect();
     match connected.as_slice() {
-        [] => "On · nothing connected".into(),
-        [one] => format!("Connected to {one}"),
-        many => format!("{} devices connected", many.len()),
+        [] => "Включён · нет подключений".into(),
+        [one] => format!("Подключено · {one}"),
+        many => format!("Подключено устройств · {}", many.len()),
     }
 }
 
 fn detail(device: &Device, busy: bool) -> String {
     if busy {
-        return if device.connected { "Disconnecting…" } else if device.paired { "Connecting…" } else { "Pairing…" }.into();
+        return if device.connected { "Отключение…" } else if device.paired { "Подключение…" } else { "Сопряжение…" }.into();
     }
-    let mut parts = vec![if device.connected { "Connected" } else if device.paired { "Paired" } else { "Not paired" }.to_owned()];
+    let mut parts = vec![if device.connected { "Подключено" } else if device.paired { "Пара создана" } else { "Нет пары" }.to_owned()];
     if let Some(b) = device.battery {
         parts.push(format!("{b}%"));
     }
@@ -516,7 +532,7 @@ fn section(title: &gtk::Label, body: &impl IsA<gtk::Widget>) -> gtk::Box {
 }
 
 fn label(text: &str, classes: &[&str]) -> gtk::Label {
-    gtk::Label::builder().label(text).xalign(0.0).css_classes(classes).build()
+    gtk::Label::builder().label(text).xalign(if classes.contains(&"icon") { 0.5 } else { 0. }).css_classes(classes).build()
 }
 
 fn clear(list: &gtk::Box) {

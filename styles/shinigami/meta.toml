@@ -1,13 +1,7 @@
-# 死神 Shinigami: the Death Note. Black, the white of its pages and the red of an
-# apple. The wallpaper is alive (features/scene): shots of the anime's first
-# opening follow one another, some written in characters as they play, and an
-# apple of characters leads from each to the next: the shot goes dark through a
-# burst of glitch, the apple alone is tossed across the dark, and the next shot
-# comes out of it around the apple under a cross of light. Black feathers drift
-# down. The clip is cut by clips/make.sh and is not in the repository.
+# 死神 Shinigami · use the bundled scene or choose a print in the picker.
 title = "死神 Shinigami"
 emblem = "死"
-wallpaper = "wallpaper.jpg"
+wallpaper = "walls/Яблоко - nkjxmq.jpg"
 transition = "fade"
 transition_duration = 1.0
 radius = 4.0

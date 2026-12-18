@@ -1,10 +1,11 @@
-# 魔 DMC: strict black, blood red and bone. Hard corners, thin crimson rules,
-# condensed capitals. Original artwork only; no wallpaper, so whatever sets it
-# (live-wallpaper on the laptop) keeps doing so. Layout files are ii's, linked.
+# DMC · graphite, crimson and bone.
 title = "DMC"
 emblem = "魔"
+wallpaper = "walls/Крылья - mdzmg9.jpg"
 radius = 0.0
 bar_radius = 0.0
 
 [motion]
-enabled = false
+enabled = true
+quick = { stiffness = 1950.0, damping = 1.0 }
+panel = { stiffness = 1230.0, damping = 1.0 }

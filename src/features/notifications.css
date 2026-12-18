@@ -122,28 +122,6 @@ window {
   border-spacing: 10px;
 }
 
-.notif-toggles {
-  border-spacing: 6px;
-}
-
-.notif-toggle-box {
-  border-spacing: 2px;
-}
-
-.notif-toggle-glyph {
-  font-size: 1.3em;
-}
-
-.notif-toggle-text {
-  font-size: 0.85em;
-}
-
-/* Devil Trigger burns in the rank red. */
-.toggle.notif-toggle-dt.on {
-  color: var(--rank-red);
-  box-shadow: inset 0 -2px var(--rank-red);
-}
-
 .notif-center-head {
   border-spacing: 8px;
 }
@@ -178,3 +156,25 @@ window {
 .notif-dnd {
   color: var(--accent);
 }
+
+.notif-center .panel-title { font: 670 20px "Noto Sans", sans-serif; }
+.notif-center .notif-total { color: var(--fg-dim); font: 570 14px var(--font-mono); }
+.notif-center-head .icon-button { min-width: 30px; min-height: 30px; border-radius: 9px; }
+.notif-center-head .notif-quiet { padding: 0 9px; font-size: 13px; color: var(--fg-dim); }
+.notif-center-head .notif-quiet .icon { font-size: 17px; }
+.notif-center-head .notif-quiet.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.notif-center-head .notif-quiet:hover { background: var(--hover); }
+.notif-center-head .notif-total { font-size: 13px; font-feature-settings: "tnum"; color: var(--fg-dim); }
+.notif-icon-slot .notif-glyph.icon { font-size: 22px; }
+.notif-empty .notif-rest { color: var(--accent); font-size: 39px; margin-bottom: 6px; }
+.notif-header .notif-close .icon { font-size: 15px; }
+.notif-header .notif-close { border-radius: 12px; padding: 1px; }
+.notif-header .notif-app { font-size: 12px; font-weight: 620; }
+.notif-body { font-family: "Noto Sans", sans-serif; font-size: 13.5px; }
+.notif-summary { font-family: "Noto Sans", sans-serif; font-size: 15px; font-weight: 650; }
+.notif-time { font-family: "Noto Sans", sans-serif; font-size: 11.5px; }
+.notif-card .notif-icon-slot, .notif-entry .notif-icon-slot { margin-top: 4px; }
+.notif-entry .notif-main { border-spacing: 14px; }
+.notif-entry .notif-text { border-spacing: 4px; }
+.notif-card.critical .notif-app, .notif-row.critical .notif-app { color: var(--urgent); }
+.yamato-osd .osd-glyph.icon { font-family: var(--font-icon); }

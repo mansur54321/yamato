@@ -1,49 +1,51 @@
-//! English date labels and month-grid arithmetic.
+//! Date labels and month-grid arithmetic.
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 
+pub(in crate::features) const WEEK: [&str; 7] =
+    ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
+pub(in crate::features) const MONTH: [&str; 12] = [
+    "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря",
+];
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-    "November", "December",
+    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
 ];
 const MONTHS_SHORT: [&str; 12] =
-    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const WEEKDAYS_SHORT: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
+    ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+pub(super) const WEEKDAYS_SHORT: [&str; 7] = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 fn month_index(day: NaiveDate) -> usize {
     day.month0() as usize
 }
 
-/// "October 2026"
+/// "Октябрь 2026"
 pub fn month_title(day: NaiveDate) -> String {
     format!("{} {}", MONTHS[month_index(day)], day.year())
 }
 
-/// "October 22"
+/// "22 октября"
 pub fn long_date(day: NaiveDate) -> String {
-    format!("{} {}", MONTHS[month_index(day)], day.day())
+    format!("{} {}", day.day(), MONTH[month_index(day)])
 }
 
-/// "Oct 22"
+/// "22 окт"
 pub fn short_date(day: NaiveDate) -> String {
-    format!("{} {}", MONTHS_SHORT[month_index(day)], day.day())
+    format!("{} {}", day.day(), MONTHS_SHORT[month_index(day)])
 }
 
 pub fn weekday(day: NaiveDate) -> &'static str {
-    WEEKDAYS[day.weekday().num_days_from_monday() as usize]
+    WEEK[day.weekday().num_days_from_monday() as usize]
 }
 
 pub fn weekday_short(day: NaiveDate) -> &'static str {
     WEEKDAYS_SHORT[day.weekday().num_days_from_monday() as usize]
 }
 
-/// "Today", "Tomorrow" or "Fri, Oct 24".
+/// "Сегодня", "Завтра" or "Пт, 24 окт".
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     if day == today {
-        "Today".into()
+        "Сегодня".into()
     } else if Some(day) == today.succ_opt() {
-        "Tomorrow".into()
+        "Завтра".into()
     } else {
         format!("{}, {}", weekday_short(day), short_date(day))
     }
@@ -51,7 +53,7 @@ pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
 
 /// Due label of an overdue task.
 pub fn overdue_label(day: NaiveDate, today: NaiveDate) -> String {
-    if Some(day) == today.pred_opt() { "yesterday".into() } else { short_date(day) }
+    if Some(day) == today.pred_opt() { "вчера".into() } else { short_date(day) }
 }
 
 pub fn first_of_month(day: NaiveDate) -> NaiveDate {
@@ -110,14 +112,14 @@ pub fn clock(at: DateTime<Local>) -> String {
     format!("{:02}:{:02}", at.hour(), at.minute())
 }
 
-/// "now", "in 25 min" or "at 15:30", and whether it is less than 10 minutes away.
+/// "сейчас", "через 25 мин" or "в 15:30", and whether it is less than 10 minutes away.
 pub fn until_label(now: DateTime<Local>, at: DateTime<Local>) -> (String, bool) {
     let seconds = (at - now).num_seconds().max(0);
     let minutes = (seconds + 59) / 60;
     let label = match minutes {
-        0 => "now".to_owned(),
-        1..60 => format!("in {minutes} min"),
-        _ => format!("at {}", clock(at)),
+        0 => "сейчас".to_owned(),
+        1..60 => format!("через {minutes} мин"),
+        _ => format!("в {}", clock(at)),
     };
     (label, minutes < 10)
 }
@@ -138,17 +140,17 @@ mod tests {
     #[test]
     fn labels() {
         let today = d(2026, 10, 22);
-        assert_eq!(day_label(today, today), "Today");
-        assert_eq!(day_label(d(2026, 10, 23), today), "Tomorrow");
-        assert_eq!(day_label(d(2026, 10, 24), today), "Sat, Oct 24");
-        assert_eq!(day_label(d(2026, 10, 21), today), "Wed, Oct 21");
-        assert_eq!(day_label(d(2027, 1, 1), d(2026, 12, 31)), "Tomorrow");
-        assert_eq!(long_date(today), "October 22");
-        assert_eq!(month_title(d(2026, 5, 9)), "May 2026");
-        assert_eq!(short_date(d(2026, 5, 9)), "May 9");
-        assert_eq!(weekday(today), "Thursday");
-        assert_eq!(overdue_label(d(2026, 10, 21), today), "yesterday");
-        assert_eq!(overdue_label(d(2026, 10, 2), today), "Oct 2");
+        assert_eq!(day_label(today, today), "Сегодня");
+        assert_eq!(day_label(d(2026, 10, 23), today), "Завтра");
+        assert_eq!(day_label(d(2026, 10, 24), today), "Сб, 24 окт");
+        assert_eq!(day_label(d(2026, 10, 21), today), "Ср, 21 окт");
+        assert_eq!(day_label(d(2027, 1, 1), d(2026, 12, 31)), "Завтра");
+        assert_eq!(long_date(today), "22 октября");
+        assert_eq!(month_title(d(2026, 5, 9)), "Май 2026");
+        assert_eq!(short_date(d(2026, 5, 9)), "9 мая");
+        assert_eq!(weekday(today), "Четверг");
+        assert_eq!(overdue_label(d(2026, 10, 21), today), "вчера");
+        assert_eq!(overdue_label(d(2026, 10, 2), today), "2 окт");
     }
 
     #[test]
@@ -179,12 +181,12 @@ mod tests {
     fn relative_times() {
         let now = Local.with_ymd_and_hms(2026, 10, 22, 14, 5, 0).unwrap();
         let at = |h, m, s| Local.with_ymd_and_hms(2026, 10, 22, h, m, s).unwrap();
-        assert_eq!(until_label(now, at(14, 30, 0)), ("in 25 min".into(), false));
-        assert_eq!(until_label(now, at(14, 14, 0)), ("in 9 min".into(), true));
-        assert_eq!(until_label(now, at(14, 5, 0)), ("now".into(), true));
-        assert_eq!(until_label(now, at(14, 4, 30)), ("now".into(), true));
-        assert_eq!(until_label(now, at(15, 5, 0)), ("at 15:05".into(), false));
-        assert_eq!(until_label(now, at(15, 4, 30)), ("at 15:04".into(), false));
+        assert_eq!(until_label(now, at(14, 30, 0)), ("через 25 мин".into(), false));
+        assert_eq!(until_label(now, at(14, 14, 0)), ("через 9 мин".into(), true));
+        assert_eq!(until_label(now, at(14, 5, 0)), ("сейчас".into(), true));
+        assert_eq!(until_label(now, at(14, 4, 30)), ("сейчас".into(), true));
+        assert_eq!(until_label(now, at(15, 5, 0)), ("в 15:05".into(), false));
+        assert_eq!(until_label(now, at(15, 4, 30)), ("в 15:04".into(), false));
     }
 
     #[test]

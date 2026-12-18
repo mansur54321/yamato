@@ -60,7 +60,7 @@ thread_local! {
 }
 
 /// Fetches the item's menu and pops it up under `anchor`.
-pub fn open(item: &Item, menu_path: &str, anchor: &gtk::Widget) {
+pub fn open(item: &Rc<Item>, menu_path: &str, anchor: &gtk::Widget, context: Option<(i32, i32)>) {
     let loading = LOADING.with(|loading| {
         let loading = loading.borrow();
         loading.as_ref().is_some_and(|t| t.service == item.service && t.path == menu_path)
@@ -82,6 +82,7 @@ pub fn open(item: &Item, menu_path: &str, anchor: &gtk::Widget) {
     // behind it would read the menu as it was. Refused in the read-only session,
     // it answers at once.
     let anchor = anchor.downgrade();
+    let item = Rc::downgrade(item);
     let next = target.clone();
     target.call("AboutToShow", (0i32,).to_variant(), move |_| {
         next.layout(move |target, root| {
@@ -96,17 +97,27 @@ pub fn open(item: &Item, menu_path: &str, anchor: &gtk::Widget) {
             });
             // An item hidden or gone meanwhile would get a popover that waits
             // unmapped, pops up later on, and leaves the bar keeping the keyboard.
-            if current
-                && let (Some(root), Some(anchor)) = (root, anchor.upgrade())
-                && anchor.is_mapped()
+            let Some(anchor) = anchor.upgrade().filter(|a| current && a.is_mapped()) else { return };
+            if layer_window(&anchor)
+                .as_ref()
+                .and_then(crate::app::Shell::panel_for_window)
+                .is_some_and(|p| !p.is_open())
             {
+                return;
+            }
+            if let Some(root) = root.filter(|r| r.children.iter().any(|c| c.visible && !c.separator)) {
                 show(target, root, &anchor);
+            } else if let (Some((x, y)), Some(item)) = (context, item.upgrade()) {
+                // Some apps keep advertising a menu after unexporting its layout.
+                // Request their native menu once. Never turn this into Activate.
+                item.context_menu(x, y);
             }
         });
     });
 }
 
 pub fn close() {
+    LOADING.with(|loading| loading.take());
     let open = OPEN.with(|open| open.borrow_mut().take());
     if let Some(open) = open {
         open.popover.popdown();
@@ -123,18 +134,29 @@ fn show(target: &Rc<Target>, root: Node, anchor: &gtk::Widget) {
     }
     let popover = gtk::PopoverMenu::from_model(Some(&model));
     popover.add_css_class("tray-menu");
+    popover.set_position(gtk::PositionType::Bottom);
+    popover.set_focusable(true);
     popover.set_has_arrow(false);
     popover.insert_action_group(PREFIX, Some(&actions));
     popover.set_parent(anchor);
-    // The bar takes no keyboard input; the menu needs it while it is open.
-    let window = bar_window(anchor);
+    // A Wayland popup takes focus from its parent. Keep the drawer open
+    // until the popup unmaps, including during submenu navigation.
+    let window = layer_window(anchor);
+    let panel = window.as_ref().and_then(crate::app::Shell::panel_for_window);
+    if let Some(panel) = &panel {
+        panel.hold(true);
+    }
+    // Only the non-interactive bar needs a temporary keyboard mode.
+    let window = window.filter(|w| w.keyboard_mode() == KeyboardMode::None);
     if let Some(window) = &window {
         window.set_keyboard_mode(KeyboardMode::OnDemand);
     }
-    // On unmap, not on closed: closed comes only from popdown, and the menu also
-    // goes with its item or its bar. The bar is held weakly, not kept by its menu.
+    // Unmap covers both popdown and removal of the icon or its parent.
     let window = window.map(|window| window.downgrade());
     popover.connect_unmap(move |popover| {
+        if let Some(panel) = &panel {
+            panel.hold(false);
+        }
         if let Some(window) = window.as_ref().and_then(|window| window.upgrade()) {
             window.set_keyboard_mode(KeyboardMode::None);
         }
@@ -171,7 +193,58 @@ fn show(target: &Rc<Target>, root: Node, anchor: &gtk::Widget) {
         open.replace(Some(Open { popover: popover.clone(), target: target.clone(), _signals: signals }));
     });
     target.shown.replace(Some(root));
+    navigation(&popover);
     popover.popup();
+}
+
+fn navigation(popover: &gtk::PopoverMenu) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(|keys, key, _, _| {
+        use gtk::gdk::Key;
+        let Some(popup) = keys.widget().filter(|w| !w.has_css_class("navigating")) else {
+            return glib::Propagation::Proceed;
+        };
+        // GTK can give the last action (often Quit) focus before any
+        // selection. Require explicit navigation before accepting Enter.
+        let direction = match key {
+            Key::Return | Key::KP_Enter | Key::ISO_Enter | Key::space | Key::KP_Space => return glib::Propagation::Stop,
+            Key::Down | Key::KP_Down | Key::Tab => gtk::DirectionType::TabForward,
+            Key::Up | Key::KP_Up | Key::ISO_Left_Tab => gtk::DirectionType::TabBackward,
+            _ => return glib::Propagation::Proceed,
+        };
+        popup.add_css_class("navigating");
+        if let Some(root) = popup.root() {
+            root.set_focus(Some(&popup));
+        }
+        popup.child_focus(direction);
+        glib::Propagation::Stop
+    });
+    popover.add_controller(keys);
+    // Wayland can replay the parent surface's last pointer coordinates
+    // on the popup at map time and again on each keypress. Ignore that
+    // position until the pointer actually moves in the popup.
+    let motion = gtk::EventControllerLegacy::new();
+    motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let original = Cell::new(None);
+    motion.connect_event(move |ctl, event| {
+        if event.event_type() == gtk::gdk::EventType::MotionNotify
+            && let Some(popup) = ctl.widget().and_downcast::<gtk::PopoverMenu>()
+        {
+            if event.surface() != popup.surface() {
+                original.set(event.position());
+                return glib::Propagation::Stop;
+            }
+            if original.get() == event.position() {
+                return glib::Propagation::Stop;
+            }
+            original.set(None);
+            popup.remove_css_class("resting");
+        }
+        glib::Propagation::Proceed
+    });
+    popover.add_controller(motion);
+    popover.add_css_class("resting");
 }
 
 /// Rebuilds the open menu after the app changed it.
@@ -194,8 +267,7 @@ fn refresh(target: &Rc<Target>) {
     });
 }
 
-/// Puts a changed layout into the open menu. The old rows took the keyboard focus
-/// with them, so it goes back to the first row, as on opening.
+/// A new layout needs a fresh selection, just like opening the menu.
 fn update(target: &Rc<Target>, root: Node) {
     let popover = OPEN.with(|open| {
         let open = open.borrow();
@@ -212,10 +284,11 @@ fn update(target: &Rc<Target>, root: Node) {
     popover.insert_action_group(PREFIX, Some(&actions));
     popover.set_menu_model(Some(&model));
     target.shown.replace(Some(root));
-    popover.child_focus(gtk::DirectionType::TabForward);
+    popover.remove_css_class("navigating");
+    popover.add_css_class("resting");
 }
 
-fn bar_window(widget: &gtk::Widget) -> Option<gtk::Window> {
+fn layer_window(widget: &gtk::Widget) -> Option<gtk::Window> {
     let window = widget.root()?.downcast::<gtk::Window>().ok()?;
     window.is_layer_window().then_some(window)
 }

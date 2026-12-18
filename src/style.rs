@@ -7,6 +7,7 @@
 //! does not drive itself (a Hyprland reload, another wallpaper daemon).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -39,6 +40,9 @@ pub struct Meta {
     pub emblem: String,
     /// Relative to the style directory, or absolute, or `~/…`.
     pub wallpaper: Option<PathBuf>,
+    /// A successful selection belongs to one style, independently of its album.
+    #[serde(skip)]
+    pub chosen: Option<PathBuf>,
     /// awww transition type (fade, wipe, grow, wave…).
     pub transition: String,
     /// Seconds.
@@ -52,6 +56,12 @@ pub struct Meta {
     /// whenever the file changes, e.g. on a new wallpaper.
     pub material: Option<PathBuf>,
     pub motion: MotionSet,
+    /// A vertical workspace rail and a separate desktop layer.
+    pub rail: bool,
+    /// Three floating groups across the top with a clock and player below.
+    pub split: bool,
+    /// Use the ii widget groups even when the shell last showed a Yamato bar.
+    pub ii_bar: bool,
     /// A small ASCII cat in the ii bar.
     pub cat: bool,
     /// A string of twinkling bulbs under the bar (features/winter).
@@ -63,7 +73,7 @@ pub struct Meta {
     /// A directory of parallax sheets (`<scene>.far.png` + `<scene>.near.png`)
     /// that the paper feature draws as a live wallpaper; resolved like `wallpaper`.
     pub sheets: Option<PathBuf>,
-    /// The style's day or night twin; a click on the style badge switches to it
+    /// The style's day or night twin; middle click on the style badge switches to it
     /// (without one the click opens the picker, which right click always does).
     pub pair: Option<String>,
     /// A live wallpaper of clips and pictures around a turning apple (features/scene).
@@ -149,12 +159,16 @@ impl Default for Meta {
             title: String::new(),
             emblem: String::new(),
             wallpaper: None,
+            chosen: None,
             transition: "fade".into(),
             transition_duration: 0.8,
             radius: 12.0,
             bar_radius: 0.0,
             material: None,
             motion: MotionSet::default(),
+            rail: false,
+            split: false,
+            ii_bar: false,
             cat: false,
             garland: false,
             snow: false,
@@ -166,12 +180,53 @@ impl Default for Meta {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Bar,
+    Ii,
+    Rail,
+    Split,
+}
+
+impl Layout {
+    pub fn has_desktop(self) -> bool {
+        matches!(self, Self::Rail | Self::Split)
+    }
+}
+
+impl Meta {
+    pub fn show_desktop(&self) -> bool {
+        self.layout() != Layout::Ii && !self.live()
+            && crate::config::section::<features::BarConfig>("bar").desktop.unwrap_or(true)
+    }
+
+    pub fn has_live(&self) -> bool {
+        self.sheets.is_some() || self.scene.as_ref().is_some_and(|scene| !scene.slides.is_empty())
+    }
+
+    pub fn live(&self) -> bool {
+        self.has_live() && self.chosen.is_none()
+    }
+
+    pub fn background(&self) -> Option<PathBuf> {
+        self.chosen.as_ref().or(self.wallpaper.as_ref()).filter(|p| p.is_file()).cloned()
+    }
+
+    pub fn layout(&self) -> Layout {
+        if self.split { Layout::Split } else if self.rail { Layout::Rail }
+        else if self.ii_bar { Layout::Ii } else { Layout::Bar }
+    }
+}
+
 pub struct StyleManager {
     display: gdk::Display,
     base: gtk::CssProvider,
     last_base: RefCell<String>,
     vars: gtk::CssProvider,
     style: gtk::CssProvider,
+    preview: RefCell<Option<gtk::CssProvider>>,
+    preview_cache: RefCell<HashMap<String, gtk::CssProvider>>,
+    preview_cat: Cell<Option<bool>>,
     current: RefCell<String>,
     meta: RefCell<Rc<Meta>>,
     material_monitor: RefCell<Option<gio::FileMonitor>>,
@@ -181,6 +236,16 @@ pub struct StyleManager {
 thread_local! {
     /// Bumped by every wallpaper request so a stale retry never wins.
     static WALLPAPER_REQUEST: Cell<u64> = const { Cell::new(0) };
+    static WALLPAPER_JOB: RefCell<Option<gio::Subprocess>> = const { RefCell::new(None) };
+}
+
+/// A large JPEG can still be decoding in the old awww client when the next
+/// theme is ready. End only that client, never the shared daemon.
+pub(crate) fn cancel_background_job() {
+    WALLPAPER_REQUEST.with(|r| r.set(r.get().wrapping_add(1)));
+    if let Some(old) = WALLPAPER_JOB.with(RefCell::take) {
+        old.force_exit();
+    }
 }
 
 impl StyleManager {
@@ -191,6 +256,9 @@ impl StyleManager {
             last_base: RefCell::new(BASE_CSS.to_owned()),
             vars: gtk::CssProvider::new(),
             style: gtk::CssProvider::new(),
+            preview: RefCell::default(),
+            preview_cache: RefCell::default(),
+            preview_cat: Cell::new(None),
             current: RefCell::new(String::new()),
             meta: RefCell::new(Rc::new(Meta::default())),
             material_monitor: RefCell::default(),
@@ -296,6 +364,36 @@ impl StyleManager {
         self.current.borrow().clone()
     }
 
+    /// Called after the wallpaper helper succeeded. A late download must never
+    /// be recorded against whichever style happens to be active now.
+    pub fn remember(&self, name: &str, image: Option<&Path>) -> Result<(), String> {
+        if self.current() != name || name.is_empty() || name.contains('/') || name.starts_with('.') {
+            return Err("Тема уже сменилась".into());
+        }
+        let mut meta = self.meta();
+        let was_live = meta.live();
+        let value = match image {
+            Some(p) if p.is_absolute() && p.is_file() => p.to_str().ok_or("Неверное имя файла")?,
+            Some(_) => return Err("Изображение не найдено".into()),
+            None if meta.has_live() => "@live",
+            None => return Err("В этой теме нет живой сцены".into()),
+        };
+        if !util::is_test() || util::may_own_bus_names() {
+            util::write_atomic(&background_file(name), value.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        Rc::make_mut(&mut meta).chosen = image.map(Path::to_owned);
+        cancel_background_job();
+        let live = meta.live();
+        if meta.split {
+            load_vars(&self.vars, &shape(&meta), None);
+        }
+        self.meta.replace(meta);
+        if live != was_live {
+            self.changed.emit(name);
+        }
+        Ok(())
+    }
+
     /// Styles available on disk (directories with a `style.css`, except hidden ones,
     /// which `load` refuses), sorted.
     pub fn list(&self) -> Vec<String> {
@@ -321,44 +419,59 @@ impl StyleManager {
         self.changed.add(f);
     }
 
+    /// Draw a candidate with the actual stylesheets. Keep the live providers
+    /// intact so Escape also works if their files change or disappear.
+    pub fn preview(&self, name: &str, meta: &Meta) -> Result<(), String> {
+        let provider = if let Some(cached) = self.preview_cache.borrow().get(name) {
+            cached.clone()
+        } else {
+            let dir = styles_dir().join(name);
+            let css = read_css(name, &dir)?;
+            let material = meta.material.as_deref().map(|p| material_vars(&resolve(&dir, p))).unwrap_or_default();
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(&format!("window {{ {}{material} }}\n{css}", shape(meta)));
+            self.preview_cache.borrow_mut().insert(name.to_owned(), provider.clone());
+            provider
+        };
+        self.preview_cat.set(Some(meta.cat));
+        anim::set_motion(name, meta.motion);
+        crate::widgets::set_square_corners(meta.radius <= 0.);
+        if let Some(old) = self.preview.replace(Some(provider.clone())) {
+            gtk::style_context_remove_provider_for_display(&self.display, &old);
+        } else {
+            gtk::style_context_remove_provider_for_display(&self.display, &self.style);
+            gtk::style_context_remove_provider_for_display(&self.display, &self.vars);
+        }
+        gtk::style_context_add_provider_for_display(&self.display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER + 103);
+        Ok(())
+    }
+
+    pub fn end_preview(&self) {
+        self.preview_cat.set(None);
+        self.preview_cache.borrow_mut().clear();
+        if let Some(old) = self.preview.take() {
+            let meta = self.meta();
+            anim::set_motion(&self.current.borrow(), meta.motion);
+            crate::widgets::set_square_corners(meta.radius <= 0.);
+            gtk::style_context_remove_provider_for_display(&self.display, &old);
+            for (provider, priority) in [(&self.vars, 102), (&self.style, 103)] {
+                gtk::style_context_add_provider_for_display(&self.display, provider, gtk::STYLE_PROVIDER_PRIORITY_USER + priority);
+            }
+        }
+    }
+
+    pub fn show_cat(&self) -> bool {
+        self.preview_cat.get().unwrap_or_else(|| self.meta().cat)
+    }
+
     fn load(&self, name: &str, startup: bool) -> Result<(), String> {
         if name.is_empty() || name.contains('/') || name.starts_with('.') {
             return Err(format!("bad style name `{name}`"));
         }
         let dir = styles_dir().join(name);
-        let mut css = std::fs::read_to_string(dir.join("style.css"))
-            .map_err(|e| format!("style `{name}`: {}: {e}", dir.join("style.css").display()))?;
-        // Further *.css files of the style follow style.css in name order.
-        // Skip `gtk.css`, which is exported to ~/.config/gtk-{3,4}.0 for other apps.
-        let mut extra: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().is_some_and(|x| x == "css")
-                    && !p.ends_with("style.css")
-                    && !p.ends_with("gtk.css")
-            })
-            .collect();
-        extra.sort();
-        for path in extra {
-            match std::fs::read_to_string(&path) {
-                Ok(text) => {
-                    css.push('\n');
-                    css.push_str(&text);
-                }
-                Err(e) => log::warn!("style `{name}`: {}: {e}", path.display()),
-            }
-        }
-        let mut meta = match std::fs::read_to_string(dir.join("meta.toml")) {
-            Ok(text) => toml::from_str::<Meta>(&text)
-                .map_err(|e| format!("style `{name}`: meta.toml: {e}"))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Meta::default(),
-            Err(e) => return Err(format!("style `{name}`: meta.toml: {e}")),
-        };
-        meta.sheets = meta.sheets.map(|p| resolve(&dir, &p));
-        resolve_scene(&mut meta, &dir);
+        let css = read_css(name, &dir)?;
+        let meta = read_meta(name)?;
+        self.end_preview();
         // base.css next to the styles wins over the built-in copy, for live editing.
         // Only reload when the content actually changed so style switches avoid a
         // redundant full-tree style recomputation.
@@ -369,7 +482,7 @@ impl StyleManager {
             *self.last_base.borrow_mut() = base;
         }
         let material = meta.material.as_deref().map(|p| resolve(&dir, p));
-        let shape = format!("--radius: {}px; --bar-radius: {}px;", meta.radius, meta.bar_radius);
+        let shape = shape(&meta);
         load_vars(&self.vars, &shape, material.as_deref());
         self.material_monitor.replace(material.and_then(|path| {
             let monitor = gio::File::for_path(&path)
@@ -377,22 +490,27 @@ impl StyleManager {
                 .map_err(|e| log::warn!("watch {}: {e}", path.display()))
                 .ok()?;
             let vars = self.vars.clone();
+            let pending: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
             monitor.connect_changed(move |_, _, _, event| {
                 if matches!(
                     event,
                     gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created | gio::FileMonitorEvent::MovedIn
                 ) {
-                    load_vars(&vars, &shape, Some(&path));
+                    if let Some(id) = pending.borrow_mut().take() {
+                        id.remove();
+                    }
+                    let (vars, shape, path, slot) = (vars.clone(), shape.clone(), path.clone(), pending.clone());
+                    *pending.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                        slot.borrow_mut().take();
+                        load_vars(&vars, &shape, Some(&path));
+                    }));
                 }
             });
             Some(monitor)
         }));
         self.style.load_from_string(&css);
-        anim::set_motion(meta.motion);
+        anim::set_motion(name, meta.motion);
         crate::widgets::set_square_corners(meta.radius <= 0.0);
-        if let Some(settings) = gtk::Settings::default() {
-            settings.set_gtk_enable_animations(meta.motion.enabled);
-        }
 
         if !util::is_test() {
             let current = util::config_dir().join("current");
@@ -405,17 +523,16 @@ impl StyleManager {
             // The nested test niri includes this copy, so a style's niri.kdl shows there.
             export(&dir, Path::new(&current));
         }
-        // A style without a wallpaper or sheets of its own shows the user's one, so
-        // the previous style's picture does not stay.
-        let wallpaper = match meta.wallpaper.as_deref() {
-            Some(w) => Some(resolve(&dir, w)),
-            None if meta.sheets.is_none() => user_wallpaper(),
-            None => None,
-        };
-        if let Some(path) = wallpaper.filter(|_| glib::find_program_in_path("awww").is_some()) {
+        let wallpaper = meta.background().or_else(|| {
+            if meta.wallpaper.is_none() && !meta.has_live() { user_wallpaper() } else { None }
+        });
+        // Even a style that paints its own sheets supersedes a pending retry.
+        cancel_background_job();
+        if let Some(path) = wallpaper.filter(|p| p.is_file() && glib::find_program_in_path("awww").is_some()) {
             let fps = refresh_hz(&self.display);
-            if startup {
-                restore_wallpaper(path, fps, 40);
+            if startup && meta.chosen.is_none() {
+                let output = self.display.monitors().iter::<gdk::Monitor>().flatten().find_map(|m| m.connector());
+                restore_wallpaper(path, output, fps, 40);
             } else {
                 set_wallpaper(&path, &meta.transition, meta.transition_duration, fps);
             }
@@ -434,6 +551,63 @@ impl StyleManager {
         self.changed.emit(name);
         Ok(())
     }
+}
+
+fn read_css(name: &str, dir: &Path) -> Result<String, String> {
+    let mut css = std::fs::read_to_string(dir.join("style.css"))
+        .map_err(|e| format!("style `{name}`: {}: {e}", dir.join("style.css").display()))?;
+    // Further *.css files of the style follow style.css in name order.
+    // Skip `gtk.css`, which is exported to ~/.config/gtk-{3,4}.0 for other apps.
+    let mut extra: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "css")
+                && !p.ends_with("style.css")
+                && !p.ends_with("gtk.css")
+        })
+        .collect();
+    extra.sort();
+    for path in extra {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                css.push('\n');
+                css.push_str(&text);
+            }
+            Err(e) => log::warn!("style `{name}`: {}: {e}", path.display()),
+        }
+    }
+    // load_from_string has no base URL. Resolve a theme's local artwork
+    // independently of the service's current directory.
+    if css.contains("@STYLE_URI@") && let Ok(uri) = glib::filename_to_uri(dir, None) {
+        css = css.replace("@STYLE_URI@", &uri);
+    }
+    Ok(css)
+}
+
+pub fn read_meta(name: &str) -> Result<Meta, String> {
+    if name.is_empty() || name.starts_with('.') || name.contains('/') {
+        return Err(format!("bad style name `{name}`"));
+    }
+    let dir = styles_dir().join(name);
+    let mut meta = match std::fs::read_to_string(dir.join("meta.toml")) {
+        Ok(text) => toml::from_str::<Meta>(&text)
+            .map_err(|e| format!("style `{name}`: meta.toml: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Meta::default(),
+        Err(e) => return Err(format!("style `{name}`: meta.toml: {e}")),
+    };
+    meta.sheets = meta.sheets.map(|p| resolve(&dir, &p));
+    meta.wallpaper = meta.wallpaper.map(|p| resolve(&dir, &p));
+    meta.chosen = std::fs::read_to_string(background_file(name)).ok().map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file());
+    resolve_scene(&mut meta, &dir);
+    Ok(meta)
+}
+
+fn shape(meta: &Meta) -> String {
+    format!("--radius: {}px; --bar-radius: {}px; {}", meta.radius, meta.bar_radius, features::miku::palette(meta))
 }
 
 fn load_vars(vars: &gtk::CssProvider, shape: &str, material: Option<&Path>) {
@@ -503,6 +677,10 @@ fn state_file() -> PathBuf {
     util::state_dir().join("style")
 }
 
+fn background_file(name: &str) -> PathBuf {
+    util::state_dir().join("wallpapers").join(name)
+}
+
 fn resolve(dir: &Path, path: &Path) -> PathBuf {
     if let Ok(rest) = path.strip_prefix("~") {
         return glib::home_dir().join(rest);
@@ -550,11 +728,15 @@ fn recolor_kitty(colors: &Path) {
 
 /// The wallpaper picked in the wallpaper panel; `yamato-wallpaper` keeps it in
 /// ii's config, as ii does.
-fn user_wallpaper() -> Option<PathBuf> {
+pub(crate) fn user_wallpaper() -> Option<PathBuf> {
+    ii_wallpaper().map(|(_, image)| image)
+}
+
+fn ii_wallpaper() -> Option<(PathBuf, PathBuf)> {
     let path = glib::user_config_dir().join("illogical-impulse/config.json");
-    let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
     let wallpaper = PathBuf::from(config["background"]["wallpaperPath"].as_str()?);
-    wallpaper.is_file().then_some(wallpaper)
+    wallpaper.is_file().then_some((path, wallpaper))
 }
 
 fn refresh_hz(display: &gdk::Display) -> u32 {
@@ -571,10 +753,7 @@ fn refresh_hz(display: &gdk::Display) -> u32 {
 /// `awww img`; while awww-daemon is still starting (login) the call fails, so it is
 /// retried for a few seconds unless a newer request came in.
 fn set_wallpaper(path: &Path, transition: &str, secs: f32, fps: u32) {
-    let request = WALLPAPER_REQUEST.with(|r| {
-        r.set(r.get() + 1);
-        r.get()
-    });
+    let request = WALLPAPER_REQUEST.with(Cell::get);
     let argv: Vec<String> = vec![
         "awww".into(),
         "img".into(),
@@ -592,7 +771,7 @@ fn set_wallpaper(path: &Path, transition: &str, secs: f32, fps: u32) {
 /// At startup awww-daemon has put its last picture back by itself, and that may be
 /// one the user chose over the style's: the style's own is set only when awww
 /// shows none (a first run). Retried like `set_wallpaper` while the daemon starts.
-fn restore_wallpaper(path: PathBuf, fps: u32, attempts: u32) {
+fn restore_wallpaper(path: PathBuf, output: Option<glib::GString>, fps: u32, attempts: u32) {
     let request = WALLPAPER_REQUEST.with(Cell::get);
     let flags = gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE;
     let process = match gio::Subprocess::newv(&["awww".as_ref(), "query".as_ref()], flags) {
@@ -608,33 +787,62 @@ fn restore_wallpaper(path: PathBuf, fps: u32, attempts: u32) {
             // awww-daemon runs with --no-cache, so it starts empty and the last
             // picture appears here, growing from the middle of the screen.
             if !shown.contains("image:") {
-                let last = last_awww_image().unwrap_or(path);
+                let last = displayed_image(output.as_deref()).unwrap_or(path);
                 set_wallpaper(&last, "grow", 1.6, fps);
             }
         } else if attempts > 0 {
             glib::timeout_add_local_once(Duration::from_millis(250), move || {
-                restore_wallpaper(path, fps, attempts - 1)
+                if WALLPAPER_REQUEST.with(Cell::get) == request {
+                    restore_wallpaper(path, output, fps, attempts - 1);
+                }
             });
         }
     });
 }
 
-/// The picture awww showed last, from its cache (`~/.cache/awww/<version>/<output>`
-/// holds `<resize> <filter> <path>`): the newest entry whose file is still there.
-fn last_awww_image() -> Option<PathBuf> {
+/// New awww versions use a leading flag byte and NUL-separated fields.
+/// Older ones separate resize, filter and path by spaces. Keep spaces in names.
+fn cached_image(bytes: &[u8]) -> Option<&Path> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = if bytes.contains(&0) {
+        let last = bytes.strip_suffix(&[0]).unwrap_or(bytes);
+        Path::new(std::ffi::OsStr::from_bytes(last.rsplit(|&c| c == 0).next()?))
+    } else {
+        Path::new(std::str::from_utf8(bytes).ok()?.trim_end_matches(['\r', '\n']).splitn(3, ' ').nth(2)?)
+    };
+    path.is_absolute().then_some(path)
+}
+
+pub(crate) fn displayed_image(output: Option<&str>) -> Option<PathBuf> {
+    wallpaper_entry(output).map(|(_, image)| image)
+}
+
+/// The file to monitor and the path it describes. The laptop's swaybg /
+/// mpvpaper service shares one ii setting across all outputs.
+pub(crate) fn wallpaper_entry(output: Option<&str>) -> Option<(PathBuf, PathBuf)> {
+    if glib::find_program_in_path("awww").is_none() {
+        return ii_wallpaper();
+    }
+    // Prefer the actual connector over a newer entry from a nested session.
     let root = glib::user_cache_dir().join("awww");
     let mut entries: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&root)
         .ok()?
         .flatten()
         .filter(|d| d.path().is_dir())
         .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+        .filter_map(|f| {
+            let meta = f.metadata().ok()?;
+            (meta.is_file() && meta.len() <= 8192).then_some((meta.modified().ok()?, f.path()))
+        })
         .collect();
-    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries.sort_by_key(|(mtime, file)| {
+        let matched = output.is_some_and(|name| file.file_name().is_some_and(|f| f == name));
+        std::cmp::Reverse((matched, *mtime))
+    });
     entries.into_iter().find_map(|(_, file)| {
-        let text = std::fs::read_to_string(file).ok()?;
-        let path = PathBuf::from(text.trim().splitn(3, ' ').nth(2)?);
-        path.is_file().then_some(path)
+        let bytes = std::fs::read(&file).ok()?;
+        let path = cached_image(&bytes)?;
+        path.is_file().then(|| (file, path.to_owned()))
     })
 }
 
@@ -648,8 +856,11 @@ fn run_awww(argv: Vec<String>, request: u64, attempts: u32) {
         Ok(p) => p,
         Err(e) => return log::warn!("wallpaper: {e}"),
     };
+    WALLPAPER_JOB.with(|task| task.replace(Some(process.clone())));
     process.clone().communicate_utf8_async(None, gio::Cancellable::NONE, move |result| {
-        if process.is_successful() {
+        if WALLPAPER_REQUEST.with(Cell::get) != request { return; }
+        WALLPAPER_JOB.with(RefCell::take);
+        if process.has_exited() && process.is_successful() {
             return;
         }
         if attempts > 0 {
@@ -666,6 +877,35 @@ fn run_awww(argv: Vec<String>, request: u64, attempts: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_is_selected_by_each_theme_without_writing_the_global_bar() {
+        let meta = |data: &str| toml::from_str::<Meta>(data).unwrap().layout();
+        assert_eq!(meta("ii_bar = true"), Layout::Ii);
+        assert_eq!(meta("split = true"), Layout::Split);
+        assert_eq!(meta("rail = true"), Layout::Rail);
+        assert_eq!(meta(""), Layout::Bar);
+    }
+
+    #[test]
+    fn an_explicit_wallpaper_pauses_the_live_scene_until_reselected() {
+        let mut theme = Meta { sheets: Some("sheets".into()), ..Meta::default() };
+        assert!(theme.live());
+        theme.chosen = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("styles/miku/pulse.svg"));
+        assert!(!theme.live());
+        assert_eq!(theme.background(), theme.chosen);
+        theme.chosen = None;
+        assert!(theme.live());
+    }
+
+    #[test]
+    fn awww_cache_formats() {
+        let expected = Some(Path::new("/img/Last Train.png"));
+        assert_eq!(cached_image(b"\0crop:center\0Lanczos3\0/img/Last Train.png"), expected);
+        assert_eq!(cached_image(b"crop Lanczos3 /img/Last Train.png\n"), expected);
+        assert_eq!(cached_image(b"\0crop:center\0Lanczos3\0"), None);
+        assert_eq!(cached_image(b"color 000000"), None);
+    }
 
     #[test]
     fn scene_leaves_out_slides_with_no_length() {

@@ -11,37 +11,66 @@
 
 /* Focus is shown as .selected. GTK also marks every ancestor of the focused
    widget :focus-visible, which would outline the whole list. */
-.panel-card.styles :focus-visible,
 .panel-card.session :focus-visible {
   outline: none;
 }
 
-.styles-list {
-  min-width: 260px;
-  border-spacing: 2px;
+/* Keep the chooser legible when crossing dark and light themes. */
+.panel-stage.styles { background: #0d111a; }
+.picker-menu { border-spacing: 8px; color: #f5f8ff; font-family: "Noto Sans", sans-serif; font-size: 13px; }
+.picker-menu :focus-visible { outline: none; }
+.picker-rim {
+  padding: 2px;
+  border-radius: 24px;
+  background: linear-gradient(135deg, rgba(255,255,255,.64), rgba(189,207,231,.18));
+  box-shadow: 0 8px 24px rgba(0,3,15,0.42);
 }
-
-.style-row-box {
-  border-spacing: 10px;
+.picker-rim.chosen { background-color: var(--accent); box-shadow: 0 14px 32px rgba(0,1,10,0.65); }
+.picker-print { background-color: #181d29; border-radius: 22px; }
+.picker-night { filter: invert(0.94); }
+.picker-seal { font-family: "Noto Serif CJK JP", serif; font-size: 96px; font-weight: 700; margin-bottom: 24px; color: #edf2ff; }
+.print-kami .picker-seal { color: #111110; }
+.print-yoru .picker-seal { color: #e6e4df; }
+.print-dmc { background: #0c0c0e; }
+.print-dmc .picker-seal { color: #df3546; }
+.print-sumi { background: #252525; }
+.print-ii { background: #382f3c; }
+.print-ii .picker-seal { color: #ffd4e3; }
+.picker-caption {
+  padding: 15px 20px 17px;
+  background: linear-gradient(to bottom, transparent 25%, rgba(3,6,14,0.11) 44%, rgba(3,6,14,0.88) 89%, rgba(3,6,14,.94));
+  color: #f7fbff;
 }
-
-.style-row-emblem {
-  min-width: 30px;
-  font-size: 1.6em;
+.picker-title { font-family: "Space Grotesk", "Noto Sans", sans-serif; font-size: 32px; font-weight: 700; }
+.picker-emblem { font-family: "Noto Sans CJK JP", sans-serif; font-size: 21px; font-weight: 620; }
+.picker-layout { color: #cdd5e4; font-size: 13px; font-weight: 510; }
+.picker-check { color: white; font-size: 21px; }
+.picker-live { color: white; font-size: 22px; padding: 4px; border-radius: 15px; background-color: rgba(6,12,19,0.64); }
+.picker-keys, .picker-error {
+  background-color: rgba(10,14,23,0.94);
+  color: #e7edf7;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-radius: 21px;
+  border-spacing: 4px;
+  box-shadow: inset 0 0 0 1px rgba(232,241,255,0.17), 0 4px 8px rgba(0,0,0,0.18);
 }
-
-.style-row-name {
-  font-size: 0.85em;
+.picker-keys .picker-action, .picker-keys .picker-arrow {
+  padding: 6px 10px; border-radius: 15px; color: white;
+  transition: background-color 130ms ease-out, transform 130ms ease-out;
 }
-
-.style-row-mark {
-  font-size: 0.7em;
-  opacity: 0;
+.picker-keys .picker-arrow { padding: 6px; }
+.picker-count { font: 550 13px "IBM Plex Mono"; color: #dce4ef; }
+.picker-keys .picker-action:hover, .picker-keys .picker-arrow:hover { background: rgba(226,236,253,0.18); }
+.picker-keys .picker-apply { background: var(--accent); color: var(--accent-fg); font-weight: 630; }
+.picker-keys .picker-apply:hover { background: color-mix(in srgb, var(--accent), white 21%); }
+.picker-key {
+  font-size: 12px; font-weight: 600;
+  color: #fff; background-color: #2d3545;
+  padding: 2px 7px 3px; border-radius: 5px;
+  box-shadow: inset 0 -1px rgba(245,250,255,0.17);
 }
-
-.style-row.active .style-row-mark {
-  opacity: 1;
-}
+.picker-apply .picker-key { background-color: rgba(8,12,26,0.22); color: inherit; box-shadow: none; }
 
 /* Material Symbols for the ii look; the other styles show the kanji instead. */
 .session-icon {
@@ -92,3 +121,29 @@
 .session-action.armed .session-label {
   color: var(--urgent);
 }
+
+.session-compact .session-main { border-spacing: 10px; }
+.session-cover { min-height: 141px; border-radius: min(var(--radius), 18px); }
+.session-shade {
+  color: white; padding: 20px 23px;
+  background-image: linear-gradient(76deg, rgba(3,12,24,.86), rgba(3,12,24,.55) 38%, transparent);
+}
+.session-time { font-family: "Yamato Dial", sans-serif; font-size: 53px; color: #f3fcff; }
+.session-day { font: 530 14px "Noto Sans", sans-serif; color: #ecf6ff; }
+.session-compact .session-action {
+  min-width: 106px; padding: 14px 10px 11px; border-radius: 16px;
+  transition: background-color 155ms ease-out, transform 165ms ease-out, box-shadow 195ms ease-out;
+}
+.session-compact .session-icon {
+  font: 30px "Material Symbols Rounded"; color: var(--accent);
+  transition: transform 190ms cubic-bezier(.16,.82,.24,1);
+}
+.session-compact .session-label { color: var(--fg); font: 550 13px "Noto Sans", sans-serif; }
+.session-compact .session-action:hover .session-icon, .session-compact .session-action.selected .session-icon { transform: translateY(-2px) scale(1.09); }
+.session-compact .session-action.armed .session-icon { color: var(--urgent); }
+.session-compact .session-description { color: var(--fg-dim); font-size: 13px; }
+.session-compact .session-description.armed { color: var(--urgent); }
+.session-timeout { min-height: 3px; color: var(--urgent); }
+.short-output .session-cover { min-height: 98px; }
+.short-output .session-shade { padding: 12px 18px; }
+.short-output .session-time { font-size: 43px; }

@@ -2,8 +2,9 @@
 //! triggers a relayout: only transforms, clips and colours change per frame.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::Rc;
 
-use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
+use gtk::{gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
 
 use crate::anim::{Anim, Motion};
 
@@ -18,6 +19,8 @@ pub enum Reveal {
     Slit,
     /// Fades in while growing slightly.
     Fade,
+    /// A full-screen surface stays registered with the monitor while fading.
+    Dissolve,
     /// Slides in from the left edge (left sidebar).
     Left,
     /// Slides in from the right edge (right sidebar).
@@ -40,6 +43,10 @@ mod reveal_imp {
         pub child: RefCell<Option<gtk::Widget>>,
         pub progress: Cell<f64>,
         pub mode: Cell<Reveal>,
+        pub(super) field: OnceCell<Rc<crate::glass::Field>>,
+        pub origin: Cell<Option<(bool, f32)>>,
+        pub(super) expansion: RefCell<Option<crate::glass::Expansion>>,
+        pub transition: RefCell<Option<gdk::Texture>>,
     }
 
     #[glib::object_subclass]
@@ -92,6 +99,20 @@ mod reveal_imp {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             self.obj().draw(snapshot);
         }
+
+        fn map(&self) {
+            self.parent_map();
+            if crate::anim::has_lens()
+                && self.child.borrow().as_ref().is_some_and(|w| w.has_css_class("mi-strip"))
+            {
+                self.field.get_or_init(|| crate::glass::Field::attach(&*self.obj()));
+            }
+        }
+
+        fn unmap(&self) {
+            self.transition.take();
+            self.parent_unmap();
+        }
     }
 }
 
@@ -118,6 +139,9 @@ impl RevealBin {
 
     pub fn set_progress(&self, progress: f64) {
         if self.imp().progress.replace(progress) != progress {
+            if progress == 0. || progress == 1. {
+                self.imp().transition.take();
+            }
             self.queue_draw();
         }
     }
@@ -127,6 +151,23 @@ impl RevealBin {
             self.queue_draw();
         }
     }
+
+    pub fn origin(&self) -> Option<(bool, f32)> { self.imp().origin.get() }
+    pub fn side_origin(&self) -> bool { self.imp().mode.get() == Reveal::Left }
+
+    pub fn set_origin(&self, origin: Option<(bool, f32)>) {
+        self.imp().origin.set(origin);
+    }
+
+    pub fn expand(&self, from: &gtk::Widget, x: f32, y: f32) {
+        if let Some(card) = self.imp().child.borrow().as_ref() {
+            self.imp().expansion.replace(Some(crate::glass::Expansion::new(from, card, x, y)));
+        }
+    }
+
+    pub fn is_expanded(&self) -> bool { self.imp().expansion.borrow().is_some() }
+
+    pub fn collapse(&self) { self.imp().expansion.take(); }
 
     fn geometry(&self) -> Option<(Geometry, graphene::Rect)> {
         let child = self.imp().child.borrow().clone()?;
@@ -176,6 +217,7 @@ impl RevealBin {
                     opacity: 1.0,
                 }
             }
+            Reveal::Dissolve => Geometry { clip: None, dx: 0.0, dy: 0.0, scale: 1.0, opacity: p_clamped },
             Reveal::Fade => Geometry {
                 clip: None,
                 dx: 0.0,
@@ -183,32 +225,74 @@ impl RevealBin {
                 scale: 0.955 + 0.045 * p.min(1.04),
                 opacity: p_clamped,
             },
-            Reveal::Left => Geometry {
-                clip: edge_clip,
-                dx: -(1.0 - p) * (card.x() + card.width()).min(72.0),
-                dy: 0.0,
-                scale: 1.0,
-                opacity: (p * 2.0).min(1.0),
-            },
-            Reveal::Right => Geometry {
-                clip: edge_clip,
-                dx: (1.0 - p) * (w - card.x()).min(72.0),
-                dy: 0.0,
-                scale: 1.0,
-                opacity: (p * 2.0).min(1.0),
-            },
+            Reveal::Left | Reveal::Right => {
+                // Slide the whole layer, including its shadow, past the edge.
+                let direction = if self.imp().mode.get() == Reveal::Left { -1. } else { 1. };
+                Geometry {
+                    clip: edge_clip,
+                    dx: direction * (1. - p_clamped) * w,
+                    dy: 0.,
+                    scale: 1.,
+                    opacity: 1.,
+                }
+            }
         };
         Some((g, card))
+    }
+
+    /// Moving a live widget tree through fractional scales rasterizes text,
+    /// shadows and icons at every step. Paint the card once at native scale
+    /// and release the texture as soon as the transition ends.
+    pub(crate) fn moving_card(&self, child: &gtk::Widget, out: &gtk::Snapshot) {
+        if !child.has_css_class("panel-card") && !child.has_css_class("mi-strip") {
+            return self.snapshot_child(child, out);
+        }
+        let (w, h, scale) = (self.width(), self.height(), self.scale_factor());
+        if w <= 0 || h <= 0 { return; }
+        let bounds = graphene::Rect::new(0., 0., w as f32, h as f32);
+        let mut texture = self.imp().transition.borrow_mut();
+        // A thumbnail or a clock update can allocate the same space again.
+        // Only a real size or monitor scale change needs a new texture.
+        if texture.as_ref().is_none_or(|t| (t.width(), t.height()) != (w * scale, h * scale)) {
+            let Some(renderer) = self.native().and_then(|n| n.renderer()) else {
+                return self.snapshot_child(child, out);
+            };
+            let scale = scale as f32;
+            let frame = gtk::Snapshot::new();
+            frame.scale(scale, scale);
+            self.snapshot_child(child, &frame);
+            let Some(node) = frame.to_node() else { return };
+            let pixels = graphene::Rect::new(0., 0., bounds.width() * scale, bounds.height() * scale);
+            *texture = Some(renderer.render_texture(&node, Some(&pixels)));
+        }
+        if let Some(texture) = texture.as_ref() {
+            out.append_texture(texture, &bounds);
+        }
     }
 
     fn draw(&self, snapshot: &gtk::Snapshot) {
         let Some(child) = self.imp().child.borrow().clone() else {
             return;
         };
-        // Fast path when settled open: skip bounds calculation, clip and transform
-        // nodes so idle renders take the compositor's zero-overhead path.
-        if (self.progress() - 1.0).abs() < 1e-4 {
+        // A spring can cross 0.9999 on the way back from an overshoot.
+        // Anim sets the exact target when done. Switching to the live tree
+        // any earlier would flash its new content for just one frame.
+        if self.progress() == 1.0 {
             self.snapshot_child(&child, snapshot);
+            if crate::anim::motion().highlight && let Some(field) = self.imp().field.get() {
+                field.draw(snapshot, self);
+            }
+            return;
+        }
+        if let Some(expansion) = self.imp().expansion.borrow().as_ref() {
+            expansion.draw(snapshot, self, &child, self.progress() as f32);
+            return;
+        }
+        if crate::anim::motion().glass
+            && !matches!(self.imp().mode.get(), Reveal::Left | Reveal::Right)
+            && (child.has_css_class("panel-card") || child.has_css_class("osd-card"))
+        {
+            crate::glass::unfold(snapshot, self, &child, self.imp().mode.get(), self.progress() as f32);
             return;
         }
         let Some((g, card)) = self.geometry() else {
@@ -234,7 +318,7 @@ impl RevealBin {
                 snapshot.translate(&graphene::Point::new(-c.x(), -c.y()));
             }
         }
-        self.snapshot_child(&child, snapshot);
+        self.moving_card(&child, snapshot);
         if transformed {
             snapshot.restore();
         }
@@ -301,7 +385,12 @@ mod meter_imp {
             let f = self.fraction.get().clamp(0.0, 1.0) as f32;
             if f > 0.0 {
                 let fill_w = w * f;
-                snapshot.append_color(&color, &graphene::Rect::new(0.0, 0.0, fill_w, h));
+                let fill = graphene::Rect::new(0.0, 0.0, fill_w, h);
+                snapshot.append_color(&color, &fill);
+                if crate::anim::motion().highlight {
+                    let moving = self.anim.get().map_or(0., |a| a.velocity().abs().min(1.) as f32);
+                    crate::glass::shine(snapshot, fill, moving);
+                }
                 // Subtle bright tip on the leading edge while partially filled.
                 if f < 0.995 && fill_w >= 4.0 {
                     let tip = gtk::gdk::RGBA::new(
@@ -345,11 +434,21 @@ impl Meter {
 
     /// Springs towards `fraction` (jumps while unmapped).
     pub fn animate_to(&self, fraction: f64) {
+        if self.imp().anim.get().is_none() && (self.fraction() - fraction).abs() < 1e-4 {
+            return;
+        }
         self.anim().animate_to(fraction);
     }
 
     pub fn set_fraction(&self, fraction: f64) {
-        self.anim().jump(fraction);
+        if let Some(anim) = self.imp().anim.get() {
+            if !anim.is_running() && (self.fraction() - fraction).abs() < 1e-6 {
+                return;
+            }
+            anim.jump(fraction);
+        } else if (self.imp().fraction.replace(fraction) - fraction).abs() >= 1e-6 {
+            self.queue_draw();
+        }
     }
 
     fn anim(&self) -> &Anim {

@@ -1,47 +1,65 @@
 #!/usr/bin/env bash
-# ii's music recognition (recognize-music.sh -i 4 -t 16 -s monitor): records what
-# plays for up to 16 s, asks songrec every 4 s, and notifies with Shazam/YouTube.
-# The overview's music button runs it; SIGTERM stops it quietly.
+# Capture at most 16 seconds from the output. Keep links in the notification
+# history without a separate process waiting for each recognised song.
 set -uo pipefail
 
 interval=4 total=16
-for tool in songrec parec pactl ffmpeg jq; do
-    command -v "$tool" >/dev/null || { notify-send -a yamato "Couldn't recognize music" "$tool is missing"; exit 1; }
+for tool in songrec parec pactl ffmpeg jq timeout; do
+    command -v "$tool" >/dev/null || { notify-send -a yamato "Не удалось распознать трек" "Не найден $tool"; exit 1; }
 done
-source=$(pactl get-default-sink).monitor
-tmp=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/yamato-songrec.XXXXXX")
+if ! sink=$(pactl get-default-sink) || [[ -z $sink ]]; then
+    notify-send -a yamato "Не удалось распознать трек" "Нет устройства вывода звука"
+    exit 1
+fi
+tmp=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/yamato-songrec.XXXXXX") || exit 1
+capture=
+job=
 cleanup() {
-    pkill -P $$ parec >/dev/null 2>&1 || true
-    rm -rf "$tmp"
+    if [[ -n $job ]]; then
+        kill "$job" 2>/dev/null || true
+        wait "$job" 2>/dev/null || true
+    fi
+    if [[ -n $capture ]]; then
+        kill "$capture" 2>/dev/null || true
+        wait "$capture" 2>/dev/null || true
+    fi
+    rm -f -- "$tmp/rec.raw" "$tmp/rec.mp3" "$tmp/match.json"
+    rmdir -- "$tmp"
 }
 trap cleanup EXIT
 trap 'exit 0' TERM INT
 
-parec --device="$source" --format=s16le --rate=44100 --channels=2 >"$tmp/rec.raw" &
+timeout -k 1 "$total" parec --device="$sink.monitor" --latency-msec=80 \
+    --format=s16le --rate=44100 --channels=2 >"$tmp/rec.raw" &
+capture=$!
 start=$SECONDS
-result=
+body=
 while ((SECONDS - start < total)); do
-    sleep "$interval" & wait $!
-    ffmpeg -f s16le -ar 44100 -ac 2 -i "$tmp/rec.raw" -acodec libmp3lame -y -hide_banner -loglevel error "$tmp/rec.mp3" 2>/dev/null
-    out=$(songrec audio-file-to-recognized-song "$tmp/rec.mp3" 2>/dev/null || true)
-    if grep -q '"matches": \[' <<<"$out" && ((${#out} > 300)); then
-        result=$out
+    left=$((total - SECONDS + start))
+    sleep "$((left < interval ? left : interval))" & job=$!
+    wait "$job"; job=
+    [[ -s $tmp/rec.raw ]] || continue
+    ffmpeg -nostdin -f s16le -ar 44100 -ac 2 -i "$tmp/rec.raw" -acodec libmp3lame -y -hide_banner -loglevel error "$tmp/rec.mp3" 2>/dev/null || continue
+    timeout -k 1 6 songrec audio-file-to-recognized-song "$tmp/rec.mp3" >"$tmp/match.json" 2>/dev/null & job=$!
+    wait "$job" || { job=; continue; }
+    job=
+    if body=$(jq -er '
+        .track | select(.title | type == "string" and length > 0) |
+        ([.title, .subtitle] | map(select(type == "string" and length > 0)) | join(" — ")) as $track |
+        (if (.url // "" | startswith("https://")) then
+            "<a href=\"\(.url | @html)\">Shazam</a>    "
+        else "" end) as $shazam |
+        "\($track | @html)\n\($shazam)<a href=\"https://www.youtube.com/results?search_query=\($track | @uri)\">YouTube</a>"
+    ' "$tmp/match.json"); then
         break
     fi
+    body=
 done
 
-if [[ -z $result ]] || [[ $(jq -r '.track.title // empty' <<<"$result") == "" ]]; then
-    notify-send -a yamato "Couldn't recognize music" "Make sure you have songrec installed and that music is playing"
-    exit 0
+if [[ -n $body ]]; then
+    jq -r '[.track.title, .track.subtitle] | map(select(type == "string" and length > 0)) | join(" — ")' "$tmp/match.json"
+    notify-send -a yamato -i audio-x-generic "Трек найден" "$body"
+else
+    notify-send -a yamato "Не удалось распознать трек" "Попробуйте ещё раз во время воспроизведения"
+    exit 1
 fi
-title=$(jq -r '.track.title' <<<"$result")
-subtitle=$(jq -r '.track.subtitle // ""' <<<"$result")
-url=$(jq -r '.track.url // ""' <<<"$result")
-# Detach the notification action wait so overview's recording toggle resets at once.
-(
-    action=$(notify-send -a yamato "Music Recognized" "$title - $subtitle" -A Shazam -A YouTube)
-    case $action in
-        0) xdg-open "$url" >/dev/null 2>&1 ;;
-        1) xdg-open "https://www.youtube.com/results?search_query=$(jq -rn --arg q "$title - $subtitle" '$q|@uri')" >/dev/null 2>&1 ;;
-    esac
-) </dev/null >/dev/null 2>&1 &

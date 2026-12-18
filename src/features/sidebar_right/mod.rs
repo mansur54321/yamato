@@ -1,11 +1,12 @@
 //! quickshell ii's right sidebar: uptime and shell buttons, the Android-style quick
-//! toggles, the notifications grouped by app, and the timer at the bottom (the
+//! toggles and the timer. The bell opens grouped notifications separately (the
 //! calendar and to-dos are the agenda panel's). Toggle layout and the timer's
 //! collapsed state are kept in the state dir.
 
 mod bottom;
 mod notifs;
 mod timer;
+pub(super) use timer::Timers;
 pub(crate) mod toggles;
 
 use std::cell::RefCell;
@@ -63,22 +64,35 @@ impl Store {
 pub fn init(shell: &Shell) {
     // The timers keep running, and the pomodoro keeps notifying, while the sidebar is closed.
     let timers = timer::Timers::new(shell);
+    shell.provide(timers.clone());
+    let clock = timers.clone();
+    shell.register_panel("timer", move |s| {
+        let view = timer::view(&clock);
+        view.set_width_request(316);
+        Panel::new(s, "timer", Placement::TopRight, Reveal::Down, &view)
+    });
     shell.register_panel(NAME, move |shell| build(shell, &timers));
-    shell.register_command(NAME, "toggle quickshell ii's right sidebar", |shell, _| {
-        shell.toggle_panel(NAME).map(|()| String::new())
+    shell.register_command(NAME, "toggle notifications or the ii sidebar", |shell, _| {
+        shell.toggle_panel(shortcut(shell)).map(|()| String::new())
     });
 }
 
-/// The bar module that opens the sidebar.
+/// Super+N uses the historical IPC name on both compositors.
+pub(crate) fn shortcut(shell: &Shell) -> &'static str {
+    if shell.style().meta().layout() == crate::style::Layout::Ii { NAME } else { "notifications" }
+}
+
+/// The controls button on the horizontal Yamato bar.
 pub fn button(shell: &Shell, _monitor: &gtk::gdk::Monitor) -> gtk::Widget {
     let button = gtk::Button::builder()
-        .label("盤")
-        .css_classes(["module", "sidebar-toggle", "display"])
-        .tooltip_text("Sidebar")
+        .child(&util::icon("tune"))
+        .css_classes(["module", "sidebar-toggle"])
+        .tooltip_text("Управление")
         .build();
+    shell.anchor_panel("instruments", &button);
     let shell = shell.clone();
     util::on_press(&button, move || {
-        if let Err(e) = shell.toggle_panel(NAME) {
+        if let Err(e) = shell.toggle_panel("instruments") {
             log::warn!("sidebar: {e}");
         }
     });
@@ -89,47 +103,69 @@ fn build(shell: &Shell, timers: &Rc<timer::Timers>) -> Panel {
     let store = Store::load();
     let quick = toggles::QuickPanel::new(shell, &store);
     let (header, uptime) = header(shell, &quick);
-    let notifs = notifs::Notifs::new(shell);
     let bottom = bottom::Bottom::new(&store, timers);
-
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .css_classes(["sbr"])
-        .width_request(WIDTH)
-        .vexpand(true)
-        .build();
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical)
+        .css_classes(["sbr"]).width_request(WIDTH).build();
     content.append(&header);
     content.append(quick.root());
-    content.append(notifs.root());
+    let record = gtk::Button::builder().css_classes(["sbr-header-button"]).build();
+    let line = gtk::Box::builder().halign(gtk::Align::Center).spacing(8).build();
+    line.append(&util::icon("videocam"));
+    line.append(&gtk::Label::new(Some("Запись экрана")));
+    record.set_child(Some(&line));
+    util::set_pointer(&record);
+    let s = shell.clone();
+    record.connect_clicked(move |_| { let _ = s.open_panel("recorder"); });
+    content.append(&record);
     content.append(bottom.root());
 
-    let panel = Panel::new(shell, NAME, Placement::Right, Reveal::Right, &content);
-    // Full height, as the left sidebar: a non-resizable window keeps its natural height.
-    panel.window().set_resizable(true);
+    let panel = Panel::new(shell, NAME, Placement::TopRight, Reveal::Right, &content);
     let tick = Rc::new(RefCell::new(None::<glib::SourceId>));
-    let (t, u, q, n, b) = (tick.clone(), uptime.clone(), quick.clone(), notifs.clone(), bottom.clone());
+    let (t, q) = (tick.clone(), quick.clone());
     panel.connect_opened(move || {
-        set_uptime(&u);
+        set_uptime(&uptime);
         q.refresh();
-        n.opened();
-        b.opened();
-        let (u, n) = (u.clone(), n.clone());
+        bottom.opened();
+        let u = uptime.clone();
         let id = glib::timeout_add_local(Duration::from_secs(60), move || {
             set_uptime(&u);
-            n.render();
             glib::ControlFlow::Continue
         });
-        if let Some(old) = t.replace(Some(id)) {
-            old.remove();
-        }
+        if let Some(old) = t.replace(Some(id)) { old.remove(); }
     });
     panel.connect_closed(move || {
-        if let Some(id) = tick.take() {
-            id.remove();
-        }
+        if let Some(id) = tick.take() { id.remove(); }
         quick.set_edit(false);
-        notifs.closed();
     });
+    panel
+}
+
+/// Only opening the bell marks messages as read. Keep ii's grouped history.
+pub(super) fn history(shell: &Shell) -> Panel {
+    let notes = notifs::Notifs::new(shell);
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical)
+        .css_classes(["sbr"]).width_request(WIDTH).vexpand(true).build();
+    column.append(&gtk::Label::builder().label("Уведомления").xalign(0.).css_classes(["panel-title"]).build());
+    column.append(notes.root());
+    let panel = Panel::new(shell, "notifications", Placement::Right, Reveal::Right, &column);
+    panel.window().set_resizable(true);
+    let tick = Rc::new(RefCell::new(None::<glib::SourceId>));
+    let (n, timer) = (notes.clone(), tick.clone());
+    panel.connect_opened(move || {
+        n.opened();
+        let list = n.clone();
+        let id = glib::timeout_add_local(Duration::from_secs(60), move || {
+            list.refresh_times();
+            glib::ControlFlow::Continue
+        });
+        if let Some(old) = timer.replace(Some(id)) { old.remove(); }
+    });
+    let closed = notes.clone();
+    panel.connect_closed(move || {
+        if let Some(id) = tick.take() { id.remove(); }
+        closed.closed();
+    });
+    panel.connect_hidden(move || notes.hidden());
     panel
 }
 
@@ -148,7 +184,7 @@ fn header(shell: &Shell, quick: &Rc<toggles::QuickPanel>) -> (gtk::Box, gtk::Lab
         b
     };
 
-    let edit = button("edit", "Edit quick toggles\nLMB to enable/disable\nRMB to toggle size\nScroll to swap position");
+    let edit = button("edit", "Изменить переключатели\nЩелчок — показать или скрыть\nПравая кнопка — размер\nКолесо — порядок");
     let q = quick.clone();
     edit.connect_clicked(move |b| {
         let on = !q.editing();
@@ -164,20 +200,20 @@ fn header(shell: &Shell, quick: &Rc<toggles::QuickPanel>) -> (gtk::Box, gtk::Lab
 
     let s = shell.clone();
     let reload_tip = match shell.niri().backend() {
-        crate::niri::Backend::Hyprland => "Reload Hyprland & yamato",
-        crate::niri::Backend::Niri => "Reload yamato",
-        crate::niri::Backend::None => "Reload",
+        crate::niri::Backend::Hyprland => "Обновить Hyprland и Yamato",
+        crate::niri::Backend::Niri => "Обновить Yamato",
+        crate::niri::Backend::None => "Обновить",
     };
     button("restart_alt", reload_tip).connect_clicked(move |_| reload(&s));
     let s = shell.clone();
-    button("settings", "Settings").connect_clicked(move |_| {
+    button("settings", "Настройки").connect_clicked(move |_| {
         let _ = s.close_panel(NAME);
         if let Err(e) = s.open_panel("settings") {
             log::warn!("sidebar_right: {e}");
         }
     });
     let s = shell.clone();
-    button("power_settings_new", "Session").connect_clicked(move |_| {
+    button("power_settings_new", "Сеанс").connect_clicked(move |_| {
         if let Err(e) = s.open_panel("session") {
             log::warn!("sidebar_right: {e}");
         }
@@ -212,21 +248,21 @@ fn set_uptime(label: &gtk::Label) {
         .ok()
         .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
         .unwrap_or(0.0) as u64;
-    label.set_label(&format!("Up {}", uptime(secs)));
+    label.set_label(&format!("В работе {}", uptime(secs)));
 }
 
-/// ii's format: "2d, 3h, 5m", zero parts left out, minutes when nothing else.
+/// Skip zero units but keep minutes when nothing else is present.
 fn uptime(secs: u64) -> String {
     let (d, h, m) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
     let mut parts = Vec::new();
     if d > 0 {
-        parts.push(format!("{d}d"));
+        parts.push(format!("{d} д"));
     }
     if h > 0 {
-        parts.push(format!("{h}h"));
+        parts.push(format!("{h} ч"));
     }
     if m > 0 || parts.is_empty() {
-        parts.push(format!("{m}m"));
+        parts.push(format!("{m} мин"));
     }
     parts.join(", ")
 }
@@ -279,8 +315,8 @@ mod tests {
 
     #[test]
     fn uptime_reads_like_ii() {
-        assert_eq!(uptime(30), "0m");
-        assert_eq!(uptime(10 * 3600 + 50 * 60), "10h, 50m");
-        assert_eq!(uptime(2 * 86_400 + 3600), "2d, 1h");
+        assert_eq!(uptime(30), "0 мин");
+        assert_eq!(uptime(10 * 3600 + 50 * 60), "10 ч, 50 мин");
+        assert_eq!(uptime(2 * 86_400 + 3600), "2 д, 1 ч");
     }
 }

@@ -54,3 +54,35 @@
 .sys-procs .sys-value {
   min-width: 4em;
 }
+
+.sys-history {
+  min-height: 62px;
+}
+
+.short-output .sys-history { min-height: 0; }
+.sys-cpu { color: var(--accent); }
+.sys-gpu { color: var(--rank-gold); }
+
+.sys-panel { font-family: "Noto Sans", sans-serif; font-size: 14px; border-spacing: 18px; }
+.sys-head { border-bottom: 1px solid var(--line); padding: 3px 2px 15px; }
+.sys-head .icon { font-size: 33px; color: var(--accent); }
+.sys-head .panel-title { font: 680 21px "Space Grotesk", "Noto Sans", sans-serif; }
+.sys-uptime { font-size: 12px; }
+.sys-live, .sys-tables { min-width: 321px; border-spacing: 15px; }
+.sys-body .section-title { color: var(--fg); font: 640 15px "Noto Sans", sans-serif; letter-spacing: 0; }
+.sys-body .sys-gauges { border-spacing: 8px 10px; }
+.sys-body .sys-key { font-size: 12.5px; font-weight: 600; }
+.sys-body .sys-history { min-height: 124px; color: var(--fg-dim); margin-top: 9px; }
+.sys-body .sys-value { min-width: 112px; font-size: 12.5px; }
+.sys-body .sys-temps { font-size: 14px; padding: 9px 0; }
+.sys-body .sys-procs { border-spacing: 9px 8px; }
+.sys-body .sys-table-head { font-size: 12px; }
+.sys-body .sys-procs .sys-value { min-width: 52px; }
+.sys-body .sys-sort { color: var(--accent); padding: 5px 10px; font: 560 12px "Noto Sans", sans-serif; }
+.sys-body .sys-disks { border-spacing: 6px; }
+.short-output .sys-body .sys-history { min-height: 85px; }
+.bar .bar-meters { min-width: 38px; padding: 0 3px; }
+.bar-meters .rack { border-spacing: 3px; }
+.bar-meters .rack meter { min-width: 31px; min-height: 3px; color: var(--accent); }
+.bar-meters .rack meter.gpu { color: var(--rank-gold); }
+.bar-meters .rack meter.ram { color: var(--fg-dim); }

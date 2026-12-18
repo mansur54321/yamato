@@ -1,100 +1,169 @@
-/* settings: the settings panel. Uses the variables and shared classes of base.css;
-   styles restyle it from their style.css. */
-
-.set-panel {
-  min-width: 560px;
-  border-spacing: 14px;
+/* Preferences use the palette and radii of the current desktop. */
+.panel-card.settings { padding: 0; }
+.preferences {
+  --pref-film: color-mix(in srgb, var(--fg) 6%, transparent);
+  --pref-tint: color-mix(in srgb, var(--accent) 15%, transparent);
+  --pref-hairline: color-mix(in srgb, var(--fg) 13%, transparent);
+  --pref-round: min(15px, var(--radius));
+  font-family: "Noto Sans", "Noto Sans CJK JP", sans-serif;
+  font-size: 14px;
+  color: var(--fg);
 }
-
-.set-form {
-  border-spacing: 18px;
-  padding-right: 10px;
+.pref-nav {
+  min-width: 196px;
+  padding: 20px 12px 15px;
+  border-spacing: 5px;
+  border-right: 1px solid var(--pref-hairline);
+  background-color: color-mix(in srgb, var(--fg) 3%, transparent);
+  border-radius: var(--radius) 0 0 var(--radius);
 }
-
-.set-section {
-  border-spacing: 8px;
-}
-
-.set-row {
-  border-spacing: 16px;
-}
-
-.set-names {
-  min-width: 170px;
-}
-
-.set-hint {
-  font-size: 0.85em;
-}
-
-.set-entry {
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-small);
-}
-
-.set-entry:focus-within {
-  border-color: var(--accent);
-}
-
-.set-chips {
-  border-spacing: 6px;
-}
-
-.set-chip,
-.set-button {
-  padding: 3px 9px;
-}
-
-.set-chip:hover,
-.set-button:hover {
-  background: var(--hover);
-}
-
-.set-chip:checked {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.set-save {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.set-foot {
-  border-spacing: 8px;
-}
-
-.set-note {
+.pref-brand { margin: 5px 11px 19px; }
+.pref-brand .icon { color: var(--accent); font-size: 25px; }
+.pref-heading { font-size: 21px; font-weight: 680; color: var(--fg); }
+.pref-brand .pref-heading { font-size: 19px; }
+.preferences .pref-destination {
+  min-height: 42px; padding: 0 13px;
+  border-radius: var(--pref-round);
   color: var(--fg-dim);
+  transition: background-color 165ms ease-out, color 150ms ease-out;
 }
-
-.set-note.error {
-  color: var(--urgent);
+.preferences .pref-destination .icon { font-size: 21px; }
+.pref-destination:hover { background-color: var(--pref-film); color: var(--fg); }
+.preferences .pref-destination:checked {
+  background-color: var(--pref-tint); color: var(--accent); font-weight: 620;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
 }
-
-/* base.css unsets everything, the switch included: draw it again. */
-.set-row switch {
-  min-width: 40px;
-  min-height: 22px;
-  border-radius: 11px;
-  background: var(--line);
-  transition: background-color 140ms ease-out;
+.pref-body { padding: 18px 23px; border-spacing: 14px; }
+.pref-header { padding: 0 0 2px; }
+.preferences .pref-action {
+  padding: 8px 13px; border-radius: var(--pref-round);
+  color: var(--fg); background: var(--pref-film);
+  transition: background-color 150ms ease-out, color 150ms ease-out;
 }
-
-.set-row switch:checked {
-  background: var(--accent);
+.pref-action .icon { font-size: 18px; }
+.pref-action:hover { background: var(--hover); }
+.preferences .pref-close { padding: 8px; border-radius: 20px; }
+.preferences .pref-save, .preferences .pref-action.current { background: var(--accent); color: var(--accent-fg); }
+.preferences .pref-save:disabled { color: var(--fg-dim); background: var(--pref-film); opacity: 0.68; }
+.pref-footer { padding-top: 10px; border-top: 1px solid var(--pref-hairline); }
+.pref-section { padding: 0 6px 0 0; border-spacing: 2px; }
+.pref-appearance { border-spacing: 16px; }
+.pref-cover {
+  min-height: 272px;
+  border-radius: var(--pref-round);
+  background: var(--bar-bg);
 }
-
-.set-row switch slider {
-  min-width: 16px;
-  min-height: 16px;
-  margin: 3px;
-  border-radius: 8px;
-  background: var(--fg);
-  transition: background-color 140ms ease-out, margin 140ms cubic-bezier(0.22, 1, 0.36, 1);
+.pref-gradient {
+  background: linear-gradient(to bottom, transparent 21%, rgba(4,10,24,0.13) 50%, rgba(4,9,21,0.88) 100%);
+  padding: 20px;
+  color: #f8fbff;
 }
-
-.set-row switch:checked slider {
-  background: var(--accent-fg);
+.pref-name { font-family: "Space Grotesk", "Noto Sans", sans-serif; font-size: 39px; font-weight: 700; letter-spacing: -1px; color: white; }
+.pref-layout { font-size: 14px; font-weight: 500; color: #edf4ff; }
+.preferences .pref-change {
+  background-color: rgba(13,22,35,0.68);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.36);
+  color: #fff; margin: 5px 0;
 }
+.preferences .pref-change:hover { background-color: rgba(57,73,89,0.87); }
+.pref-subtitle { font-weight: 640; font-size: 17px; }
+.pref-wall {
+  border: 2px solid transparent;
+  padding: 2px; border-radius: var(--pref-round);
+  transition: transform 165ms ease-out, border-color 155ms ease-out;
+}
+.pref-wall.current { border-color: var(--accent); }
+.pref-print { border-spacing: 6px; }
+.pref-print-name { font-size: 12.5px; padding: 0 3px 5px; color: var(--fg-dim); }
+.pref-wall.current .pref-print-name { color: var(--accent); font-weight: 630; }
+.pref-wall:hover .pref-print-name { color: var(--fg); }
+.pref-wall:hover { transform: translateY(-2px); border-color: var(--fg-dim); }
+.pref-swatch .pref-loading { background: rgba(9,12,20,.85); box-shadow: 0 0 0 5px rgba(9,12,20,.85); }
+.pref-swatch { min-height: 96px; border-radius: min(11px, var(--radius)); background-color: var(--pref-film); }
+.pref-wall-check { margin: 7px; font-size: 15px; padding: 3px; color: var(--accent-fg); background-color: var(--accent); border-radius: 13px; }
+.pref-row { min-height: 61px; padding: 6px 4px; border-bottom: 1px solid var(--pref-hairline); }
+.pref-row:last-child { border: 0; }
+.pref-labels { min-width: 222px; border-spacing: 4px; }
+.pref-caption, .pref-nav-name { font-weight: 550; }
+.pref-hint, .pref-note { font-size: 12.5px; color: var(--fg-dim); }
+.pref-note.error { color: var(--urgent); }
+.preferences .pref-entry {
+  color: var(--fg); background-color: var(--pref-film);
+  border: 1px solid var(--pref-hairline); padding: 9px 12px;
+  border-radius: var(--pref-round);
+}
+.preferences .pref-entry:focus-within { border-color: var(--accent); }
+.pref-module { min-height: 43px; padding: 0 10px; border-radius: var(--pref-round); }
+.pref-module:hover { background-color: var(--pref-film); }
+.preferences switch {
+  min-width: 43px; min-height: 25px; border-radius: 15px;
+  background-color: color-mix(in srgb, var(--fg) 20%, transparent);
+  transition: background-color 150ms ease-out;
+}
+.preferences switch:checked { background-color: var(--accent); }
+.preferences switch slider {
+  min-width: 19px; min-height: 19px; margin: 3px; border-radius: 12px;
+  background-color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.19);
+}
+.preferences switch:checked slider { background: var(--accent-fg); }
+.pref-amount { font-family: "IBM Plex Mono", monospace; color: var(--accent); min-width: 62px; font-size: 13px; }
+.preferences scale { min-height: 28px; padding: 0 8px; }
+.preferences scale trough { min-height: 6px; border-radius: 5px; background: var(--pref-hairline); }
+.preferences scale highlight { min-height: 6px; border-radius: 5px; background: var(--accent); }
+.preferences scale slider {
+  min-width: 16px; min-height: 16px; margin: -5px; border-radius: 14px;
+  background-color: var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+  transition: transform 170ms ease-out;
+}
+.preferences scale:hover slider { transform: scale(1.20); }
+.preferences scale.warmth trough {
+  min-height: 10px; background: linear-gradient(90deg, #ff9547, #ffd585 35%, #fcf9ef 65%, #acd5ff);
+}
+.preferences scale.warmth highlight { background: transparent; }
+.preferences scale.warmth slider { background-color: #f8fafc; box-shadow: 0 0 0 2px #2a3448, 0 2px 5px rgba(0,0,0,0.32); }
+.pref-section .weather-block { margin: 4px 0 7px; border-spacing: 9px; }
+.pref-pair { margin: 8px 4px 12px; }
+.pref-scene { min-height: 158px; border-radius: var(--pref-round); margin-bottom: 8px; }
+.pref-scene-shade { background: rgba(0,0,0,0.35); }
+.pref-scene-sample {
+  min-width: 295px; padding: 10px 16px; margin: 13px;
+  background: var(--card-bg); border-radius: var(--pref-round);
+  box-shadow: inset 0 1px var(--pref-hairline);
+}
+.pref-scene .overlay-resource-value { font-size: 22px; font-weight: 600; }
+.pref-scene .overlay-graph { min-height: 36px; }
+.short-output .pref-scene { min-height: 133px; }
+.pref-pair-cell { border-spacing: 7px; }
+.pref-music, .pref-goals {
+  padding: 16px 18px; margin: 0 2px 10px; border-radius: var(--pref-round);
+  box-shadow: inset 0 1px var(--pref-hairline);
+  background: linear-gradient(120deg, var(--pref-tint), transparent 90%), var(--pref-film);
+  border-spacing: 7px;
+}
+.pref-music .turntable .track, .pref-music .transport:not(.play) { color: var(--fg); }
+.pref-music .turntable .artist, .pref-music .mi-timeline { color: var(--fg-dim); }
+.pref-music .mi-seek { color: var(--echo, var(--accent)); }
+.pref-music .sleeve { min-width: 80px; min-height: 64px; }
+.preferences .pref-row { min-height: 56px; }
+.pref-goals { margin-top: 16px; border-spacing: 10px; }
+.pref-grade { border-spacing: 9px; margin: 10px 0; }
+.pref-grade meter { min-width: 0; min-height: 4px; color: var(--accent); }
+.pref-letter { font: 680 25px "Space Grotesk", "Noto Sans", sans-serif; color: var(--fg-dim); }
+.pref-total, .reached .pref-letter { color: var(--accent); font-weight: 650; }
+.preferences .pref-grade .pref-entry { padding: 8px 2px; font-feature-settings: "tnum"; }
+.pref-hint.error { color: var(--urgent); }
+.preferences .pref-entry.error { border-color: var(--urgent); }
+.short-output .pref-music { padding: 10px 14px; }
+.short-output .pref-music .sleeve { min-width: 65px; min-height: 51px; }
+.short-output .preferences .pref-row { min-height: 48px; }
+.preferences.compact .pref-nav { min-width: 168px; padding: 10px 6px; border-spacing: 2px; }
+.preferences.compact .pref-body { padding: 12px 14px; border-spacing: 8px; }
+.preferences.compact .pref-destination { min-height: 35px; padding: 0 7px; }
+.preferences.compact .pref-brand { margin-bottom: 9px; }
+.preferences.compact .pref-cover { min-height: 176px; }
+.preferences.compact .pref-swatch { min-height: 64px; }
+.preferences.compact .pref-labels { min-width: 144px; }
+.preferences.compact .pref-module { min-height: 34px; padding: 0 3px; }
+.preferences.compact .pref-row { min-height: 44px; }
+.preferences.compact .pref-name { font-size: 28px; }
+.preferences.compact { font-size: 12px; }

@@ -5,9 +5,59 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use gtk::{glib, prelude::*};
+
+/// Tune glibc malloc before threads or GTK start:
+/// - cap arenas to 2 so transient worker threads never hold 64 MB per-thread arenas;
+/// - lower mmap/trim thresholds to 128 KiB so large transient image/decode buffers
+///   are `munmap`ped straight back to the kernel instead of permanently bloating `[heap]`.
+pub fn tune_allocator() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_TRIM_THRESHOLD: i32 = -1;
+        const M_MMAP_THRESHOLD: i32 = -3;
+        const M_ARENA_MAX: i32 = -8;
+        unsafe extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        // SAFETY: called once during single-threaded startup before allocations/threads.
+        unsafe {
+            mallopt(M_ARENA_MAX, 1);
+            mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+            mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+        }
+    }
+}
+
+/// Return free top-of-heap pages back to the OS after heavy transient allocations
+/// (startup, image decoding, panel/overlay unrealize).
+pub fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: glibc `malloc_trim(0)` is thread-safe and idempotent.
+        unsafe {
+            malloc_trim(0);
+        }
+    }
+}
+
+/// Shared HTTP client (one TLS root store & connection pool across agenda, weather, art).
+pub fn http_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .into()
+    })
+}
 
 pub fn config_dir() -> PathBuf {
     glib::user_config_dir().join("yamato")
@@ -218,6 +268,23 @@ pub fn on_press(widget: &impl IsA<gtk::Widget>, f: impl Fn() + 'static) {
     widget.add_controller(click);
 }
 
+/// Busy feedback follows the same animation preference as the panels.
+pub fn spinner() -> gtk::Box {
+    // GtkSpinner fades in too late for short operations. This ring is visible
+    // even with motion disabled and only rotates while its panel is mapped.
+    let indicator = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center)
+        .css_classes(["yamato-busy"]).can_target(false).build();
+    let weak = indicator.downgrade();
+    crate::anim::watch_enabled(&indicator, move |enabled| {
+        if let Some(w) = weak.upgrade() {
+            crate::features::power::set_class(&w, "moving", enabled && w.is_mapped());
+        }
+    });
+    indicator.connect_map(|w| crate::features::power::set_class(w, "moving", crate::anim::motion().enabled));
+    indicator.connect_unmap(|w| w.remove_css_class("moving"));
+    indicator
+}
+
 /// A Material Symbols glyph by ligature name ("volume_up"), as quickshell ii draws
 /// its icons. `.icon` sets the font; `.fill` switches the FILL axis on.
 pub fn icon(name: &str) -> gtk::Label {
@@ -253,12 +320,17 @@ impl<T: ?Sized> Subscribers<T> {
     }
 
     pub fn emit(&self, value: &T) {
+        let len = self.list.borrow().len();
+        if len == 0 {
+            return;
+        }
         let snapshot: Vec<_> = self.list.borrow().clone();
-        let dead: Vec<*const ()> = snapshot
-            .iter()
-            .filter(|f| f(value).is_break())
-            .map(|f| Rc::as_ptr(f) as *const ())
-            .collect();
+        let mut dead: Vec<*const ()> = Vec::new();
+        for f in &snapshot {
+            if f(value).is_break() {
+                dead.push(Rc::as_ptr(f) as *const ());
+            }
+        }
         if !dead.is_empty() {
             self.list
                 .borrow_mut()

@@ -39,6 +39,8 @@ pub struct NetState {
     pub available: bool,
     pub state: u32,
     pub connectivity: u32,
+    pub wireless_enabled: Option<bool>,
+    pub wireless_hw_enabled: Option<bool>,
     pub primary: Option<Primary>,
     pub others: Vec<Conn>,
 }
@@ -92,13 +94,14 @@ impl NetState {
         }
     }
 
-    /// Active WireGuard tunnels, NetworkManager's own and the ones it only sees.
+    /// Active VPNs, including WireGuard and the temporary desktop VLESS interface.
     pub fn tunnels(&self) -> impl Iterator<Item = &Conn> {
         self.primary
             .iter()
             .map(|p| &p.conn)
             .chain(&self.others)
-            .filter(|c| c.kind == "wireguard" && c.activated)
+            .filter(|c| c.activated && (matches!(c.kind.as_str(), "wireguard" | "vpn")
+                || (c.kind == "tun" && c.iface == "yamato-vless")))
     }
 }
 
@@ -151,14 +154,37 @@ impl Network {
         }
     }
 
+    /// Toggles NetworkManager's `WirelessEnabled` property using the shared bus connection.
+    pub fn set_wifi_enabled(&self, on: bool) {
+        let Some(bus) = self.bus.borrow().clone() else {
+            return;
+        };
+        let args = (NM, "WirelessEnabled", on.to_variant()).to_variant();
+        bus.call(
+            Some(NM),
+            NM_PATH,
+            PROPERTIES,
+            "Set",
+            Some(&args),
+            None,
+            gio::DBusCallFlags::NONE,
+            TIMEOUT_MS,
+            gio::Cancellable::NONE,
+            |reply| {
+                if let Err(e) = reply {
+                    log::debug!("network: set WirelessEnabled: {e}");
+                }
+            },
+        );
+    }
+
     fn attach(self: &Rc<Self>, bus: gio::DBusConnection) {
         *self.bus.borrow_mut() = Some(bus.clone());
         let (appeared, vanished) = (Rc::downgrade(self), Rc::downgrade(self));
         // The service lives as long as the shell, so the watch is never removed.
-        let _ = gio::bus_watch_name_on_connection(
+        crate::dbus::watch_service(
             &bus,
             NM,
-            gio::BusNameWatcherFlags::NONE,
             move |_, _, _| {
                 if let Some(network) = appeared.upgrade() {
                     network.sync();
@@ -254,14 +280,28 @@ impl Network {
         let Some(changed) = params.try_child_value(1).and_then(|v| v.get::<Props>()) else {
             return;
         };
+        let mut topology = false;
+        let mut any_diff = false;
         {
             let mut cache = self.cache.borrow_mut();
             let Some(props) = cache.get_mut(key) else {
                 return;
             };
-            props.extend(changed);
+            for (k, v) in changed {
+                if props.get(&k) != Some(&v) {
+                    any_diff = true;
+                    if is_topology_prop(&k) {
+                        topology = true;
+                    }
+                    props.insert(k, v);
+                }
+            }
         }
-        self.sync();
+        if topology {
+            self.sync();
+        } else if any_diff {
+            self.queue_emit();
+        }
     }
 
     fn queue_emit(self: &Rc<Self>) {
@@ -293,6 +333,22 @@ impl Network {
 
 fn root_key() -> Key {
     (NM_PATH.to_owned(), NM)
+}
+
+/// Properties that can change the set of watched NetworkManager objects.
+fn is_topology_prop(name: &str) -> bool {
+    matches!(
+        name,
+        "PrimaryConnection"
+            | "ActiveConnections"
+            | "Devices"
+            | "ActiveConnection"
+            | "ActiveAccessPoint"
+            | "Ip4Config"
+            | "Ip6Config"
+            | "InterfaceFlags"
+            | "DeviceType"
+    )
 }
 
 fn wanted(cache: &Cache) -> HashSet<Key> {
@@ -413,6 +469,8 @@ fn derive(cache: &Cache) -> NetState {
         available: true,
         state: u32_prop(root, "State"),
         connectivity: u32_prop(root, "Connectivity"),
+        wireless_enabled: root.get("WirelessEnabled").and_then(|v| v.get::<bool>()),
+        wireless_hw_enabled: root.get("WirelessHardwareEnabled").and_then(|v| v.get::<bool>()),
         primary,
         others,
     }

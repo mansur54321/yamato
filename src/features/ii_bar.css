@@ -1,3 +1,21 @@
+/* The updater uses the same target and popover on all four bar layouts. */
+.ii-afk { min-width: 28px; min-height: 26px; border-radius: 8px; }
+.ii-afk:hover { background: var(--hover); }
+.ii-afk .ii-afk-icon { font-family: var(--font-icon); font-size: 18px; }
+.ii-afk.updating .ii-afk-icon { color: var(--accent); animation: update-turn 1.6s steps(12) infinite; }
+.ii-afk.failed .ii-afk-icon { color: var(--urgent); }
+.ii-afk-label { font-size: 12px; font-feature-settings: "tnum"; }
+@keyframes update-turn { to { transform: rotate(360deg); } }
+popover.update-info > contents {
+  padding: 16px; background: var(--card-bg); border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line), 0 3px 8px rgba(0,0,0,0.22);
+}
+.update-info .ii-popup-header { font-weight: 680; font-size: 16px; margin-bottom: 5px; }
+.update-info .ii-popup-header .icon { color: var(--accent); }
+.update-info .ii-error { color: var(--urgent); }
+.update-info .ii-afk-action { margin-top: 6px; padding: 7px 12px; border-radius: 9px; background: var(--hover); }
+.update-info .ii-afk-action:hover { color: var(--accent); }
+
 /* ii_bar: baseline styling when `[bar] layout = "ii"` is combined with styles
    that do not ship their own bar.css (yuki, sumi). Styles with bar.css load at
    higher priority and override everything here cleanly. */
@@ -6,6 +24,8 @@
   min-height: 36px;
   padding: 0 6px;
 }
+.bar .mi-more { min-width: 23px; margin: 0 2px; padding: 0 4px; font: 600 12px "Noto Sans", sans-serif; }
+.bar .mi-more:hover { color: var(--accent); background-color: var(--hover); }
 
 .ii-group {
   min-height: 24px;
@@ -66,9 +86,13 @@
 }
 
 .ii-scroll-hint {
-  padding: 2px 10px;
-  border-radius: var(--radius-small);
-  background: var(--card-bg);
-  border: 1px solid var(--line);
-  color: var(--fg);
+  min-width: 24px;
+  color: var(--fg-dim);
+  transition: color 125ms ease-out;
 }
+.ii-left-area .ii-scroll-hint { padding-left: 3px; }
+.ii-right-area .ii-scroll-hint { padding-right: 3px; }
+.ii-bar .ii-scroll-hint.hovered { color: var(--fg); }
+.ii-bar .ii-scroll-hint .icon { margin: 0; padding: 0; min-height: 0; line-height: 1; }
+.ii-bar .ii-scroll-hint .ii-scroll-arrow { font-size: 10px; margin: -1px 0; }
+.ii-bar .ii-scroll-hint .ii-scroll-symbol { font-size: 15px; color: var(--fg); }

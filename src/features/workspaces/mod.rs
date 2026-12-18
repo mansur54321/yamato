@@ -13,12 +13,13 @@ use niri_ipc::{Action, LayoutSwitchTarget, WorkspaceReferenceArg};
 use crate::app::Shell;
 use crate::niri;
 use crate::util;
-use strip::Strip;
+pub(super) use strip::Strip;
 
 pub fn init(_shell: &Shell) {}
 
 pub fn workspaces(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     let strip = Strip::new();
+    super::rail::frames::attach(shell, monitor, &strip);
     strip.set_css_classes(&["module", "workspaces"]);
     strip.set_visible(false);
     let Some(output) = monitor.connector() else {
@@ -29,6 +30,7 @@ pub fn workspaces(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         output: output.into(),
         strip: strip.downgrade(),
         shown: RefCell::default(),
+        last_items: RefCell::default(),
     });
 
     let click = gtk::GestureClick::new();
@@ -70,8 +72,9 @@ pub fn title(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         };
         if changed.windows || changed.workspaces {
             let title = active_title(&s.niri().state(), &output);
-            if let Some(title) = &title {
+            if let Some(title) = &title && label.label() != *title {
                 label.set_label(title);
+                label.set_tooltip_text(Some(title));
             }
             label.set_visible(title.is_some());
         }
@@ -98,8 +101,13 @@ pub fn keyboard(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         if changed.keyboard {
             let layout = switchable_layout(&s.niri().state());
             if let Some(name) = &layout {
-                label.set_label(&layout_code(name));
-                label.set_tooltip_text(Some(name));
+                let code = layout_code(name);
+                if label.label() != code {
+                    label.set_label(&code);
+                }
+                if label.tooltip_text().as_deref() != Some(name.as_str()) {
+                    label.set_tooltip_text(Some(name));
+                }
             }
             label.set_visible(layout.is_some());
         }
@@ -138,12 +146,16 @@ struct Workspaces {
     strip: glib::WeakRef<Strip>,
     /// The strip's items: workspace ids in order, with their labels.
     shown: RefCell<Vec<(u64, gtk::Label)>>,
+    last_items: RefCell<Vec<Item>>,
 }
 
 impl Workspaces {
     fn update(&self, strip: &Strip) {
         let niri = self.shell.niri();
         let items = items(&niri.state(), &self.output, niri.backend() == niri::Backend::Hyprland);
+        if *self.last_items.borrow() == items {
+            return;
+        }
         let same = self.shown.borrow().iter().map(|(id, _)| *id).eq(items.iter().map(|i| i.id));
         if !same {
             log::debug!("workspaces on {}: {} items, rebuilt", self.output, items.len());
@@ -155,9 +167,9 @@ impl Workspaces {
             strip.set_items(&labels);
             *self.shown.borrow_mut() = shown;
         }
-        let shown = self.shown.borrow().clone();
-        for (item, (_, label)) in items.iter().zip(&shown) {
-            label.set_label(&item.label);
+        let shown = self.shown.borrow();
+        for (item, (_, label)) in items.iter().zip(shown.iter()) {
+            if label.label() != item.label { label.set_label(&item.label); }
             set_class(label, "active", item.active);
             set_class(label, "focused", item.focused);
             set_class(label, "urgent", item.urgent);
@@ -166,6 +178,7 @@ impl Workspaces {
         strip.set_active(items.iter().position(|i| i.active));
         set_class(strip, "focused", items.iter().any(|i| i.focused));
         strip.set_visible(!items.is_empty());
+        *self.last_items.borrow_mut() = items;
     }
 
     fn click(&self, x: f64) {

@@ -126,6 +126,14 @@ mod imp {
                 let dy = item.y.value() - f64::from(item.slot);
                 snapshot.save();
                 snapshot.translate(&graphene::Point::new(dx as f32, dy as f32));
+                if crate::anim::motion().glass && !item.leaving && item.x.target() <= 0.0 {
+                    let stretch = (item.x.velocity().abs() / 95.).min(0.082) as f32;
+                    let shrink = 0.13 * x.clamp(0., 1.) as f32;
+                    let at = graphene::Point::new(obj.width() as f32 - 16., item.slot as f32 + 20.);
+                    snapshot.translate(&at);
+                    snapshot.scale(1. - shrink + stretch, 1. - shrink - stretch * 0.55);
+                    snapshot.translate(&graphene::Point::new(-at.x(), -at.y()));
+                }
                 let fade = alpha < 0.999;
                 if fade {
                     snapshot.push_opacity(alpha);
@@ -264,6 +272,7 @@ struct Popup {
     /// Time left on the expiry clock; `None` for popups that wait for the user.
     left: Cell<Option<Duration>>,
     hovered: Cell<bool>,
+    reply_wired: Cell<bool>,
 }
 
 impl Popup {
@@ -288,6 +297,7 @@ struct Popups {
     window: OnceCell<(gtk::Window, PopupStack)>,
     /// Newest first, like the stack.
     shown: RefCell<Vec<Rc<Popup>>>,
+    release: RefCell<Option<glib::SourceId>>,
     ticker: MinuteTicker,
 }
 
@@ -297,6 +307,7 @@ pub fn init(shell: &Shell, service: &Rc<Notifications>) {
         service: service.clone(),
         window: OnceCell::new(),
         shown: RefCell::default(),
+        release: RefCell::default(),
         ticker: MinuteTicker::default(),
     });
     let owner = popups.clone();
@@ -314,6 +325,21 @@ pub fn init(shell: &Shell, service: &Rc<Notifications>) {
         }
         glib::ControlFlow::Continue
     });
+    let weak = Rc::downgrade(&popups);
+    shell.connect_locked(move |&locked| {
+        let Some(popups) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if locked {
+            // Unmap first so `retire_where` -> `stack.remove` jumps synchronously
+            // instead of pausing a slide-out animation until the next popup maps.
+            if let Some((window, _)) = popups.window.get() {
+                window.set_visible(false);
+            }
+            popups.retire_where(|_| true);
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 impl Popups {
@@ -327,6 +353,7 @@ impl Popups {
             Event::Replaced(n) => match self.find(n.id) {
                 Some(popup) if self.service.wants_popup(n) => {
                     popup.card.show(n);
+                    self.wire_reply(&popup);
                     self.arm(&popup, n.expiry());
                 }
                 Some(popup) => self.retire(&popup),
@@ -356,10 +383,11 @@ impl Popups {
     fn window(&self) -> &(gtk::Window, PopupStack) {
         self.window.get_or_init(|| {
             let stack = PopupStack::new();
+            let surface = crate::widgets::RevealBin::new(crate::widgets::Reveal::Fade, &stack);
             let window = gtk::Window::builder()
                 .application(self.shell.app())
                 .css_classes(["yamato-popups"])
-                .child(&stack)
+                .child(&surface)
                 .build();
             window.init_layer_shell();
             window.set_namespace(Some("yamato-popups"));
@@ -375,6 +403,9 @@ impl Popups {
     }
 
     fn show(self: &Rc<Self>, n: &Rc<Notification>) {
+        if let Some(id) = self.release.take() {
+            id.remove();
+        }
         self.make_room();
         let weak = Rc::downgrade(self);
         let id = n.id;
@@ -390,6 +421,7 @@ impl Popups {
             deadline: Cell::default(),
             left: Cell::default(),
             hovered: Cell::default(),
+            reply_wired: Cell::new(false),
         });
         self.connect_pointer(&popup);
         self.shown.borrow_mut().insert(0, popup.clone());
@@ -491,9 +523,18 @@ impl Popups {
                 popups.resume(&popup);
             }
         });
+        self.wire_reply(popup);
+        root.add_controller(motion);
+    }
+
+    fn wire_reply(self: &Rc<Self>, popup: &Rc<Popup>) {
+        if popup.reply_wired.get() {
+            return;
+        }
+        let Some(entry) = popup.card.reply_entry() else { return };
+        popup.reply_wired.set(true);
         // Inline reply inside a toast: grant on-demand keyboard focus while the
         // entry is active and hold the auto-dismiss timer so typing is never cut off.
-        let entry = popup.card.reply_entry();
         let entry_click = gtk::GestureClick::builder()
             .button(gdk::BUTTON_PRIMARY)
             .propagation_phase(gtk::PropagationPhase::Capture)
@@ -519,7 +560,6 @@ impl Popups {
             }
         });
         entry.add_controller(focus);
-        root.add_controller(motion);
     }
 
     /// Primary runs the default action (or retires the popup into history), while
@@ -605,9 +645,11 @@ impl Popups {
         if let Some((_, stack)) = self.window.get() {
             let weak = Rc::downgrade(self);
             stack.remove(popup.card.root(), move || {
-                if let Some(popups) = weak.upgrade() {
-                    popups.hide_if_empty();
-                }
+                glib::idle_add_local_once(move || {
+                    if let Some(popups) = weak.upgrade() {
+                        popups.hide_if_empty();
+                    }
+                });
             });
         }
         let n = popup.card.notification();
@@ -629,12 +671,29 @@ impl Popups {
         }
     }
 
-    fn hide_if_empty(&self) {
+    fn hide_if_empty(self: &Rc<Self>) {
         if let Some((window, stack)) = self.window.get()
             && self.shown.borrow().is_empty()
             && stack.is_empty()
         {
             window.set_visible(false);
+            if self.release.borrow().is_none() {
+                let weak = Rc::downgrade(self);
+                let id = glib::timeout_add_local_once(Duration::from_millis(550), move || {
+                    if let Some(popups) = weak.upgrade() {
+                        popups.release.take();
+                        if let Some((window, stack)) = popups.window.get()
+                            && !window.is_visible()
+                            && popups.shown.borrow().is_empty()
+                            && stack.is_empty()
+                        {
+                            WidgetExt::unrealize(window);
+                            crate::util::trim_heap();
+                        }
+                    }
+                });
+                self.release.replace(Some(id));
+            }
         }
     }
 

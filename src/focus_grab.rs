@@ -115,13 +115,21 @@ pub struct Grab {
     grabs: Rc<Grabs>,
 }
 
-/// Grabs the focus for every visible window of the app, so a click on the bar
-/// isn't "outside"; `on_cleared` runs on a click anywhere else.
-pub fn grab(app: &gtk::Application, on_cleared: impl Fn() + 'static) -> Option<Grab> {
+/// Commit the keyboard target alone first. A bar and a closing sibling may
+/// still be mapped, but neither should get the incoming panel's key events.
+pub fn grab(panel: &gtk::Window, on_cleared: impl Fn() + 'static) -> Option<Grab> {
     let grabs = GRABS.with(|g| g.clone())?;
+    let app = panel.application()?;
+    let surface = panel.surface()?.downcast::<WaylandSurface>().ok()?.wl_surface()?;
     let handle = grabs.queue.borrow().handle();
     let grab = grabs.manager.create_grab(&handle, ());
-    for window in app.windows().iter().filter(|w| w.is_visible()) {
+    grab.add_surface(&surface);
+    grab.commit();
+    // A click on the bar can still switch panels. The desktop counts as outside.
+    for window in app.windows().iter().filter(|w| {
+        w.is_visible() && !w.has_css_class("yamato-panel")
+            && !w.has_css_class("yamato-desktop") && !w.has_css_class("yamato-frequency")
+    }) {
         let surface = window.surface().and_then(|s| s.downcast::<WaylandSurface>().ok());
         if let Some(surface) = surface.and_then(|s| s.wl_surface()) {
             grab.add_surface(&surface);

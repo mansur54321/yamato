@@ -22,6 +22,7 @@ mod imp {
         pub placed: Cell<Option<f64>>,
         /// Place the indicator without sliding on the next allocation.
         pub jump: Cell<bool>,
+        pub sheen: Cell<f32>,
     }
 
     #[glib::object_subclass]
@@ -110,6 +111,18 @@ mod imp {
                 }
             }
             obj.snapshot_child(&self.items, snapshot);
+            let t = self.sheen.get();
+            if t > 0. && let Some(i) = self.active.get()
+                && let Some(rect) = super::children(&self.items).nth(i).and_then(|item| item.compute_bounds(&*obj))
+            {
+                let pos = rect.x() - 14. + t * (rect.width() + 28.);
+                let focus = graphene::Point::new(pos, rect.y() + rect.height() / 2.);
+                let clear = gtk::gdk::RGBA::new(0.77, 0.95, 1., 0.);
+                let tint = gtk::gdk::RGBA::new(0.77, 0.95, 1., 0.46);
+                snapshot.append_radial_gradient(&rect, &focus, 14., 17., 0., 1., &[
+                    gsk::ColorStop::new(0., tint), gsk::ColorStop::new(1., clear)
+                ]);
+            }
         }
     }
 
@@ -171,6 +184,11 @@ impl Strip {
         if self.imp().active.replace(index) != index {
             self.queue_allocate();
         }
+    }
+
+    pub fn set_sheen(&self, value: f32) {
+        self.imp().sheen.set(value);
+        self.queue_draw();
     }
 
     /// The item under `x`, or the nearest one when `x` falls between items.

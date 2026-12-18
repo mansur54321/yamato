@@ -36,7 +36,7 @@ use gtk::{gdk, gdk_pixbuf, gio, glib, graphene, gsk, prelude::*, subclass::prelu
 use gtk4_layer_shell::{Edge, LayerShell};
 
 use self::apple::{Apple, Material, RAMP, SHADES};
-use self::glyphs::{Batch, Mono, Picture, SAMPLES};
+use self::glyphs::{Atlas, Batch, Mono, Picture, SAMPLES};
 use super::winter::{Rng, layer_window, watch_pointer};
 use crate::app::Shell;
 use crate::niri::{Backend, Niri};
@@ -56,6 +56,9 @@ const REVEAL: f32 = 1.3;
 const SWEEP: f32 = 2.8;
 const SWEEP_AT: f32 = 0.4;
 const FPS: u32 = 30;
+/// How far past the screen's sides a glitch may show the slide: its bands tear
+/// up to 140 px sideways.
+const SIDE: f32 = 160.0;
 /// Seconds a new scene takes to appear.
 const FADE: f32 = 0.7;
 /// The apple is redrawn this often; characters do not turn any smoother.
@@ -63,6 +66,15 @@ const APPLE_HZ: f32 = 15.0;
 /// The apple's grid, as a part of the screen's height (and no wider than this
 /// part of its width).
 const APPLE_SIZE: (f32, f32) = (0.52, 0.34);
+/// The scene's process leaves with this when a clip the card was to decode
+/// fails; the shell starts it again with `DECODE=software`.
+const ON_CPU: i32 = 75;
+const DECODE: &str = "YAMATO_SCENE_DECODE";
+
+/// Whether this scene's process decodes its clips on the CPU.
+pub fn software_decoding() -> bool {
+    std::env::var_os(DECODE).is_some_and(|v| v == "software")
+}
 
 /// The apple at a moment: its middle, the width of its grid on screen, how far
 /// it has rolled (degrees), and the grid it is drawn in where it comes to rest.
@@ -73,6 +85,13 @@ struct Pose {
     size: f32,
     roll: f32,
     grid: (usize, usize),
+}
+
+/// The size a picture `aspect` wide to tall takes to cover `w` x `h`, on whole
+/// pixels, so a clip of the screen's width is not resampled.
+fn cover(aspect: f32, w: f32, h: f32) -> (f32, f32) {
+    let aspect = if aspect > 0.0 { aspect } else { 16.0 / 9.0 };
+    if aspect > w / h { ((h * aspect).round(), h) } else { (w, (w / aspect).round()) }
 }
 
 fn smooth(x: f32) -> f32 {
@@ -171,6 +190,7 @@ mod imp {
 
     #[derive(Default)]
     pub struct Scene {
+        pub standalone: Cell<bool>,
         pub spec: RefCell<Rc<style::Scene>>,
         pub mono: RefCell<Option<Rc<Mono>>>,
         pub size: Cell<(i32, i32)>,
@@ -200,15 +220,18 @@ mod imp {
         pub feathers: RefCell<Vec<Feather>>,
         pub feather: OnceCell<[gsk::Path; 2]>,
         pub apple: RefCell<Apple>,
+        /// Cached GSK RenderNode for the 15 Hz apple body + glyphs, keyed by quantized `lit`.
+        pub apple_node: RefCell<Option<(u8, gsk::RenderNode)>>,
         pub yaw: Cell<f32>,
         pub apple_due: Cell<f32>,
-        /// The clip's frame in characters, and the pixels it was read into.
+        /// The clip's frame in characters.
         pub live: RefCell<Option<Picture>>,
-        pub frame: RefCell<Vec<u8>>,
         /// The nodes that draw `live`, kept until the next frame is read, and
         /// when that is due.
         pub live_nodes: RefCell<Option<Vec<gsk::RenderNode>>>,
         pub live_due: Cell<f32>,
+        /// The characters' ink, for putting `live` together as one mask.
+        pub atlas: RefCell<Option<Atlas>>,
         /// The timer that moves the scene; none under a fullscreen window.
         pub tick: RefCell<Option<glib::SourceId>>,
         /// Ticks since the clip gave a frame. While frames come the scene is
@@ -280,6 +303,32 @@ mod imp {
             if glitch < 0.02 {
                 obj.draw(snapshot, slide, w, h);
             } else {
+                // The slide is built once and put down again for every channel
+                // and every band.
+                let whole = {
+                    let one = gtk::Snapshot::new();
+                    obj.draw(&one, slide, w, h);
+                    one.to_node()
+                };
+                // Drawn once into a texture: the renderer otherwise draws the
+                // whole slide again offscreen for each channel and band.
+                let scale = obj.native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale() as f32);
+                let whole = match (&whole, obj.native().and_then(|n| n.renderer())) {
+                    (Some(node), Some(renderer)) => {
+                        // With what lies past the sides, for the bands torn furthest.
+                        let (x, wide) = (-SIDE, w + 2.0 * SIDE);
+                        let scaled = gsk::TransformNode::new(node, Some(&gsk::Transform::new().scale(scale, scale)));
+                        let texture = renderer
+                            .render_texture(&scaled, Some(&graphene::Rect::new(x * scale, 0.0, wide * scale, h * scale)));
+                        Some(gsk::TextureNode::new(&texture, &graphene::Rect::new(x, 0.0, wide, h)).upcast())
+                    }
+                    _ => whole,
+                };
+                let draw = |snapshot: &gtk::Snapshot| {
+                    if let Some(node) = &whole {
+                        snapshot.append_node(node);
+                    }
+                };
                 // The colour channels slide apart: each drawn alone, shifted, and
                 // put together again by taking the lighter.
                 let shift = 2.0 + glitch * 18.0;
@@ -290,7 +339,7 @@ mod imp {
                     snapshot.push_color_matrix(&only, &graphene::Vec4::zero());
                     snapshot.save();
                     snapshot.translate(&graphene::Point::new(dx, 0.0));
-                    obj.draw(snapshot, slide, w, h);
+                    draw(snapshot);
                     snapshot.restore();
                     snapshot.pop();
                 };
@@ -310,7 +359,7 @@ mod imp {
                     let dx = (rng.next() - 0.5) * 2.0 * glitch * 140.0;
                     snapshot.push_clip(&graphene::Rect::new(0.0, y, w, tall));
                     snapshot.translate(&graphene::Point::new(dx, 0.0));
-                    obj.draw(snapshot, slide, w, h);
+                    draw(snapshot);
                     snapshot.translate(&graphene::Point::new(-dx, 0.0));
                     snapshot.pop();
                 }
@@ -480,9 +529,14 @@ impl Scene {
                     }
                 });
                 let shown = path.clone();
+                let standalone = imp.standalone.get();
                 media.connect_error_notify(move |media| {
                     if let Some(e) = media.error() {
                         log::warn!("scene: {}: {e}", shown.display());
+                        if standalone && !software_decoding() {
+                            log::warn!("scene: leaving to decode on the CPU");
+                            leave(ON_CPU);
+                        }
                     }
                 });
                 imp.players.borrow_mut().insert(path.clone(), media.clone());
@@ -926,6 +980,7 @@ impl Scene {
             let lean = (lx.clamp(-1.0, 1.0) * 0.35, ly.clamp(-1.0, 1.0) * 0.12);
             let bitten = spec.slides.get(whose).is_some_and(|slide| slide.bitten);
             imp.apple.borrow_mut().render(rest.grid.0, rest.grid.1, mono.ch / mono.cw, imp.yaw.get(), lean, bitten);
+            imp.apple_node.take();
         }
         // A clip in characters: its frame is drawn small and read back, as often
         // as the apple turns.
@@ -951,9 +1006,7 @@ impl Scene {
             Media::None => {}
             Media::Still(texture) => snapshot.append_texture(texture, &graphene::Rect::new(0.0, 0.0, w, h)),
             Media::Clip(media) => {
-                let aspect = media.intrinsic_aspect_ratio() as f32;
-                let aspect = if aspect > 0.0 { aspect } else { 16.0 / 9.0 };
-                let (dw, dh) = if aspect > w / h { ((h * aspect).round(), h) } else { (w, (w / aspect).round()) };
+                let (dw, dh) = cover(media.intrinsic_aspect_ratio() as f32, w, h);
                 snapshot.save();
                 snapshot.translate(&graphene::Point::new(
                     (-(dw - w) / 2.0).round(),
@@ -969,19 +1022,33 @@ impl Scene {
     fn read_frame(&self, mono: &Mono, loaded: &Loaded, focus: f32) -> Option<Picture> {
         let imp = self.imp();
         let (w, h) = imp.size.get();
-        let (cols, rows) = self.grid(mono);
-        let (gw, gh) = (cols * SAMPLES.0, rows * SAMPLES.1);
+        let grid = self.grid(mono);
+        let (gw, gh) = (grid.0 * SAMPLES.0, grid.1 * SAMPLES.1);
         let small = gtk::Snapshot::new();
         small.scale(SAMPLES.0 as f32 / mono.cw, SAMPLES.1 as f32 / mono.ch);
-        self.pixels(&small, loaded, focus, w as f32, h as f32);
+        // The frame's own texture, as `pixels` places it: through the clip's
+        // paintable the same drawing costs the CPU six times as much.
+        let frame = match &loaded.media {
+            Media::Clip(media) => media.current_image().downcast::<gdk::Texture>().ok(),
+            _ => None,
+        };
+        match frame {
+            Some(texture) => {
+                let (w, h) = (w as f32, h as f32);
+                let (dw, dh) = cover(texture.width() as f32 / texture.height() as f32, w, h);
+                small.translate(&graphene::Point::new((-(dw - w) / 2.0).round(), (-(dh - h) * focus.clamp(0.0, 1.0)).round()));
+                small.append_scaled_texture(&texture, gsk::ScalingFilter::Trilinear, &graphene::Rect::new(0.0, 0.0, dw, dh));
+            }
+            None => self.pixels(&small, loaded, focus, w as f32, h as f32),
+        }
         let node = small.to_node()?;
         let renderer = self.native()?.renderer()?;
         let texture = renderer.render_texture(&node, Some(&graphene::Rect::new(0.0, 0.0, gw as f32, gh as f32)));
-        let mut frame = imp.frame.borrow_mut();
-        frame.resize(gw * gh * 4, 0);
-        // Cairo's ARGB32: blue comes first in memory.
-        texture.download(&mut frame, gw * 4);
-        Some(glyphs::picture(&frame, gw * 4, 4, true, cols, rows, 3))
+        // In the renderer's own order of bytes: nothing is turned around.
+        let mut downloader = gdk::TextureDownloader::new(&texture);
+        downloader.set_format(gdk::MemoryFormat::R8g8b8a8Premultiplied);
+        let (frame, stride) = downloader.download_bytes();
+        Some(glyphs::picture(&frame, stride, 4, false, grid.0, grid.1, 3))
     }
 
     /// Everything of slide `idx`, opaque: the slide and the feathers, the dark
@@ -1083,6 +1150,19 @@ impl Scene {
             None if progress >= 1.0 => {
                 let mut kept = imp.live_nodes.borrow_mut();
                 let nodes = kept.get_or_insert_with(|| {
+                    // One mask for the whole screen of characters: the renderer
+                    // then draws a texture, not forty thousand glyphs a frame.
+                    let native = self.native();
+                    let scale = native.as_ref().and_then(|n| n.surface()).map_or(1.0, |s| s.scale() as f32);
+                    let mut atlas = imp.atlas.borrow_mut();
+                    if !atlas.as_ref().is_some_and(|a| a.fits(mono, scale)) {
+                        *atlas = native.as_ref().and_then(|n| n.renderer()).and_then(|r| Atlas::new(mono, &r, scale));
+                    }
+                    if let Some(atlas) = atlas.as_ref() {
+                        let (w, h) = imp.size.get();
+                        let size = ((w as f32 * scale).ceil() as usize, (h as f32 * scale).ceil() as usize);
+                        return vec![atlas.node(mono, picture, size)];
+                    }
                     let mut batch = Batch::default();
                     for (i, (level, key)) in picture.cells.iter().enumerate() {
                         if *level != 0 {
@@ -1228,40 +1308,49 @@ impl Scene {
             snapshot.scale(k, k);
         }
         snapshot.translate(&graphene::Point::new(-gw / 2.0, -gh / 2.0));
-        let mut batch = Batch::default();
-        let mut run: Option<(u16, u16, u16)> = None;
-        let black = gdk::RGBA::new(0.36 * lit, 0.0, 0.04 * lit, 0.94);
-        let flush = |run: Option<(u16, u16, u16)>| {
-            if let Some((row, from, to)) = run {
-                snapshot.append_color(
-                    &black,
-                    &graphene::Rect::new(
-                        f32::from(from) * mono.cw - 1.0,
-                        f32::from(row) * mono.ch,
-                        f32::from(to - from + 1) * mono.cw + 2.0,
-                        mono.ch,
-                    ),
-                );
-            }
-        };
-        for cell in &apple.cells {
-            run = match run {
-                Some((row, from, to)) if row == cell.row && cell.col == to + 1 => Some((row, from, cell.col)),
-                other => {
-                    flush(other);
-                    Some((cell.row, cell.col, cell.col))
+        let lit_key = (lit.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let mut cached = self.imp().apple_node.borrow_mut();
+        if cached.as_ref().is_none_or(|(k, _)| *k != lit_key) {
+            let local = gtk::Snapshot::new();
+            let mut batch = Batch::default();
+            let mut run: Option<(u16, u16, u16)> = None;
+            let black = gdk::RGBA::new(0.36 * lit, 0.0, 0.04 * lit, 0.94);
+            let flush = |run: Option<(u16, u16, u16)>| {
+                if let Some((row, from, to)) = run {
+                    local.append_color(
+                        &black,
+                        &graphene::Rect::new(
+                            f32::from(from) * mono.cw - 1.0,
+                            f32::from(row) * mono.ch,
+                            f32::from(to - from + 1) * mono.cw + 2.0,
+                            mono.ch,
+                        ),
+                    );
                 }
             };
-            batch.put(
-                mono,
-                i32::from(cell.col),
-                i32::from(cell.row),
-                RAMP[cell.level as usize],
-                apple_color(cell.material, cell.shade),
-            );
+            for cell in &apple.cells {
+                run = match run {
+                    Some((row, from, to)) if row == cell.row && cell.col == to + 1 => Some((row, from, cell.col)),
+                    other => {
+                        flush(other);
+                        Some((cell.row, cell.col, cell.col))
+                    }
+                };
+                batch.put(
+                    mono,
+                    i32::from(cell.col),
+                    i32::from(cell.row),
+                    RAMP[cell.level as usize],
+                    apple_color(cell.material, cell.shade),
+                );
+            }
+            flush(run);
+            batch.draw(mono, &local);
+            *cached = local.to_node().map(|n| (lit_key, n));
         }
-        flush(run);
-        batch.draw(mono, snapshot);
+        if let Some((_, node)) = cached.as_ref() {
+            snapshot.append_node(node);
+        }
         snapshot.restore();
     }
 }
@@ -1275,6 +1364,28 @@ fn socket(pid: &str) -> Result<PathBuf, String> {
     let shell = crate::msg::socket_path()?;
     let stem = shell.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(shell.with_file_name(format!("{stem}-scene-{pid}.sock")))
+}
+
+/// A muted, short-lived view inside the chooser. No second layer, IPC endpoint
+/// or process restart on a failed clip.
+pub(super) fn preview(spec: &style::Scene) -> gtk::Widget {
+    let scene = Scene::new(spec);
+    scene.connect_map(|s| s.set_active(true));
+    scene.connect_unmap(|s| {
+        s.set_active(false);
+        let imp = s.imp();
+        for media in imp.players.borrow().values() {
+            media.clear();
+        }
+        imp.players.borrow_mut().clear();
+        imp.loaded.borrow_mut().clear();
+        imp.live.take();
+        imp.live_nodes.take();
+        imp.atlas.take();
+        imp.apple_node.take();
+        crate::util::trim_heap();
+    });
+    scene.upcast()
 }
 
 /// The shell's half. The scene itself runs in a process of its own (`yamato
@@ -1293,6 +1404,9 @@ struct Keeper {
     retry: Cell<Option<Instant>>,
     /// Game mode is on: everything is the game's, the wallpaper stands still.
     game: Cell<bool>,
+    /// The card could not decode the clips: the CPU does, until the scene
+    /// next rests (a game that filled the card's memory has likely ended).
+    software: Cell<bool>,
 }
 
 struct Child {
@@ -1316,10 +1430,12 @@ impl Keeper {
     /// Starts or stops the process to match the style, the windows and `enabled`.
     fn sync(self: &Rc<Self>) {
         let style = self.shell.style().current();
-        self.game.set(self.shell.niri().backend() == Backend::Hyprland && super::quick::game_mode());
-        let has = self.enabled.get()
-            && !self.game.get()
-            && self.shell.style().meta().scene.as_ref().is_some_and(|s| !s.slides.is_empty());
+        // Window titles change frequently. Static styles never need a blocking
+        // compositor round trip to check whether the scene should be paused.
+        let meta = self.shell.style().meta();
+        let requested = self.enabled.get() && meta.live() && meta.scene.is_some();
+        self.game.set(requested && crate::anim::is_game_mode());
+        let has = requested && !self.game.get();
         let seen = has && covered(self.shell.niri(), &self.shell.monitors()).contains(&false);
         if seen || !has {
             self.hidden.set(None);
@@ -1331,6 +1447,9 @@ impl Keeper {
         let stale = self.child.borrow().as_ref().is_some_and(|child| child.style != style);
         if !has || stale || rested {
             self.stop();
+        }
+        if rested {
+            self.software.set(false);
         }
         if seen && self.child.borrow().is_none() {
             match self.retry.get().map(|at| at.saturating_duration_since(Instant::now())) {
@@ -1359,6 +1478,9 @@ impl Keeper {
             if named.is_file() { named } else { PathBuf::from("yamato") }
         };
         let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDIN_PIPE);
+        if self.software.get() {
+            launcher.setenv(DECODE, "software", true);
+        }
         let argv = [exe.as_os_str(), std::ffi::OsStr::new("scene-host"), std::ffi::OsStr::new(style)];
         let process = match launcher.spawn(&argv) {
             Ok(process) => process,
@@ -1377,6 +1499,11 @@ impl Keeper {
                 return;
             }
             keeper.stop();
+            if mine.has_exited() && mine.exit_status() == ON_CPU && !keeper.software.replace(true) {
+                log::warn!("scene: the card could not decode the clip; again on the CPU");
+                keeper.sync();
+                return;
+            }
             let wait =
                 keeper.put_off(if started.elapsed() > Duration::from_secs(60) { 1 } else { keeper.failures.get() + 1 });
             let how = if mine.has_exited() {
@@ -1407,6 +1534,9 @@ impl Keeper {
             _ => return self.ask(args),
         };
         self.enabled.set(on);
+        if on && self.shell.style().meta().scene.is_some() && !self.shell.style().meta().live() {
+            self.shell.style().remember(&self.shell.style().current(), None)?;
+        }
         self.failures.set(0);
         self.retry.set(None);
         self.sync();
@@ -1421,6 +1551,8 @@ impl Keeper {
                 "off".to_owned()
             } else if self.shell.style().meta().scene.is_none() {
                 "the style has no scene".to_owned()
+            } else if !self.shell.style().meta().live() {
+                "static wallpaper selected".to_owned()
             } else if self.game.get() {
                 "off for game mode: the style's wallpaper is what is shown".to_owned()
             } else if self.hidden.get().is_some() {
@@ -1448,6 +1580,7 @@ pub fn init(shell: &Shell) {
         failures: Cell::default(),
         retry: Cell::default(),
         game: Cell::default(),
+        software: Cell::default(),
     });
     shell.provide(keeper.clone());
     let k = keeper.clone();
@@ -1557,6 +1690,7 @@ pub fn host(app: &gtk::Application, style: &str) -> Result<(), String> {
             let hidden = covered(&niri, &monitors);
             for (monitor, hidden) in monitors.into_iter().zip(hidden) {
                 let scene = Scene::new(&spec);
+                scene.imp().standalone.set(true);
                 watch_pointer(
                     &scene,
                     &monitor,
@@ -1588,7 +1722,7 @@ pub fn host(app: &gtk::Application, style: &str) -> Result<(), String> {
     });
 
     let path = socket(&std::process::id().to_string())?;
-    crate::ipc::serve_at(path.clone(), app, move |args| {
+    crate::ipc::serve_at(path, app, move |args| {
         let scenes = scenes.borrow();
         let each = |f: &dyn Fn(&Scene)| scenes.iter().for_each(|(_, scene, _)| f(scene));
         match args.first().map(String::as_str) {
@@ -1625,26 +1759,32 @@ pub fn host(app: &gtk::Application, style: &str) -> Result<(), String> {
     })?;
     // A unit stopped as a whole ends the scene with the shell: it leaves the way
     // the main loop does, and its socket with it.
-    let a = app.clone();
-    glib_unix::unix_signal_add_local_once(15, move || a.quit());
+    glib_unix::unix_signal_add_local_once(15, || leave(0));
     // The shell holds the other end of stdin: when it goes, so does the scene.
     std::thread::Builder::new()
         .name("yamato-scene-stdin".into())
-        .spawn(move || {
+        .spawn(|| {
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-            // Leaving is the main loop's to do: the renderer and the decoders
-            // are its own. One that is stuck is left without being asked.
-            glib::MainContext::default().invoke(|| {
-                if let Some(app) = gio::Application::default() {
-                    app.quit();
-                }
-            });
-            std::thread::sleep(Duration::from_secs(2));
-            let _ = std::fs::remove_file(&path);
-            std::process::exit(0);
+            leave(0);
         })
         .map_err(|e| format!("scene: thread: {e}"))?;
     Ok(())
+}
+
+/// Ends the scene's process at once, its socket with it. Not the usual way out:
+/// the GL driver's own teardown at exit races GStreamer's GL thread, still
+/// uploading a frame, and crashes (and a core dump of half a gigabyte is
+/// written for every scene that stops). The kernel frees what the card held.
+fn leave(code: i32) -> ! {
+    if let Ok(path) = socket(&std::process::id().to_string()) {
+        let _ = std::fs::remove_file(path);
+    }
+    unsafe extern "C" {
+        fn _exit(code: i32) -> !;
+    }
+    // SAFETY: _exit ends the process without running anything of it; nothing
+    // is left half done that another process could see.
+    unsafe { _exit(code) }
 }
 
 /// Calls `f` a moment after the first of a burst of window events: windows

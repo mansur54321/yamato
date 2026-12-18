@@ -2,3 +2,5 @@ target/
 .worktrees/
 .slices/
 styles/shinigami/clips/*.mp4
+__pycache__/
+*.pyc

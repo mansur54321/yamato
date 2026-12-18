@@ -2,7 +2,7 @@
    460 px wide with 10 px padding, glued to the right edge; quick toggles and the
    bottom group on colLayer1, notification groups on colLayer2. */
 
-.panel-card.sidebar_right {
+.panel-card.sidebar_right, .panel-card.notifications {
   margin: 5px;
   padding: 10px;
   border-radius: 0;

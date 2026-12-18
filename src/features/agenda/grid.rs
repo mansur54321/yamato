@@ -11,7 +11,6 @@ use gtk::{gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
 use super::dates;
 use super::widgets::set_class;
 
-const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
 const MAX_DOTS: usize = 3;
 const DOT: f32 = 4.0;
 const DOT_GAP: f32 = 3.0;
@@ -116,8 +115,8 @@ impl Grid {
             .column_homogeneous(true)
             .focusable(true)
             .build();
-        for (i, kanji) in WEEKDAYS.into_iter().enumerate() {
-            let label = gtk::Label::builder().label(kanji).css_classes(["agenda-wd"]).build();
+        for (i, day) in dates::WEEKDAYS_SHORT.into_iter().enumerate() {
+            let label = gtk::Label::builder().label(day).css_classes(["agenda-wd"]).build();
             match i {
                 5 => label.add_css_class("agenda-sat"),
                 6 => label.add_css_class("agenda-sun"),

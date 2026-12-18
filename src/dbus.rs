@@ -5,6 +5,26 @@ use gtk::{gio, glib, prelude::*};
 
 const TIMEOUT_MS: i32 = 5_000;
 
+/// gio's on-connection watcher unwraps a non-null bus in name-vanished.
+/// GLib passes null if the connection itself closes. Remove lifetime watches
+/// before that signal reaches them, including during session shutdown.
+pub fn watch_service(
+    bus: &gio::DBusConnection,
+    name: &str,
+    appeared: impl Fn(gio::DBusConnection, &str, &str) + 'static,
+    vanished: impl Fn(gio::DBusConnection, &str) + 'static,
+) {
+    let watch = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = watch.clone();
+    bus.connect_closed(move |_, _, _| {
+        if let Some(id) = slot.lock().unwrap().take() {
+            gio::bus_unwatch_name(id);
+        }
+    });
+    let id = gio::bus_watch_name_on_connection(bus, name, gio::BusNameWatcherFlags::NONE, appeared, vanished);
+    *watch.lock().unwrap() = Some(id);
+}
+
 /// Proxy for `iface` at `path`; `changed` runs once it is ready and after every
 /// property change. Nothing runs when the service is missing.
 pub fn watch(

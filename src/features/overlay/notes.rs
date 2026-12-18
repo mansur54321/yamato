@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk::{glib, prelude::*};
+use gtk::{gio, glib, prelude::*};
 
 use crate::util::{self, Subscribers};
 
@@ -16,7 +16,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 const COPIED_FOR: Duration = Duration::from_millis(700);
 const COPY_SIZE: i32 = 20;
 const COPY_MARGIN: i32 = 10;
-const PLACEHOLDER: &str = "Write something here…\nLines starting with \"- \" get a copy button.";
+const PLACEHOLDER: &str = "Напишите заметку…\nДля быстрого копирования начните строку с «- ».";
 
 fn path() -> PathBuf {
     util::state_dir().join("notes.txt")
@@ -31,12 +31,20 @@ fn bullet(line: &str) -> Option<&str> {
     Some(rest.trim()).filter(|t| !t.is_empty())
 }
 
+struct CopyEntry {
+    line: i32,
+    x: i32,
+    y: i32,
+    text: Rc<RefCell<String>>,
+    button: gtk::Button,
+}
+
 struct Notes {
     view: gtk::TextView,
     status: gtk::Label,
     placeholder: gtk::Label,
-    /// Line number and button of each "- item".
-    copies: RefCell<Vec<(i32, gtk::Button)>>,
+    /// Reused copy buttons for "- item" lines so typing does not destroy/recreate widgets.
+    copies: RefCell<Vec<CopyEntry>>,
     pending: RefCell<Option<glib::SourceId>>,
     layout_queued: Cell<bool>,
 }
@@ -88,7 +96,7 @@ pub fn build(closed: &Subscribers<()>) -> gtk::Widget {
     view.buffer().connect_changed(move |buffer| {
         let Some(notes) = weak.upgrade() else { return };
         notes.placeholder.set_visible(buffer.char_count() == 0);
-        notes.status.set_label("Saving...");
+        notes.status.set_label("Сохраняю…");
         if let Some(id) = notes.pending.take() {
             id.remove();
         }
@@ -148,15 +156,26 @@ pub fn build(closed: &Subscribers<()>) -> gtk::Widget {
 impl Notes {
     fn save(&self) {
         let buffer = self.view.buffer();
-        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-        let _ = std::fs::create_dir_all(util::state_dir());
-        match util::write_atomic(&path(), text.as_bytes()) {
-            Ok(()) => self.status.set_label("Saved"),
-            Err(e) => {
-                log::warn!("overlay: {}: {e}", path().display());
-                self.status.set_label("Not saved");
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+        let weak = self.status.downgrade();
+        let save_path = path();
+        let dir = util::state_dir();
+        glib::spawn_future_local(async move {
+            let err = gio::spawn_blocking(move || {
+                let _ = std::fs::create_dir_all(&dir);
+                util::write_atomic(&save_path, text.as_bytes()).map_err(|e| (save_path, e.to_string()))
+            })
+            .await;
+            let Some(status) = weak.upgrade() else { return };
+            match err {
+                Ok(Ok(())) => status.set_label("Сохранено"),
+                Ok(Err((p, e))) => {
+                    log::warn!("overlay: {}: {e}", p.display());
+                    status.set_label("Не удалось сохранить");
+                }
+                Err(_) => status.set_label("Не удалось сохранить"),
             }
-        }
+        });
     }
 
     /// Lines are measured once GTK has laid the new text out.
@@ -175,12 +194,11 @@ impl Notes {
 
     fn place_copies(&self) {
         let view = &self.view;
-        for (_, button) in self.copies.take() {
-            view.remove(&button);
-        }
         let buffer = view.buffer();
         let (x, _) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, view.width() - COPY_MARGIN - COPY_SIZE, 0);
-        let mut copies = Vec::new();
+        let nx = x.max(0);
+        let mut copies = self.copies.borrow_mut();
+        let mut idx = 0;
         for line in 0..buffer.line_count() {
             let Some(start) = buffer.iter_at_line(line) else { continue };
             let mut end = start;
@@ -189,12 +207,32 @@ impl Notes {
             }
             let text = buffer.text(&start, &end, false);
             let Some(item) = bullet(&text) else { continue };
-            let button = copy_button(item.to_owned());
             let rect = view.iter_location(&start);
-            view.add_overlay(&button, x.max(0), rect.y() + (rect.height() - COPY_SIZE) / 2);
-            copies.push((line, button));
+            let ny = rect.y() + (rect.height() - COPY_SIZE) / 2;
+            if let Some(entry) = copies.get_mut(idx) {
+                entry.line = line;
+                if *entry.text.borrow() != item {
+                    *entry.text.borrow_mut() = item.to_owned();
+                }
+                if entry.x != nx || entry.y != ny {
+                    entry.x = nx;
+                    entry.y = ny;
+                    view.move_overlay(&entry.button, nx, ny);
+                }
+            } else {
+                let shared = Rc::new(RefCell::new(item.to_owned()));
+                let button = copy_button(shared.clone());
+                view.add_overlay(&button, nx, ny);
+                copies.push(CopyEntry { line, x: nx, y: ny, text: shared, button });
+            }
+            idx += 1;
         }
-        self.copies.replace(copies);
+        while copies.len() > idx {
+            if let Some(removed) = copies.pop() {
+                view.remove(&removed.button);
+            }
+        }
+        drop(copies);
         self.update_visibility();
     }
 
@@ -206,22 +244,22 @@ impl Notes {
             .unwrap_or_else(|| (buffer.iter_at_mark(&buffer.get_insert()), buffer.iter_at_mark(&buffer.get_insert())));
         let (first, last) = (a.line().min(b.line()), a.line().max(b.line()));
         let focused = self.view.has_focus();
-        for (line, button) in self.copies.borrow().iter() {
-            button.set_visible(!(focused && (first..=last).contains(line)));
+        for entry in self.copies.borrow().iter() {
+            entry.button.set_visible(!(focused && (first..=last).contains(&entry.line)));
         }
     }
 }
 
-fn copy_button(text: String) -> gtk::Button {
+fn copy_button(text: Rc<RefCell<String>>) -> gtk::Button {
     let glyph = util::icon("content_copy");
     let button = gtk::Button::builder()
         .child(&glyph)
-        .tooltip_text("Copy")
+        .tooltip_text("Копировать")
         .focus_on_click(false)
         .css_classes(["overlay-copy"])
         .build();
     button.connect_clicked(move |b| {
-        b.clipboard().set_text(&text);
+        b.clipboard().set_text(&text.borrow());
         glyph.set_label("check");
         let glyph = glyph.clone();
         glib::timeout_add_local_once(COPIED_FOR, move || glyph.set_label("content_copy"));

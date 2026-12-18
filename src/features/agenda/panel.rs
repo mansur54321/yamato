@@ -58,6 +58,7 @@ pub fn build(shell: &Shell, agenda: &Rc<Agenda>, ticker: &Ticker) -> Panel {
     let weak = Rc::downgrade(&view);
     view.grid.connect_changed(move || {
         if let Some(view) = weak.upgrade() {
+            view.render_header();
             view.render_month();
             view.render_events();
             view.agenda.show_month(view.grid.view());
@@ -126,6 +127,8 @@ impl View {
         let kanji = label(&["agenda-kanji", "display"]);
         let date = label(&["agenda-date", "display"]);
         let weekday = label(&["agenda-weekday", "dim"]);
+        date.set_xalign(0.);
+        weekday.set_xalign(0.);
         let day_text = vbox(&["agenda-day-text"]);
         day_text.set_valign(gtk::Align::Center);
         day_text.append(&date);
@@ -157,19 +160,33 @@ impl View {
         header.append(&kanji);
         header.append(&day_text);
         header.append(&rank_box);
+        let day = gtk::Button::builder().css_classes(["agenda-link"]).label("Мой день").build();
+        util::set_pointer(&day);
+        let s = shell.clone();
+        day.connect_clicked(move |_| { let _ = s.open_panel("day"); });
+        let refresh = gtk::Button::builder().child(&util::icon("refresh"))
+            .css_classes(["icon-button"]).tooltip_text("Обновить календарь и задачи").build();
+        let api = agenda.clone();
+        refresh.connect_clicked(move |_| api.refresh());
+        util::set_pointer(&refresh);
+        day_text.set_hexpand(true);
+        header.append(&day);
+        let s = shell.clone();
+        header.connect_map(move |_| day.set_visible(!s.on_bar("day")));
+        header.append(&refresh);
 
         let grid = Grid::new(agenda.today());
         let month = label(&["agenda-month", "display"]);
         month.set_hexpand(true);
         month.set_xalign(0.0);
-        // Room for the longest name, "September 2026": the card keeps its width between months.
+        // Keep the navigation buttons stationary between months.
         month.set_width_chars(14);
         let today_button = gtk::Button::builder()
-            .label("Today")
+            .label("Сегодня")
             .css_classes(["agenda-today-button"])
             .build();
-        let prev = nav_button("‹", "Previous month");
-        let next = nav_button("›", "Next month");
+        let prev = nav_button("‹", "Предыдущий месяц");
+        let next = nav_button("›", "Следующий месяц");
         today_button.connect_clicked(glib::clone!(
             #[weak]
             grid,
@@ -199,11 +216,11 @@ impl View {
         left.append(&weather::panel_block(shell));
 
         let events = vbox(&["agenda-event-list"]);
-        let events_section = section("予定 · EVENTS", &events, EVENTS_HEIGHT, "agenda-events");
+        let events_section = section("События", &events, EVENTS_HEIGHT, "agenda-events");
         let tasks = TaskList::new(agenda, grid.widget().upcast_ref());
-        let tasks_section = section("務 · TASKS", &tasks.root, TASKS_HEIGHT, "agenda-tasks");
+        let tasks_section = section("Задачи", &tasks.root, TASKS_HEIGHT, "agenda-tasks");
         let add_task = gtk::Entry::builder()
-            .placeholder_text("New task, Enter")
+            .placeholder_text("Добавить задачу  ·  Enter")
             .css_classes(["agenda-add-task"])
             .visible(false)
             .build();
@@ -218,6 +235,18 @@ impl View {
         tasks_section.append(&add_task);
         let right = vbox(&["agenda-right"]);
         right.set_size_request(LIST_WIDTH, -1);
+        let connect = gtk::Button::builder().css_classes(["agenda-connect"]).label("Настроить календарь")
+            .visible(agenda.google_status() == Status::Off).build();
+        let s = shell.clone();
+        connect.connect_clicked(move |_| crate::features::settings::topic(&s, "Календарь"));
+        util::set_pointer(&connect);
+        let (api, weak) = (Rc::downgrade(agenda), connect.downgrade());
+        agenda.connect_changed(move || {
+            let (Some(api), Some(connect)) = (api.upgrade(), weak.upgrade()) else { return glib::ControlFlow::Break };
+            connect.set_visible(api.google_status() == Status::Off);
+            glib::ControlFlow::Continue
+        });
+        right.append(&connect);
         right.append(&events_section);
         right.append(&tasks_section);
 
@@ -261,17 +290,17 @@ impl View {
     }
 
     fn render_header(&self) {
-        let today = self.agenda.today();
-        self.kanji.set_label(util::kanji_weekday(today.weekday()));
-        self.date.set_label(&dates::long_date(today));
-        self.weekday.set_label(&format!("{} · {}", dates::weekday(today), today.year()));
+        let selected = self.grid.selected();
+        self.kanji.set_label(&format!("{:02}", selected.day()));
+        self.date.set_label(dates::weekday(selected));
+        self.weekday.set_label(&dates::month_title(selected));
         let rank = self.agenda.rank();
         rank::set_rank_class(&self.rank_box, rank);
         self.rank_box.set_visible(rank.is_some());
         if let Some(rank) = rank {
             self.rank_letter.set_label(LETTERS[rank]);
             self.rank_word.set_label(WORDS[rank]);
-            self.rank_count.set_label(&format!("{} done", self.agenda.completed()));
+            self.rank_count.set_label(&format!("Выполнено {}", self.agenda.completed()));
         }
     }
 
@@ -294,7 +323,7 @@ impl View {
         self.events_section.set_visible(status != Status::Off);
         set_class(&self.events_section, "stale", status == Status::Stale);
         if !self.agenda.has_events() {
-            let text = if status == Status::Loading { "Loading…" } else { "Calendar unavailable" };
+            let text = if status == Status::Loading { "Обновляю…" } else { "Календарь недоступен" };
             self.events.append(&note(text));
             return;
         }
@@ -309,7 +338,7 @@ impl View {
                 set_class(&title, "accent", day == from);
                 self.events.append(&title);
                 if items.is_empty() {
-                    self.events.append(&note("No events"));
+                    self.events.append(&note("Встреч нет"));
                 }
                 for (event, span) in items {
                     let past = day < today || (day == today && event.ended(now));
@@ -326,9 +355,9 @@ impl View {
         self.add_task.set_visible(self.agenda.has_tasks());
         let tasks = self.agenda.all_tasks();
         let empty = match (self.agenda.has_tasks(), status) {
-            (false, Status::Loading) => "Loading…",
-            (false, _) => "Tasks unavailable",
-            (true, _) => "No tasks",
+            (false, Status::Loading) => "Обновляю…",
+            (false, _) => "Задачи недоступны",
+            (true, _) => "Список задач пуст",
         };
         self.tasks.update(&tasks, self.agenda.today(), Local::now(), animate, empty);
     }
@@ -336,7 +365,7 @@ impl View {
 
 fn event_row(event: &Event, span: Span, day: NaiveDate, past: bool) -> gtk::Grid {
     let (time, timed) = match span {
-        Span::AllDay => ("all day".to_owned(), false),
+        Span::AllDay => ("Весь день".to_owned(), false),
         Span::Starts(start) => match event.end {
             EventTime::At(end) if end.date_naive() == day && end > start => {
                 // ASCII hyphen: the pixel font has no en dash, and a fallback glyph smears the rest.
@@ -344,7 +373,7 @@ fn event_row(event: &Event, span: Span, day: NaiveDate, past: bool) -> gtk::Grid
             }
             _ => (dates::clock(start), true),
         },
-        Span::Until(end) => (format!("until {}", dates::clock(end)), true),
+        Span::Until(end) => (format!("до {}", dates::clock(end)), true),
     };
     let mark = ColorMark::new(data_color(&event.color));
     mark.set_valign(gtk::Align::Center);
@@ -551,7 +580,7 @@ impl TaskRow {
         let due = label(&["agenda-due"]);
         let done = gtk::Button::builder()
             .label("✓")
-            .tooltip_text("Complete")
+            .tooltip_text("Завершить")
             .css_classes(["icon-button", "agenda-done", "mono"])
             .valign(gtk::Align::Center)
             .build();
@@ -644,9 +673,9 @@ impl TaskRow {
     }
 }
 
-/// Due label of a task for a later day: "tomorrow" or "Nov 5".
+/// Due label of a task for a later day: "завтра" or "5 ноя".
 pub(super) fn later_label(day: NaiveDate, today: NaiveDate) -> String {
-    if Some(day) == today.succ_opt() { "tomorrow".into() } else { dates::short_date(day) }
+    if Some(day) == today.succ_opt() { "завтра".into() } else { dates::short_date(day) }
 }
 
 fn section(title: &str, content: &impl IsA<gtk::Widget>, height: i32, class: &str) -> gtk::Box {
@@ -657,11 +686,13 @@ fn section(title: &str, content: &impl IsA<gtk::Widget>, height: i32, class: &st
         .build();
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(class == "agenda-tasks")
         .min_content_height(height)
         .max_content_height(height)
         .child(content)
         .build();
     let section = vbox(&["panel-section", class]);
+    section.set_vexpand(class == "agenda-tasks");
     section.append(&title);
     section.append(&scroller);
     section

@@ -8,6 +8,7 @@ mod config;
 mod dbus;
 mod focus_grab;
 mod features;
+mod glass;
 mod global_shortcuts;
 mod hypr;
 mod ipc;

@@ -7,6 +7,10 @@ mod panel;
 mod vpn;
 mod wifi;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
 use gtk::{gdk, glib, prelude::*};
 
 use crate::app::Shell;
@@ -15,9 +19,20 @@ use crate::util;
 use bars::SignalBars;
 pub use nm::{Link, NetState, Network, Status};
 pub use vpn::vpn;
+pub(super) use vpn::net_vpn_sig;
 
 const TUNNEL_GLYPH: &str = "護";
 const WIRED_GLYPH: &str = "線";
+
+pub(super) fn link_icon(state: &NetState) -> &'static str {
+    match (state.status(), state.primary.as_ref().map(|p| &p.link)) {
+        (Status::Connecting, _) => "sync",
+        (Status::Limited, _) => "wifi_off",
+        (Status::Offline, _) => "cloud_off",
+        (_, Some(Link::Wifi { .. })) => "wifi",
+        _ => "language",
+    }
+}
 
 pub fn init(shell: &Shell) {
     shell.provide(Network::new());
@@ -51,36 +66,13 @@ pub fn network(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
         content.append(&gtk::Label::builder().label(tag).css_classes(["net-speed-tag", "dim"]).build());
         content.append(value);
     }
-    let last = std::cell::Cell::new(stats::net_bytes());
-    let show = move || {
-        let now = stats::net_bytes();
-        let then = last.replace(now);
-        let d = speed(now.0.saturating_sub(then.0));
-        let u = speed(now.1.saturating_sub(then.1));
-        if down.label() != d {
-            down.set_label(&d);
-        }
-        if up.label() != u {
-            up.set_label(&u);
-        }
-    };
-    show();
     let button = gtk::Button::builder()
         .css_classes(["module", "network"])
         .child(&content)
         .visible(false)
         .build();
     util::set_pointer(&button);
-    let weak = button.downgrade();
-    glib::timeout_add_seconds_local(1, move || {
-        let Some(btn) = weak.upgrade() else {
-            return glib::ControlFlow::Break;
-        };
-        if btn.is_visible() {
-            show();
-        }
-        glib::ControlFlow::Continue
-    });
+    bind_rates(&button, down, up);
     shell.anchor_panel("network", &button);
     // On press, like the media module: the press takes keyboard focus from the open
     // panel, which closes it before the release, so `clicked` would open it again.
@@ -108,6 +100,101 @@ pub fn network(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     button.upcast()
 }
 
+struct RateSub {
+    widget: glib::WeakRef<gtk::Widget>,
+    cb: Box<dyn Fn(f64, f64)>,
+}
+
+#[derive(Default)]
+struct RateSampler {
+    subs: RefCell<Vec<RateSub>>,
+    timer: RefCell<Option<glib::SourceId>>,
+    last: RefCell<Option<((u64, u64), Instant)>>,
+}
+
+impl RateSampler {
+    fn sync(self: &Rc<Self>) {
+        let mut subs = self.subs.borrow_mut();
+        subs.retain(|s| s.widget.upgrade().is_some());
+        let any_mapped = subs.iter().any(|s| s.widget.upgrade().is_some_and(|w| w.is_mapped()));
+        drop(subs);
+        if any_mapped {
+            if self.timer.borrow().is_none() {
+                *self.last.borrow_mut() = Some((stats::net_bytes(), Instant::now()));
+                let weak = Rc::downgrade(self);
+                let id = glib::timeout_add_seconds_local(1, move || {
+                    let Some(sampler) = weak.upgrade() else {
+                        return glib::ControlFlow::Break;
+                    };
+                    sampler.tick()
+                });
+                *self.timer.borrow_mut() = Some(id);
+            }
+        } else if let Some(id) = self.timer.take() {
+            id.remove();
+            *self.last.borrow_mut() = None;
+        }
+    }
+
+    fn tick(&self) -> glib::ControlFlow {
+        let mut subs = self.subs.borrow_mut();
+        subs.retain(|s| s.widget.upgrade().is_some());
+        if !subs.iter().any(|s| s.widget.upgrade().is_some_and(|w| w.is_mapped())) {
+            drop(subs);
+            *self.timer.borrow_mut() = None;
+            *self.last.borrow_mut() = None;
+            return glib::ControlFlow::Break;
+        }
+        let now = stats::net_bytes();
+        let at = Instant::now();
+        let rates = self.last.borrow_mut().replace((now, at)).map(|(then, start)| {
+            let seconds = at.duration_since(start).as_secs_f64().max(0.05);
+            (
+                now.0.saturating_sub(then.0) as f64 / seconds,
+                now.1.saturating_sub(then.1) as f64 / seconds,
+            )
+        });
+        if let Some((down, up)) = rates {
+            for sub in subs.iter() {
+                if sub.widget.upgrade().is_some_and(|w| w.is_mapped()) {
+                    (sub.cb)(down, up);
+                }
+            }
+        }
+        glib::ControlFlow::Continue
+    }
+}
+
+thread_local! {
+    static RATES: Rc<RateSampler> = Rc::new(RateSampler::default());
+}
+
+/// Subscribes `widget` to the single shared 1 Hz `/proc/net/dev` sampler.
+/// Stops the timer completely whenever no subscribed widget is mapped.
+pub(super) fn subscribe_rates(widget: &impl IsA<gtk::Widget>, f: impl Fn(f64, f64) + 'static) {
+    let sampler = RATES.with(Rc::clone);
+    sampler.subs.borrow_mut().push(RateSub {
+        widget: widget.as_ref().downgrade(),
+        cb: Box::new(f),
+    });
+    let s_map = sampler.clone();
+    widget.connect_map(move |_| s_map.sync());
+    let s_unmap = sampler.clone();
+    widget.connect_unmap(move |_| s_unmap.sync());
+    sampler.sync();
+}
+
+pub(super) fn bind_rates(button: &gtk::Button, down: gtk::Label, up: gtk::Label) {
+    subscribe_rates(button, move |rx_bps, tx_bps| {
+        for (label, bps) in [(&down, rx_bps), (&up, tx_bps)] {
+            let text = speed(bps.round() as u64);
+            if label.label() != text {
+                label.set_label(&text);
+            }
+        }
+    });
+}
+
 /// Bytes per second in at most four characters: 0K … 999K, 1.0M … 9.9M, 10M … 999M, 1.0G.
 fn speed(bytes: u64) -> String {
     let k = bytes as f64 / 1024.0;
@@ -120,7 +207,9 @@ fn speed(bytes: u64) -> String {
 }
 
 fn update_module(button: &gtk::Button, glyph: &gtk::Label, bars: &SignalBars, tunnel: &gtk::Label, state: &NetState) {
-    button.set_visible(state.available);
+    if button.is_visible() != state.available {
+        button.set_visible(state.available);
+    }
     let status = state.status();
     set_class(button, "urgent", is_urgent(state));
     let link = state.primary.as_ref().map(|p| &p.link);
@@ -133,12 +222,21 @@ fn update_module(button: &gtk::Button, glyph: &gtk::Label, bars: &SignalBars, tu
         (Status::Online, Some(Link::Wired { .. })) => WIRED_GLYPH,
         (status, _) => status_glyph(status),
     };
-    glyph.set_label(text);
-    glyph.set_visible(!text.is_empty());
+    if glyph.label() != text {
+        glyph.set_label(text);
+    }
+    if glyph.is_visible() != !text.is_empty() {
+        glyph.set_visible(!text.is_empty());
+    }
     set_class(glyph, "dim", status == Status::Connecting);
-    bars.set_visible(wifi.is_some());
+    if bars.is_visible() != wifi.is_some() {
+        bars.set_visible(wifi.is_some());
+    }
     bars.set_strength(wifi.unwrap_or(0));
-    tunnel.set_visible(state.tunnels().next().is_some());
+    let has_tunnel = state.tunnels().next().is_some();
+    if tunnel.is_visible() != has_tunnel {
+        tunnel.set_visible(has_tunnel);
+    }
 
     let (_, title, subtitle) = headline(state);
     let mut tip = vec![title];
@@ -147,7 +245,10 @@ fn update_module(button: &gtk::Button, glyph: &gtk::Label, bars: &SignalBars, tu
     if !tunnels.is_empty() {
         tip.push(format!("{TUNNEL_GLYPH} WireGuard: {}", tunnels.join(", ")));
     }
-    button.set_tooltip_text(Some(&tip.join("\n")));
+    let tip = tip.join("\n");
+    if button.tooltip_text().as_deref() != Some(tip.as_str()) {
+        button.set_tooltip_text(Some(&tip));
+    }
 }
 
 fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
@@ -173,18 +274,18 @@ fn status_glyph(status: Status) -> &'static str {
 
 fn status_text(state: &NetState) -> &'static str {
     match state.status() {
-        Status::Offline => "offline",
-        Status::Connecting => "connecting…",
-        Status::Limited if state.connectivity == 2 => "sign-in required",
-        Status::Limited => "no internet access",
-        Status::Online => "online",
+        Status::Offline => "Нет связи",
+        Status::Connecting => "Подключение…",
+        Status::Limited if state.connectivity == 2 => "Требуется вход",
+        Status::Limited => "Нет интернета",
+        Status::Online => "В сети",
     }
 }
 
 /// Glyph, title and subtitle shared by the panel header and the bar tooltip.
 fn headline(state: &NetState) -> (&'static str, String, String) {
     if !state.available {
-        return (status_glyph(Status::Online), "Network".into(), "NetworkManager unavailable".into());
+        return (status_glyph(Status::Online), "Сеть".into(), "Нет связи с NetworkManager".into());
     }
     let status = state.status();
     match &state.primary {
@@ -193,14 +294,14 @@ fn headline(state: &NetState) -> (&'static str, String, String) {
             p.conn.name.clone(),
             format!("{} · {}", kind_label(&p.conn.kind), status_text(state)),
         ),
-        None if status == Status::Offline => (status_glyph(status), "Offline".into(), String::new()),
-        None => (status_glyph(status), "Network".into(), status_text(state).into()),
+        None if status == Status::Offline => (status_glyph(status), "Нет связи".into(), String::new()),
+        None => (status_glyph(status), "Сеть".into(), status_text(state).into()),
     }
 }
 
 fn kind_label(kind: &str) -> &str {
     match kind {
-        "802-3-ethernet" => "Wired",
+        "802-3-ethernet" => "Ethernet",
         "802-11-wireless" => "Wi-Fi",
         "wireguard" => "WireGuard",
         "vpn" => "VPN",
@@ -208,19 +309,19 @@ fn kind_label(kind: &str) -> &str {
         "tun" => "Tunnel",
         "bond" => "Bond",
         "vlan" => "VLAN",
-        "gsm" | "cdma" => "Mobile",
+        "gsm" | "cdma" => "Мобильная сеть",
         other => other,
     }
 }
 
 fn kind_glyph(kind: &str) -> &'static str {
     match kind {
-        "802-3-ethernet" => WIRED_GLYPH,
-        "802-11-wireless" => "波",
-        "wireguard" => TUNNEL_GLYPH,
-        "vpn" | "tun" => "隧",
-        "bridge" => "橋",
-        _ => "網",
+        "802-3-ethernet" => "lan",
+        "802-11-wireless" => "wifi",
+        "wireguard" | "vpn" | "tun" => "shield_lock",
+        "bridge" | "bond" | "vlan" => "hub",
+        "gsm" | "cdma" => "signal_cellular_alt",
+        _ => "language",
     }
 }
 
@@ -229,10 +330,10 @@ fn report(state: &NetState) -> String {
         return "NetworkManager is not available".into();
     }
     let status = match state.status() {
-        Status::Offline => "offline",
+        Status::Offline => "Нет связи",
         Status::Connecting => "connecting",
         Status::Limited => "limited",
-        Status::Online => "online",
+        Status::Online => "В сети",
     };
     let mut lines = vec![format!(
         "status: {status} (state {}, connectivity {})",

@@ -1,0 +1,46 @@
+layout {
+    gaps 11
+    focus-ring {
+        on
+        width 2
+        active-gradient from="#72f4eb" to="#469aaf" angle=80
+        inactive-color "#262f44"
+        urgent-color "#ff729a"
+    }
+    border { off; }
+    shadow {
+        on
+        softness 20
+        offset x=0 y=5
+        color "#0206169a"
+        inactive-color "#03081555"
+    }
+    tab-indicator {
+        active-color "#72f4eb"
+        inactive-color "#262f44"
+        urgent-color "#ff729a"
+    }
+    insert-hint { color "#72f4eb46"; }
+}
+overview { backdrop-color "#0b101e"; }
+window-rule {
+    geometry-corner-radius 13
+    clip-to-geometry true
+}
+animations {
+    workspace-switch { spring damping-ratio=1.0 stiffness=1070 epsilon=0.0001; }
+    window-open { duration-ms 195; curve "ease-out-cubic"; }
+    window-close { duration-ms 135; curve "ease-out-cubic"; }
+    window-movement { spring damping-ratio=0.98 stiffness=1090 epsilon=0.0001; }
+    horizontal-view-movement { spring damping-ratio=1.0 stiffness=1050 epsilon=0.0001; }
+    overview-open-close { spring damping-ratio=0.94 stiffness=940 epsilon=0.0001; }
+}
+blur {
+    passes 2
+    offset 3.0
+    noise 0.012
+}
+layer-rule {
+    match namespace="^yamato-(bar|desktop|agenda|weather|media|overview|instruments|settings|network|audio|bluetooth|vpn|sidebar_right|quick|session|osd|popups|system|wallpaper|keys)$"
+    background-effect { blur true; }
+}

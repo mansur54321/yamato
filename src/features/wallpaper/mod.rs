@@ -1,14 +1,12 @@
 //! The "wallpaper" panel (Ctrl+Super+T), quickshell ii's wallpaper selector
 //! (WallpaperSelectorContent.qml): quick folders on the left, an address bar, a
-//! four-column grid of previews and a floating toolbar with search. A picked
-//! image goes through `yamato-wallpaper set`, i.e. ii's switchwall.sh, which also
-//! regenerates the Material colours.
+//! grid of thumbnails and a floating toolbar with search. Space or a secondary
+//! click previews a picture before applying it through `yamato-wallpaper set`.
 //!
-//! Previews are the freedesktop "large" thumbnails ii uses; missing ones are made
-//! on two worker threads, only for cells on screen, and written back to the cache.
-//! Textures live while the panel is open.
+//! Two workers use freedesktop thumbnails for large directories and larger
+//! images for collections of up to four prints. Textures live while open.
 
-mod thumbs;
+pub(super) mod thumbs;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -28,14 +26,70 @@ use crate::widgets::Reveal;
 const WIDTH: i32 = 1178;
 const HEIGHT: i32 = 668;
 const COLUMNS: u32 = 4;
-/// Grid width / 4 / (4 / 3), ii's cellHeight.
+/// Normal tile height. Small image-only collections use two wider columns.
 const CELL_HEIGHT: i32 = 193;
-/// The thumbnail area of a cell, for cropping previews to it.
-const THUMB: (i32, i32) = (229, 145);
+const WIDE_HEIGHT: i32 = 246;
 const EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "webp", "avif", "bmp", "svg"];
 
 pub fn init(shell: &Shell) {
+    let s = shell.clone();
+    shell.style().connect_changed(move |_| {
+        // Drop any cached album posters from the previous style.
+        if let Some(album) = s.get::<Album>() {
+            album.posters.borrow_mut().clear();
+        }
+        glib::ControlFlow::Continue
+    });
     shell.register_panel("wallpaper", build);
+    shell.register_command("background", "[still|live|selected STYLE FILE]  current theme wallpaper", |s, args| {
+        let style = s.style();
+        match args {
+            [] => {
+                let meta = style.meta();
+                if meta.live() { Ok("live".into()) }
+                else { Ok(meta.background().unwrap_or_default().display().to_string()) }
+            }
+            [cmd] if cmd == "still" => Ok(style.meta().background().unwrap_or_default().display().to_string()),
+            [cmd] if cmd == "live" => style.remember(&style.current(), None).map(|_| "live".into()),
+            [cmd, name] if cmd == "begin" && *name == style.current() => {
+                crate::style::cancel_background_job();
+                Ok(String::new())
+            }
+            [cmd, name, path] if cmd == "selected" => style.remember(name, Some(Path::new(path))).map(|_| String::new()),
+            _ => Err("usage: background [still|live|selected STYLE FILE]".into()),
+        }
+    });
+}
+
+pub(super) fn collection(shell: &Shell) -> PathBuf {
+    shell.style().meta().wallpaper.as_deref()
+        .and_then(Path::parent)
+        .filter(|p| p.ends_with("walls") && p.is_dir())
+        .map_or_else(default_dir, Path::to_owned)
+}
+
+// The settings cover and gallery share the first frame of the current
+// album. Hold only small posters, never full originals or live widgets.
+struct Album {
+    dir: PathBuf,
+    listing: std::cell::OnceCell<(SystemTime, Vec<Entry>)>,
+    posters: RefCell<HashMap<PathBuf, Poster>>,
+}
+
+#[allow(dead_code)]
+struct Poster {
+    modified: SystemTime,
+    image: gdk::Texture,
+    swatch: gdk::Texture,
+}
+
+pub(super) fn poster(shell: &Shell, path: &Path, small: bool) -> Option<gdk::Texture> {
+    let album = shell.get::<Album>()?;
+    let real = path.canonicalize().ok()?;
+    let posters = album.posters.borrow();
+    let poster = posters.get(&real)?;
+    if real.metadata().ok()?.modified().ok()? != poster.modified { return None; }
+    Some(if small { poster.swatch.clone() } else { poster.image.clone() })
 }
 
 #[derive(Clone)]
@@ -51,6 +105,8 @@ struct Item {
     picture: gtk::Picture,
     folder: gtk::Image,
     name: gtk::Label,
+    playing: gtk::Label,
+    active: gtk::Label,
     pos: Cell<u32>,
     path: RefCell<String>,
 }
@@ -63,16 +119,26 @@ struct State {
     history_at: Cell<usize>,
     /// ii's breadcrumb keeps the deeper path while going up it.
     crumb: RefCell<PathBuf>,
-    listing: RefCell<Vec<Entry>>,
-    shown: RefCell<Vec<Entry>>,
+    listing: RefCell<Vec<Rc<Entry>>>,
+    shown: RefCell<Vec<Rc<Entry>>>,
     model: gtk::StringList,
     current: Cell<u32>,
     items: RefCell<Vec<Rc<Item>>>,
     textures: RefCell<HashMap<String, gdk::Texture>>,
     failed: RefCell<HashSet<String>>,
     thumbs: thumbs::Loader,
-    /// (done, queued) for the progress bar.
-    progress_count: Cell<(u32, u32)>,
+    loading: Cell<bool>,
+    empty: gtk::Label,
+    preview: gtk::Revealer,
+    large: gtk::Stack,
+    spectrum: gtk::Overlay,
+    shell: Shell,
+    apply_preview: gtk::Button,
+    caption: gtk::Label,
+    decoding: Cell<bool>,
+    preview_path: RefCell<Option<String>>,
+    pending: RefCell<HashSet<String>>,
+    completed: Cell<usize>,
     /// Bumped on every folder load so stale async listings are ignored.
     load_gen: Cell<u64>,
     dark: Cell<bool>,
@@ -90,13 +156,15 @@ struct State {
 
 fn build(shell: &Shell) -> Panel {
     let root = gtk::Box::builder().css_classes(["wps"]).build();
-    root.set_size_request(WIDTH, HEIGHT);
 
     // Left: "Pick a wallpaper" and the quick folders.
     let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(false).css_classes(["wps-side"]).build();
-    side.append(&gtk::Label::builder().label("Pick a wallpaper").xalign(0.0).css_classes(["wps-title"]).build());
+    side.append(&gtk::Label::builder().label("Обои").xalign(0.0).css_classes(["wps-title"]).build());
+    let live = gtk::Button::builder().label("Живой фон").css_classes(["wps-place", "wps-live"]).build();
+    side.append(&live);
     let places_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wps-places"]).build();
-    side.append(&places_box);
+    side.append(&gtk::ScrolledWindow::builder().child(&places_box).vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).build());
     root.append(&side);
 
     // Right: the address bar over the grid.
@@ -121,7 +189,7 @@ fn build(shell: &Shell) -> Panel {
     address_stack.add_named(&address, Some("entry"));
     address_bar.append(&address_stack);
     let edit = icon_button("edit", "wps-address-button");
-    edit.set_tooltip_text(Some("Edit directory"));
+    edit.set_tooltip_text(Some("Изменить путь"));
     address_bar.append(&edit);
     main.append(&address_bar);
 
@@ -143,6 +211,8 @@ fn build(shell: &Shell) -> Panel {
         .build();
     scroller.set_overflow(gtk::Overflow::Hidden);
     let region = gtk::Overlay::builder().child(&scroller).vexpand(true).build();
+    let empty = gtk::Label::builder().can_target(false).css_classes(["dim", "wps-empty"]).build();
+    region.add_overlay(&empty);
     let progress = gtk::ProgressBar::builder().valign(gtk::Align::Start).visible(false).css_classes(["wps-progress"]).build();
     region.add_overlay(&progress);
 
@@ -152,34 +222,85 @@ fn build(shell: &Shell) -> Panel {
         .css_classes(["wps-toolbar"])
         .build();
     let picker = icon_button("open_in_new", "wps-tool");
-    picker.set_tooltip_text(Some("Use the system file picker instead"));
+    picker.set_tooltip_text(Some("Выбрать файл"));
     let random = icon_button("ifl", "wps-tool");
-    random.set_tooltip_text(Some("Pick random from this folder"));
+    random.set_tooltip_text(Some("Случайные обои из этой папки"));
+    let inspect = icon_button("fullscreen", "wps-tool");
+    inspect.set_tooltip_text(Some("Предпросмотр · пробел или правая кнопка"));
     let konachan = icon_button("cloud_download", "wps-tool");
-    konachan.set_tooltip_text(Some("Random wallpaper from Konachan"));
+    konachan.set_tooltip_text(Some("Случайные обои с Konachan"));
     let mode_button = icon_button("dark_mode", "wps-tool");
-    mode_button.set_tooltip_text(Some("Click to toggle light/dark mode\n(applied when wallpaper is chosen)"));
+    mode_button.set_tooltip_text(Some("Светлая или тёмная палитра ii"));
     let mode = mode_button.child().and_downcast::<gtk::Label>().expect("icon label");
-    let search = gtk::Entry::builder().placeholder_text("Search wallpapers").css_classes(["wps-search"]).build();
+    let search = gtk::Entry::builder().placeholder_text("Найти обои").css_classes(["wps-search"]).build();
     let close = icon_button("close", "wps-tool");
-    close.set_tooltip_text(Some("Cancel wallpaper selection"));
-    for w in [picker.upcast_ref::<gtk::Widget>(), random.upcast_ref(), konachan.upcast_ref(), mode_button.upcast_ref(), search.upcast_ref(), close.upcast_ref()] {
+    close.set_tooltip_text(Some("Закрыть галерею"));
+    for w in [picker.upcast_ref::<gtk::Widget>(), random.upcast_ref(), konachan.upcast_ref(), mode_button.upcast_ref(), inspect.upcast_ref(), search.upcast_ref(), close.upcast_ref()] {
         toolbar.append(w);
     }
     region.add_overlay(&toolbar);
+    let large = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(190)
+        .vexpand(true)
+        .build();
+    for slot in ["a", "b"] {
+        let print = gtk::Picture::builder().can_shrink(true).content_fit(gtk::ContentFit::Contain).build();
+        large.add_named(&print, Some(slot));
+    }
+    // Drop the previous preview texture as soon as the crossfade ends.
+    large.connect_transition_running_notify(|stack| {
+        if stack.is_transition_running() { return; }
+        let other = if stack.visible_child_name().as_deref() == Some("a") { "b" } else { "a" };
+        if let Some(print) = stack.child_by_name(other).and_downcast::<gtk::Picture>() {
+            print.set_paintable(gdk::Paintable::NONE);
+        }
+    });
+    let caption = gtk::Label::builder().hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+    let strip = gtk::Box::builder().spacing(8).build();
+    let leave = icon_button("grid_view", "wps-tool");
+    let prev = icon_button("chevron_left", "wps-tool");
+    let next = icon_button("chevron_right", "wps-tool");
+    let apply = gtk::Button::builder().label("Применить").css_classes(["chip", "wps-apply"]).build();
+    leave.set_tooltip_text(Some("Вернуться к галерее · Esc"));
+    prev.set_tooltip_text(Some("Назад · ←"));
+    next.set_tooltip_text(Some("Вперёд · →"));
+    for w in [leave.upcast_ref::<gtk::Widget>(), prev.upcast_ref(), caption.upcast_ref(), next.upcast_ref(), apply.upcast_ref()] {
+        strip.append(w);
+    }
+    let viewer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["wps-preview"]).build();
+    let stage = gtk::Overlay::builder().child(&large).vexpand(true).overflow(gtk::Overflow::Hidden).build();
+    let spectrum = gtk::Overlay::builder().can_target(false).build();
+    stage.add_overlay(&spectrum);
+    viewer.append(&stage);
+    viewer.append(&strip);
+    let preview = gtk::Revealer::builder()
+        .can_target(false)
+        .transition_type(gtk::RevealerTransitionType::Crossfade)
+        .transition_duration(150)
+        .child(&viewer)
+        .build();
+    region.add_overlay(&preview);
     main.append(&region);
     root.append(&main);
 
     let panel = Panel::new(shell, "wallpaper", Placement::TopCenter, Reveal::Down, &root);
+    let s = shell.clone();
+    live.connect_clicked(move |_| {
+        if let Err(e) = s.run_command(&["background".into(), "live".into()]) {
+            log::warn!("wallpaper: {e}");
+        } else { let _ = s.close_panel("wallpaper"); }
+    });
 
-    let (thumbs, results) = thumbs::Loader::new(THUMB);
+    let (thumbs, results) = thumbs::Loader::new();
+    let start = collection(shell);
     let state = Rc::new(State {
         me: Default::default(),
         panel: RefCell::new(Some(panel.clone())),
-        dir: RefCell::new(default_dir()),
+        dir: RefCell::new(start.clone()),
         history: Default::default(),
         history_at: Cell::new(0),
-        crumb: RefCell::new(default_dir()),
+        crumb: RefCell::new(start.clone()),
         listing: Default::default(),
         shown: Default::default(),
         model,
@@ -188,7 +309,18 @@ fn build(shell: &Shell) -> Panel {
         textures: Default::default(),
         failed: Default::default(),
         thumbs,
-        progress_count: Cell::new((0, 0)),
+        loading: Cell::new(false),
+        empty,
+        preview,
+        large,
+        spectrum,
+        shell: shell.clone(),
+        apply_preview: apply.clone(),
+        caption,
+        decoding: Cell::new(false),
+        preview_path: RefCell::default(),
+        pending: RefCell::default(),
+        completed: Cell::new(0),
         load_gen: Cell::new(0),
         dark: Cell::new(true),
         wallpaper: Default::default(),
@@ -203,9 +335,29 @@ fn build(shell: &Shell) -> Panel {
         progress,
     });
     *state.me.borrow_mut() = Rc::downgrade(&state);
-    state.history.borrow_mut().push(default_dir());
+    state.history.borrow_mut().push(start.clone());
+    let previous = RefCell::new(start);
+    let w = Rc::downgrade(&state);
+    inspect.connect_clicked(move |_| {
+        if let Some(s) = w.upgrade() { s.preview_current(); }
+    });
+    let w = Rc::downgrade(&state);
+    leave.connect_clicked(move |_| {
+        if let Some(s) = w.upgrade() { s.hide_preview(); }
+    });
+    for (button, delta) in [(prev, -1), (next, 1)] {
+        let w = Rc::downgrade(&state);
+        button.connect_clicked(move |_| {
+            if let Some(s) = w.upgrade() { s.step_preview(delta); }
+        });
+    }
+    let w = Rc::downgrade(&state);
+    apply.connect_clicked(move |_| {
+        if let Some(s) = w.upgrade() { s.activate(s.current.get()); }
+    });
 
     for (icon, name, path) in places() {
+        if path.is_none() && !icon.is_empty() { continue; }
         let button = gtk::Button::builder().focus_on_click(false).css_classes(["wps-place"]).build();
         let row = gtk::Box::builder().spacing(5).build();
         let glyph = util::icon(icon);
@@ -253,6 +405,7 @@ fn build(shell: &Shell) -> Panel {
         let list_item = obj.downcast_ref::<gtk::ListItem>().expect("list item");
         if let Some(item) = state.item_for(list_item) {
             state.thumbs.unwant(&item.path.borrow());
+            item.pos.set(u32::MAX);
             item.picture.set_paintable(gdk::Paintable::NONE);
             item.path.borrow_mut().clear();
         }
@@ -328,9 +481,9 @@ fn build(shell: &Shell) -> Panel {
     });
     let focus = gtk::EventControllerFocus::new();
     let s = search.clone();
-    focus.connect_enter(move |_| s.set_placeholder_text(Some("Search wallpapers")));
+    focus.connect_enter(move |_| s.set_placeholder_text(Some("Найти обои")));
     let s = search.clone();
-    focus.connect_leave(move |_| s.set_placeholder_text(Some("Hit \"/\" to search")));
+    focus.connect_leave(move |_| s.set_placeholder_text(Some("Нажмите / для поиска")));
     search.add_controller(focus);
 
     // ii's key map, ahead of the entries.
@@ -358,24 +511,50 @@ fn build(shell: &Shell) -> Panel {
 
     // The panel keeps the state alive; everything else holds weak refs.
     let s = state.clone();
+    let desktop = shell.clone();
     panel.connect_opened(move || {
+        let meta = desktop.style().meta();
+        live.set_visible(meta.has_live());
+        super::power::set_class(&live, "toggled", meta.live());
+        let monitor = desktop.focused_monitor();
+        let size = monitor.as_ref().map(|m| m.geometry());
+        root.set_size_request(
+            size.map_or(WIDTH, |r| (r.width() - 48).clamp(480, WIDTH)),
+            size.map_or(HEIGHT, |r| (r.height() - 100).clamp(320, HEIGHT)),
+        );
         s.dark.set(super::sidebar_right::toggles::is_dark(&colors_path()));
         s.show_mode();
-        *s.wallpaper.borrow_mut() = current_wallpaper().unwrap_or_default();
+        let output = monitor.and_then(|m| m.connector());
+        *s.wallpaper.borrow_mut() = crate::style::displayed_image(output.as_deref())
+            .map(|p| p.to_string_lossy().into_owned())
+            .or_else(current_wallpaper)
+            .unwrap_or_default();
         s.edit_address(false);
-        s.load();
+        // This panel survives a style change. Follow a different collection
+        // while preserving folder navigation when reopening the same style.
+        let album = collection(&desktop);
+        if *previous.borrow() != album {
+            previous.replace(album.clone());
+            s.search.set_text("");
+            if *s.dir.borrow() != album && album.is_dir() {
+                s.navigate(&album);
+            } else {
+                s.load();
+            }
+        } else {
+            s.load();
+        }
         s.search.grab_focus();
     });
     let w = Rc::downgrade(&state);
     panel.connect_closed(move || {
         let Some(s) = w.upgrade() else { return };
-        // Drop the cells' textures and the cache: nothing is kept while closed.
         s.load_gen.set(s.load_gen.get().wrapping_add(1));
-        s.model.splice(0, s.model.n_items(), &[]);
-        s.shown.borrow_mut().clear();
-        s.textures.borrow_mut().clear();
-        s.progress_count.set((0, 0));
-        s.progress.set_visible(false);
+        s.loading.set(true);
+    });
+    let w = Rc::downgrade(&state);
+    panel.connect_hidden(move || {
+        if let Some(s) = w.upgrade() { s.reset(); }
     });
     panel
 }
@@ -451,15 +630,26 @@ impl State {
             *self.crumb.borrow_mut() = dir.clone();
         }
         *self.dir.borrow_mut() = dir;
+        self.load();
+    }
+
+    fn reset(&self) {
+        self.hide_preview();
+        self.loading.set(true);
+        self.model.splice(0, self.model.n_items(), &[]);
+        self.listing.borrow_mut().clear();
+        self.shown.borrow_mut().clear();
         self.textures.borrow_mut().clear();
         self.failed.borrow_mut().clear();
-        self.progress_count.set((0, 0));
+        self.pending.borrow_mut().clear();
+        self.completed.set(0);
         self.progress.set_visible(false);
-        self.load();
+        self.empty.set_visible(false);
     }
 
     /// Re-reads the folder off the main thread and redraws the address bar and quick folders.
     fn load(&self) {
+        self.reset();
         let dir = self.dir.borrow().clone();
         self.show_crumbs();
         for (path, button, glyph) in self.places.borrow().iter() {
@@ -469,26 +659,55 @@ impl State {
         }
         let generation = self.load_gen.get().wrapping_add(1);
         self.load_gen.set(generation);
+        if let Some(album) = self.shell.get::<Album>().filter(|album| album.dir == dir)
+            && let Some((stamp, entries)) = album.listing.get()
+            && dir.metadata().and_then(|m| m.modified()).is_ok_and(|t| t == *stamp)
+        {
+            self.show_entries(entries.clone());
+            return;
+        }
         let weak = self.me.borrow().clone();
         gtk::glib::spawn_future_local(async move {
-            let entries = gtk::gio::spawn_blocking(move || list(&dir)).await.unwrap_or_default();
+            let entries = gio::spawn_blocking(move || list(&dir)).await.ok().flatten();
             let Some(s) = weak.upgrade().filter(|s| s.load_gen.get() == generation) else { return };
-            *s.listing.borrow_mut() = entries;
-            s.current.set(0);
-            s.refilter();
-            s.grid.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+            let Some(entries) = entries else {
+                s.empty.set_label("Не удалось прочитать папку. Выбери другую.");
+                s.empty.set_visible(true);
+                return;
+            };
+            s.show_entries(entries);
         });
     }
 
+    fn show_entries(&self, entries: Vec<Entry>) {
+        let columns = if entries.len() <= 4 && entries.iter().all(|e| !e.is_dir) { 2 } else { COLUMNS };
+        self.grid.set_min_columns(columns);
+        self.grid.set_max_columns(columns);
+        *self.listing.borrow_mut() = entries.into_iter().map(Rc::new).collect();
+        self.loading.set(false);
+        self.refilter();
+    }
+
     fn refilter(&self) {
-        let query = self.search.text().to_lowercase();
-        let shown: Vec<Entry> = self.listing.borrow().iter().filter(|e| e.is_dir || matches(&query, &e.name)).cloned().collect();
-        let paths: Vec<&str> = shown.iter().map(|e| e.path.as_str()).collect();
-        *self.shown.borrow_mut() = shown.clone();
+        if self.loading.get() { return; }
+        self.hide_preview();
+        let query = self.search.text().trim().to_lowercase();
+        let shown: Vec<_> = self.listing.borrow().iter()
+            .filter(|e| query.is_empty() || matches(&query, &e.name)).cloned().collect();
+        let current = shown.iter().position(|e| e.path == *self.wallpaper.borrow()).unwrap_or(0) as u32;
+        self.current.set(current);
+        self.empty.set_label(if query.is_empty() {
+            "В этой папке нет изображений"
+        } else {
+            "Ничего не нашлось. Esc очистит поиск."
+        });
+        self.empty.set_visible(shown.is_empty());
+        self.shown.replace(shown);
+        let entries = self.shown.borrow();
+        let paths: Vec<_> = entries.iter().map(|e| e.path.as_str()).collect();
         self.model.splice(0, self.model.n_items(), &paths);
-        let last = (shown.len() as u32).saturating_sub(1);
-        if self.current.get() > last {
-            self.current.set(last);
+        if !entries.is_empty() {
+            self.grid.scroll_to(current, gtk::ListScrollFlags::NONE, None);
         }
         self.refresh_items();
     }
@@ -498,8 +717,12 @@ impl State {
             self.crumbs.remove(&child);
         }
         let crumb = self.crumb.borrow().clone();
-        let parts = crumb_parts(&crumb);
-        let current = crumb_parts(&self.dir.borrow()).len() - 1;
+        let dir = self.dir.borrow().clone();
+        let (parts, current) = if let Some(name) = album_name(&dir) {
+            (vec![("Темы".into(), crate::style::styles_dir()), (name, dir)], 1)
+        } else {
+            (crumb_parts(&crumb), crumb_parts(&dir).len() - 1)
+        };
         for (i, (label, target)) in parts.iter().enumerate() {
             let button = gtk::Button::builder().label(label.as_str()).focus_on_click(false).css_classes(["wps-crumb"]).build();
             set_class(&button, "toggled", i == current);
@@ -538,7 +761,6 @@ impl State {
 
     fn new_item(self: &Rc<Self>) -> Rc<Item> {
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wps-item"]).build();
-        root.set_height_request(CELL_HEIGHT);
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
             .can_shrink(true)
@@ -546,21 +768,32 @@ impl State {
             .css_classes(["wps-thumb"])
             .build();
         picture.set_overflow(gtk::Overflow::Hidden);
-        let folder = gtk::Image::builder().pixel_size(THUMB.1).vexpand(true).visible(false).build();
+        let folder = gtk::Image::builder().pixel_size(92).margin_bottom(28).vexpand(true).visible(false).build();
         let name = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .justify(gtk::Justification::Center)
+            .hexpand(true).xalign(0.).single_line_mode(true)
             .css_classes(["wps-name"])
             .build();
-        root.append(&picture);
-        root.append(&folder);
-        root.append(&name);
-        let item = Rc::new(Item { root, picture, folder, name, pos: Cell::new(u32::MAX), path: Default::default() });
+        let surface = gtk::Overlay::builder().css_classes(["wps-print"])
+            .overflow(gtk::Overflow::Hidden).vexpand(true).hexpand(true).build();
+        surface.add_overlay(&picture);
+        surface.add_overlay(&folder);
+        let line = gtk::Box::builder().spacing(7).css_classes(["wps-caption"]).valign(gtk::Align::End).build();
+        let playing = util::icon("graphic_eq");
+        let active = util::icon("check_circle");
+        active.add_css_class("fill");
+        line.append(&playing);
+        line.append(&name);
+        line.append(&active);
+        surface.add_overlay(&line);
+        root.append(&surface);
+        util::set_pointer(&root);
+        let item = Rc::new(Item { root, picture, folder, name, playing, active, pos: Cell::new(u32::MAX), path: Default::default() });
 
         let hover = gtk::EventControllerMotion::new();
         let (w, i) = (Rc::downgrade(self), Rc::downgrade(&item));
         hover.connect_enter(move |_, _, _| {
-            if let (Some(s), Some(i)) = (w.upgrade(), i.upgrade()) {
+            if let (Some(s), Some(i)) = (w.upgrade(), i.upgrade()) && !s.preview.reveals_child() {
                 s.set_current(i.pos.get());
             }
         });
@@ -573,6 +806,15 @@ impl State {
             }
         });
         item.root.add_controller(click);
+        let preview = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        let (w, i) = (Rc::downgrade(self), Rc::downgrade(&item));
+        preview.connect_pressed(move |_, _, _, _| {
+            if let (Some(s), Some(i)) = (w.upgrade(), i.upgrade()) {
+                s.set_current(i.pos.get());
+                s.preview_current();
+            }
+        });
+        item.root.add_controller(preview);
         self.items.borrow_mut().push(item.clone());
         item
     }
@@ -584,21 +826,33 @@ impl State {
 
     fn bind(&self, item: &Item, pos: u32) {
         let Some(entry) = self.shown.borrow().get(pos as usize).cloned() else { return };
+        let wide = self.grid.max_columns() == 2;
+        item.root.set_height_request(if wide { WIDE_HEIGHT } else { CELL_HEIGHT });
         item.pos.set(pos);
         *item.path.borrow_mut() = entry.path.clone();
-        item.name.set_label(&entry.name);
+        let responsive = super::media::frequency::matches(Path::new(&entry.path));
+        item.playing.set_visible(responsive);
+        set_class(&item.root, "album", wide);
+        if !entry.is_dir && album_name(&self.dir.borrow()).is_some() {
+            item.name.set_label(title(&entry.name));
+        } else {
+            item.name.set_label(&entry.name);
+        }
+        item.root.set_tooltip_text(if entry.is_dir { None } else if responsive {
+            Some("Реагирует на звук · Пробел для просмотра")
+        } else { Some("Пробел или правая кнопка для просмотра") });
         item.picture.set_visible(!entry.is_dir);
         item.folder.set_visible(entry.is_dir);
         if entry.is_dir {
             item.folder.set_icon_name(Some(&folder_icon(&entry)));
             item.picture.set_paintable(gdk::Paintable::NONE);
-        } else if let Some(texture) = self.textures.borrow().get(&entry.path) {
-            item.picture.set_paintable(Some(texture));
+        } else if let Some(texture) = self.thumbnail(&entry.path) {
+            item.picture.set_paintable(Some(&texture));
         } else {
             item.picture.set_paintable(gdk::Paintable::NONE);
-            if !self.failed.borrow().contains(&entry.path) && self.thumbs.want(&entry.path) {
-                let (done, queued) = self.progress_count.get();
-                self.progress_count.set((done, queued + 1));
+            if !self.failed.borrow().contains(&entry.path) {
+                self.thumbs.want(&entry.path, wide);
+                self.pending.borrow_mut().insert(entry.path.clone());
                 self.show_progress();
             }
         }
@@ -606,16 +860,20 @@ impl State {
     }
 
     fn thumbnail_done(&self, path: String, outcome: thumbs::Outcome) {
-        self.thumbs.answered(&path);
-        let (done, queued) = self.progress_count.get();
-        self.progress_count.set((done + 1, queued));
+        let wanted = self.thumbs.answered(&path);
+        if !self.pending.borrow_mut().remove(&path) { return; }
+        if !wanted {
+            self.show_progress();
+            return;
+        }
+        self.completed.set(self.completed.get() + 1);
         match outcome {
             thumbs::Outcome::Done(decoded) => {
                 let texture = decoded.texture();
                 for item in self.items.borrow().iter().filter(|i| *i.path.borrow() == path) {
                     item.picture.set_paintable(Some(&texture));
                 }
-                if self.shown.borrow().iter().any(|e| e.path == path) {
+                {
                     let mut cache = self.textures.borrow_mut();
                     // Keep the in-memory thumbnail cache bounded when browsing huge folders.
                     if cache.len() >= 96 {
@@ -631,9 +889,9 @@ impl State {
             }
             // Scrolled away before its turn; a cell showing it again asks again.
             thumbs::Outcome::Skipped => {
-                if self.items.borrow().iter().any(|i| *i.path.borrow() == path) && self.thumbs.want(&path) {
-                    let (done, queued) = self.progress_count.get();
-                    self.progress_count.set((done, queued + 1));
+                if self.thumbs.want(&path, self.grid.max_columns() == 2) {
+                    self.pending.borrow_mut().insert(path);
+                    self.completed.set(self.completed.get() - 1);
                 }
             }
         }
@@ -641,21 +899,23 @@ impl State {
     }
 
     fn show_progress(&self) {
-        let (done, queued) = self.progress_count.get();
-        if done >= queued {
-            self.progress_count.set((0, 0));
+        let done = self.completed.get();
+        let pending = self.pending.borrow().len();
+        if pending == 0 {
+            self.completed.set(0);
             self.progress.set_visible(false);
             return;
         }
-        self.progress.set_fraction(f64::from(done) / f64::from(queued));
+        self.progress.set_fraction(done as f64 / (done + pending) as f64);
         self.progress.set_visible(true);
     }
 
     fn style_item(&self, item: &Item) {
         let current = item.pos.get() == self.current.get();
-        let active = !current && *item.path.borrow() == *self.wallpaper.borrow();
+        let active = !item.path.borrow().is_empty() && *item.path.borrow() == *self.wallpaper.borrow();
         set_class(&item.root, "current", current);
         set_class(&item.root, "active", active);
+        item.active.set_visible(active);
     }
 
     fn refresh_items(&self) {
@@ -668,8 +928,9 @@ impl State {
         if pos as usize >= self.shown.borrow().len() {
             return;
         }
-        self.current.set(pos);
-        self.refresh_items();
+        if self.current.replace(pos) != pos {
+            self.refresh_items();
+        }
     }
 
     fn move_current(&self, delta: i64) {
@@ -680,6 +941,100 @@ impl State {
         let pos = (i64::from(self.current.get()) + delta).clamp(0, len - 1) as u32;
         self.set_current(pos);
         self.grid.scroll_to(pos, gtk::ListScrollFlags::NONE, None);
+    }
+
+    fn hide_preview(&self) {
+        self.spectrum.set_child(gtk::Widget::NONE);
+        if self.preview_path.take().is_none() { return; }
+        self.preview.set_reveal_child(false);
+        self.preview.set_can_target(false);
+        for slot in ["a", "b"] {
+            if let Some(print) = self.large.child_by_name(slot).and_downcast::<gtk::Picture>() {
+                print.set_paintable(gdk::Paintable::NONE);
+            }
+        }
+    }
+
+    fn thumbnail(&self, path: &str) -> Option<gdk::Texture> {
+        self.textures.borrow().get(path).cloned().or_else(|| {
+            if self.grid.max_columns() == 2 { poster(&self.shell, Path::new(path), false) } else { None }
+        })
+    }
+
+    fn preview_current(&self) {
+        let entries = self.shown.borrow();
+        let Some(entry) = entries.get(self.current.get() as usize).filter(|e| !e.is_dir) else { return };
+        // The small print is already decoded. Show it during the opening
+        // transition until the full preview is ready.
+        if !self.preview.reveals_child()
+            && let Some(print) = self.large.visible_child().and_downcast::<gtk::Picture>()
+            && let Some(thumbnail) = self.thumbnail(&entry.path)
+        {
+            print.set_paintable(Some(&thumbnail));
+        }
+        self.preview.set_can_target(true);
+        self.preview.set_reveal_child(true);
+        self.spectrum.set_child(gtk::Widget::NONE);
+        let name = if album_name(&self.dir.borrow()).is_some() { title(&entry.name) } else { &entry.name };
+        if let Some(motif) = super::media::frequency::motif(Path::new(&entry.path)) {
+            self.caption.set_label(&format!("{name}  ·  {motif}  ·  В такт музыке"));
+        } else {
+            self.caption.set_label(name);
+        }
+        self.apply_preview.set_sensitive(false);
+        self.preview_path.replace(Some(entry.path.clone()));
+        // Coalesce held arrow keys. Only decode the latest request once the
+        // current job finishes, and never replace a newer selection with it.
+        if self.decoding.replace(true) { return; }
+        let mut path = entry.path.clone();
+        let weak = self.me.borrow().clone();
+        glib::spawn_future_local(async move {
+            loop {
+                let file = PathBuf::from(&path);
+                let image = gio::spawn_blocking(move || thumbs::enlarged(&file)).await.ok().flatten();
+                let Some(s) = weak.upgrade() else { return };
+                let Some(request) = s.preview_path.borrow().clone() else {
+                    s.decoding.set(false);
+                    return;
+                };
+                if request != path {
+                    path = request;
+                    continue;
+                }
+                // Never flash an empty surface between two decoded prints.
+                let slot = if s.large.visible_child_name().as_deref() == Some("a") { "b" } else { "a" };
+                if let Some(print) = s.large.child_by_name(slot).and_downcast::<gtk::Picture>() {
+                    let texture = image.map(thumbs::Decoded::texture);
+                    print.set_paintable(texture.as_ref());
+                    s.large.set_visible_child_name(slot);
+                    s.apply_preview.set_sensitive(texture.is_some());
+                    if texture.is_some() && super::media::frequency::matches(Path::new(&path)) {
+                        s.spectrum.set_child(Some(&super::media::frequency::preview(
+                            &s.shell, Path::new(&path), gtk::ContentFit::Contain,
+                        )));
+                    }
+                }
+                if !s.apply_preview.is_sensitive() {
+                    s.caption.set_label("Не удалось открыть изображение");
+                }
+                s.decoding.set(false);
+                return;
+            }
+        });
+    }
+
+    fn step_preview(&self, delta: i64) {
+        let entries = self.shown.borrow();
+        let n = entries.len() as i64;
+        for step in 1..n {
+            let pos = (i64::from(self.current.get()) + step * delta).rem_euclid(n);
+            if !entries[pos as usize].is_dir {
+                self.set_current(pos as u32);
+                self.grid.scroll_to(pos as u32, gtk::ListScrollFlags::NONE, None);
+                self.preview_current();
+                break;
+            }
+        }
     }
 
     /// A folder opens; an image becomes the wallpaper and the panel closes.
@@ -694,17 +1049,18 @@ impl State {
 
     fn apply(&self, path: &str) {
         util::spawn_argv(&[&script(), "set", path, "--mode", self.mode_name()]);
-        self.search.set_text("");
         self.close();
+        self.search.set_text("");
     }
 
     fn random(&self) {
-        let images: Vec<String> = self.shown.borrow().iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+        let images: Vec<_> = self.shown.borrow().iter()
+            .filter(|e| !e.is_dir && e.path != *self.wallpaper.borrow()).cloned().collect();
         if images.is_empty() {
             return;
         }
         let i = glib::random_int_range(0, images.len() as i32) as usize;
-        self.apply(&images[i]);
+        self.apply(&images[i].path);
     }
 
     // ---- keyboard -----------------------------------------------------------------
@@ -726,6 +1082,16 @@ impl State {
             }
             return Stop;
         }
+        if self.preview.reveals_child() {
+            match key {
+                gdk::Key::Escape | gdk::Key::space => self.hide_preview(),
+                gdk::Key::Left | gdk::Key::Up => self.step_preview(-1),
+                gdk::Key::Right | gdk::Key::Down => self.step_preview(1),
+                gdk::Key::Return | gdk::Key::KP_Enter if self.apply_preview.is_sensitive() => self.activate(self.current.get()),
+                _ => {}
+            }
+            return Stop;
+        }
         let in_search = self.search.has_focus() || self.search.focus_child().is_some();
         let typed = !self.search.text().is_empty();
         match key {
@@ -741,16 +1107,13 @@ impl State {
             gdk::Key::Left | gdk::Key::Right | gdk::Key::Home | gdk::Key::End if in_search && typed => return Proceed,
             gdk::Key::Left => self.move_current(-1),
             gdk::Key::Right => self.move_current(1),
-            gdk::Key::Up => self.move_current(-i64::from(COLUMNS)),
-            gdk::Key::Down => self.move_current(i64::from(COLUMNS)),
-            gdk::Key::Page_Up => self.move_current(-i64::from(COLUMNS * 3)),
-            gdk::Key::Page_Down => self.move_current(i64::from(COLUMNS * 3)),
-            gdk::Key::Home => self.set_current(0),
-            gdk::Key::End => {
-                let last = self.shown.borrow().len().saturating_sub(1) as u32;
-                self.set_current(last);
-                self.grid.scroll_to(last, gtk::ListScrollFlags::NONE, None);
-            }
+            gdk::Key::Up => self.move_current(-i64::from(self.grid.max_columns())),
+            gdk::Key::Down => self.move_current(i64::from(self.grid.max_columns())),
+            gdk::Key::Page_Up => self.move_current(-i64::from(self.grid.max_columns() * 3)),
+            gdk::Key::Page_Down => self.move_current(i64::from(self.grid.max_columns() * 3)),
+            gdk::Key::Home => self.move_current(-i64::from(u32::MAX)),
+            gdk::Key::End => self.move_current(i64::from(u32::MAX)),
+            gdk::Key::space if !typed || ctrl => self.preview_current(),
             gdk::Key::Return | gdk::Key::KP_Enter => self.activate(self.current.get()),
             gdk::Key::l | gdk::Key::L if ctrl => self.edit_address(true),
             _ if in_search => return Proceed,
@@ -841,18 +1204,83 @@ fn colors_path() -> PathBuf {
 fn places() -> Vec<(&'static str, &'static str, Option<PathBuf>)> {
     let special = |d| glib::user_special_dir(d);
     let mut places = vec![
-        ("home", "Home", Some(glib::home_dir())),
-        ("docs", "Documents", special(glib::UserDirectory::Documents)),
-        ("download", "Downloads", special(glib::UserDirectory::Downloads)),
-        ("image", "Pictures", Some(pictures())),
-        ("movie", "Videos", special(glib::UserDirectory::Videos)),
+        ("home", "Домашняя", Some(glib::home_dir())),
+        ("docs", "Документы", special(glib::UserDirectory::Documents)),
+        ("download", "Загрузки", special(glib::UserDirectory::Downloads)),
+        ("image", "Изображения", Some(pictures())),
+        ("movie", "Видео", special(glib::UserDirectory::Videos)),
         ("", "---", None),
-        ("wallpaper", "Wallpapers", Some(default_dir())),
+        ("wallpaper", "Мои обои", Some(default_dir())),
     ];
+    for (name, label) in [("akane", "Akane"), ("dmc", "DMC"), ("fuyu", "Fuyu"), ("ii", "ii"),
+        ("kami", "Kami"), ("miku", "Miku"), ("nagi", "Nagi"), ("shinigami", "Shinigami"),
+        ("sumi", "Sumi"), ("yoru", "Yoru"), ("yuki", "Yuki")] {
+        let prints = crate::style::styles_dir().join(name).join("walls");
+        if prints.is_dir() { places.push(("landscape", label, Some(prints))); }
+    }
     if ii_config().is_some_and(|c| c["policies"]["weeb"] == 1) {
         places.push(("favorite", "Homework", Some(pictures().join("homework"))));
     }
     places
+}
+
+pub(super) fn cover(shell: &Shell) -> gtk::Picture {
+    let photo = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).can_target(false).build();
+    let s = shell.clone();
+    let last = Rc::new(RefCell::new(None));
+    let last_map = last.clone();
+    photo.connect_map(move |photo| {
+        let output = s.focused_monitor().and_then(|m| m.connector());
+        let meta = s.style().meta();
+        let path = if meta.live() { meta.background() } else {
+            crate::style::displayed_image(output.as_deref()).or_else(|| meta.background())
+        };
+        if *last_map.borrow() == path && photo.paintable().is_some() { return; }
+        last_map.replace(path.clone());
+        if let Some(path) = path {
+            if let Some(cached) = poster(&s, &path, false) {
+                photo.set_paintable(Some(&cached));
+                return;
+            }
+            photo.set_paintable(gdk::Paintable::NONE);
+            let weak = photo.downgrade();
+            let (last, expected) = (last_map.clone(), path.clone());
+            glib::spawn_future_local(async move {
+                let img = gio::spawn_blocking(move || thumbs::preview(&path, true)).await;
+                if let (Some(p), Ok(Some(img))) = (weak.upgrade(), img)
+                    && p.is_mapped()
+                    && last.borrow().as_ref() == Some(&expected) {
+                    p.set_paintable(Some(&img.texture()));
+                }
+            });
+        } else {
+            photo.set_paintable(gdk::Paintable::NONE);
+        }
+    });
+    photo.connect_unmap(move |photo| {
+        photo.set_paintable(gdk::Paintable::NONE);
+        last.replace(None);
+    });
+    photo
+}
+
+pub(super) fn title(name: &str) -> &str {
+    match name {
+        "room.jpg" => "Зимний вечер",
+        "street.jpg" => "Снежная улица",
+        _ => name.split_once(" - ").map_or(name, |(label, _)| label),
+    }
+}
+
+fn album_name(dir: &Path) -> Option<String> {
+    let theme = dir.strip_prefix(crate::style::styles_dir()).ok()?;
+    if theme.components().count() != 2 || !theme.ends_with("walls") { return None; }
+    let name = theme.parent()?.file_name()?.to_str()?;
+    Some(match name {
+        "dmc" => "DMC".to_owned(),
+        "ii" => "ii".to_owned(),
+        _ => { let mut chars = name.chars(); format!("{}{}", chars.next()?.to_uppercase(), chars.as_str()) }
+    })
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -885,8 +1313,11 @@ fn matches(query: &str, name: &str) -> bool {
 
 /// The folder as ii's FolderListModel shows it: no hidden entries, folders first,
 /// then images newest first.
-fn list(dir: &Path) -> Vec<Entry> {
-    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+fn list(dir: &Path) -> Option<Vec<Entry>> {
+    let read = std::fs::read_dir(dir).ok()?;
+    // awww stores the real path. Resolve a linked styles directory just once
+    // per listing while keeping navigation in the user's original folder.
+    let real = dir.canonicalize().ok();
     let mut entries: Vec<(Entry, SystemTime)> = read
         .flatten()
         .filter_map(|e| {
@@ -894,21 +1325,29 @@ fn list(dir: &Path) -> Vec<Entry> {
             if name.starts_with('.') {
                 return None;
             }
-            let path = e.path();
+            let mut path = e.path();
             let meta = std::fs::metadata(&path).ok()?;
             let is_dir = meta.is_dir();
             if !is_dir {
+                if !meta.is_file() { return None; }
                 let ext = path.extension()?.to_string_lossy().to_lowercase();
                 if !EXTENSIONS.contains(&ext.as_str()) {
                     return None;
+                }
+                if e.file_type().is_ok_and(|t| t.is_symlink()) {
+                    path = path.canonicalize().ok()?;
+                } else if let Some(real) = &real {
+                    path = real.join(e.file_name());
                 }
             }
             let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             Some((Entry { path: path.to_string_lossy().into_owned(), name, is_dir }, mtime))
         })
         .collect();
-    entries.sort_by(|(a, at), (b, bt)| b.is_dir.cmp(&a.is_dir).then(bt.cmp(at)));
-    entries.into_iter().map(|(e, _)| e).collect()
+    let album = album_name(dir).is_some();
+    entries.sort_by(|(a, at), (b, bt)| b.is_dir.cmp(&a.is_dir)
+        .then_with(|| if album { a.name.cmp(&b.name) } else { bt.cmp(at).then_with(|| a.name.cmp(&b.name)) }));
+    Some(entries.into_iter().map(|(e, _)| e).collect())
 }
 
 /// DirectoryIcon.qml: the XDG folders get their own icons.
@@ -931,6 +1370,30 @@ fn folder_icon(entry: &Entry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn awww_selection_survives_the_installed_styles_symlink() {
+        let tmp = std::env::temp_dir().join(format!("yamato-wall-{}", glib::uuid_string_random()));
+        std::fs::create_dir(&tmp).unwrap();
+        let prints = Path::new(env!("CARGO_MANIFEST_DIR")).join("styles/nagi/walls").canonicalize().unwrap();
+        let link = tmp.join("prints");
+        std::os::unix::fs::symlink(&prints, &link).unwrap();
+        let entries = list(&link).unwrap();
+        std::fs::remove_file(link).unwrap();
+        std::fs::remove_dir(tmp).unwrap();
+        assert!(!entries.is_empty());
+        assert!(entries.iter().all(|e| Path::new(&e.path).parent() == Some(prints.as_path())));
+    }
+
+    #[test]
+    fn preview_gallery_contains_the_theme_default() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("styles/nagi");
+        let meta: crate::style::Meta = toml::from_str(&std::fs::read_to_string(dir.join("meta.toml")).unwrap()).unwrap();
+        let wallpaper = dir.join(meta.wallpaper.unwrap());
+        let prints = list(wallpaper.parent().unwrap()).unwrap();
+        assert!(prints.iter().any(|p| !p.is_dir && Path::new(&p.path) == wallpaper));
+        assert!(prints.iter().filter(|p| !p.is_dir).all(|p| thumbs::enlarged(Path::new(&p.path)).is_some()));
+    }
 
     #[test]
     fn search_words_in_order() {

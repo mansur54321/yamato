@@ -1,8 +1,8 @@
-# 夜 Yoru: kami at night, chalk on slate. Everything but the colours is kami's
-# (its layout CSS, apps.sh, opencode theme and wallpaper sheets are linked from
-# there; style.css turns the sheets over into slate), the cat stays up late.
+# 夜 Yoru · chalk on slate, with a night album and moving sheets.
 title = "夜 Yoru"
 emblem = "夜"
+ii_bar = true
+wallpaper = "walls/Окно во Вселенную - 193653.jpg"
 radius = 0.0
 bar_radius = 0.0
 cat = true

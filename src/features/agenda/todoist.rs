@@ -137,7 +137,7 @@ pub fn pages<T, E>(mut get: impl FnMut(Option<&str>) -> Result<Page<T>, E>) -> R
     Ok(all)
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct Snapshot {
     /// The local day `done` counts.
     pub day: NaiveDate,

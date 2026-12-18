@@ -1,0 +1,49 @@
+// 凪 Nagi. Only appearance and motion.
+layout {
+    gaps 10
+    focus-ring {
+        on
+        width 2
+        active-gradient from="#9fe3d3" to="#507e86" angle=125
+        inactive-color "#233d49"
+        urgent-color "#ff9283"
+    }
+    border { off; }
+    shadow {
+        on
+        softness 24
+        offset x=0 y=6
+        color "#020b14a0"
+        inactive-color "#020b1466"
+    }
+    tab-indicator {
+        active-color "#91dece"
+        inactive-color "#233d49"
+        urgent-color "#ff9283"
+    }
+    insert-hint { color "#91dece40"; }
+}
+blur {
+    passes 3
+    offset 3.5
+    noise 0.02
+    saturation 1.1
+}
+overview { backdrop-color "#081621"; }
+window-rule {
+    geometry-corner-radius 14
+    clip-to-geometry true
+}
+layer-rule {
+    match namespace="^launcher$"
+    geometry-corner-radius 16
+    background-effect { blur true; }
+}
+animations {
+    workspace-switch { spring damping-ratio=0.95 stiffness=875 epsilon=0.0002; }
+    window-open { duration-ms 190; curve "ease-out-cubic"; }
+    window-close { duration-ms 145; curve "ease-out-cubic"; }
+    window-movement { spring damping-ratio=1.0 stiffness=900 epsilon=0.0002; }
+    horizontal-view-movement { spring damping-ratio=1.0 stiffness=900 epsilon=0.0002; }
+    overview-open-close { spring damping-ratio=0.90 stiffness=820 epsilon=0.0002; }
+}

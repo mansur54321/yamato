@@ -418,9 +418,22 @@
 }
 
 /* Timer */
+.sbr-expanded {
+  min-height: 350px;
+}
+
 .sbr-ring {
+  min-width: 200px;
+  min-height: 200px;
   color: var(--accent);
 }
+
+.short-output .sbr-expanded { min-height: 240px; }
+.short-output .sbr-ring { min-width: 138px; min-height: 138px; }
+.short-output .sbr-timer-big { font-size: 29px; }
+.short-output .sbr-notifs { min-height: 90px; }
+.short-output .sbr-toggle { min-height: 46px; }
+.short-output .sbr > * { margin-bottom: 5px; }
 
 .sbr-timer-big {
   font-size: 40px;

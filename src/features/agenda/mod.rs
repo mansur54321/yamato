@@ -13,7 +13,7 @@ pub(crate) mod net;
 mod next;
 mod notes;
 mod panel;
-mod rank;
+pub(super) mod rank;
 mod todoist;
 pub(crate) mod widgets;
 
@@ -26,7 +26,7 @@ use gtk::{gdk, glib};
 use crate::app::Shell;
 use crate::util;
 pub(crate) use clock::Ticker;
-pub(crate) use data::Agenda;
+pub(crate) use data::{Agenda, Status};
 pub use notes::board as paper_notes;
 use dt::DevilTrigger;
 

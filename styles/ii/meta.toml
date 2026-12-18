@@ -1,10 +1,12 @@
-# ii: a copy of quickshell ii (illogical-impulse) for the laptop. Material 3
-# colours come live from the file ii's wallpaper switcher writes; shapes and
-# sizes are ii's Appearance.qml tokens. No wallpaper: live-wallpaper sets it.
+# Material colours from the ii palette, with its own wallpaper album.
 title = "ii"
 # ii's spark as a plain glyph: a ligature name would show as text in the
 # picker and in any style without Material Symbols.
 emblem = "✦"
+ii_bar = true
+wallpaper = "walls/Последний поезд - 284905.png"
 radius = 23.0
 bar_radius = 17.0
 material = "~/.local/state/quickshell/user/generated/colors.json"
+
+[motion]

@@ -46,7 +46,16 @@ impl Ticker {
 pub fn module(shell: &Shell, ticker: &Ticker) -> gtk::Widget {
     let kanji = gtk::Label::builder().css_classes(["clock-kanji"]).build();
     let date = gtk::Label::builder().css_classes(["clock-date", "dim"]).build();
-    let time = gtk::Label::builder().css_classes(["clock-time", "pixel"]).build();
+    // Two fixed slots roll once per minute with the existing ticker. The
+    // stack measures both, so the bar stays put through the transition.
+    let time = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::SlideUp)
+        .transition_duration(220)
+        .valign(gtk::Align::Center)
+        .build();
+    for slot in ["a", "b"] {
+        time.add_named(&gtk::Label::builder().css_classes(["clock-time", "pixel"]).build(), Some(slot));
+    }
     let row = gtk::Box::builder().css_classes(["clock-row"]).build();
     row.append(&kanji);
     row.append(&date);
@@ -75,7 +84,11 @@ pub fn module(shell: &Shell, ticker: &Ticker) -> gtk::Widget {
             let day = now.date_naive();
             kanji.set_label(util::kanji_weekday(day.weekday()));
             date.set_label(&dates::short_date(day));
-            time.set_label(&dates::clock(*now));
+            let slot = if time.visible_child_name().as_deref() == Some("a") { "b" } else { "a" };
+            if let Some(label) = time.child_by_name(slot).and_downcast::<gtk::Label>() {
+                label.set_label(&dates::clock(*now));
+                time.set_visible_child_name(slot);
+            }
             button.set_tooltip_text(Some(&format!(
                 "{}, {} {}",
                 dates::weekday(day),

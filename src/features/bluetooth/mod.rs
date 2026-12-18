@@ -107,7 +107,7 @@ impl Bluetooth {
         gio::bus_get(gio::BusType::System, gio::Cancellable::NONE, move |bus| {
             let (Some(bt), Ok(bus)) = (weak.upgrade(), bus) else { return };
             let w = Rc::downgrade(&bt);
-            // Everything BlueZ says: objects added or removed, property changes.
+            // Everything BlueZ says: filter out noisy ambient BLE/media updates while panel is closed.
             let signal = bus.subscribe_to_signal(
                 Some(BLUEZ),
                 None,
@@ -115,10 +115,12 @@ impl Bluetooth {
                 None,
                 None,
                 gio::DBusSignalFlags::NONE,
-                move |_| {
-                    if let Some(bt) = w.upgrade() {
-                        bt.queue_refresh();
+                move |sig| {
+                    let Some(bt) = w.upgrade() else { return };
+                    if !bt.fast_refresh.get() && is_noisy_signal(sig.interface_name, sig.signal_name, sig.parameters) {
+                        return;
                     }
+                    bt.queue_refresh();
                 },
             );
             bt.agent.register(&bus);
@@ -204,8 +206,9 @@ impl Bluetooth {
                 {
                     bt.agent.finish(&p.device_path);
                 }
-                if *bt.state.borrow() != state {
-                    bt.state.replace(state.clone());
+                let changed = !state_visible_eq(&bt.state.borrow(), &state);
+                bt.state.replace(state.clone());
+                if changed {
                     bt.subscribers.emit(&state);
                 }
             },
@@ -290,6 +293,62 @@ impl Bluetooth {
             Err(e) => done(Err(e)),
         }
     }
+}
+
+/// Filters high-frequency BlueZ signals that cannot affect the closed-panel UI:
+/// media transport/player ticks and ambient BLE RSSI/manufacturer/service-data noise.
+fn is_noisy_signal(iface: &str, name: &str, params: &glib::Variant) -> bool {
+    if iface != PROPERTIES || name != "PropertiesChanged" {
+        return false;
+    }
+    let Some(changed_iface) = params.try_child_value(0).and_then(|v| v.str().map(str::to_owned)) else {
+        return false;
+    };
+    if !matches!(changed_iface.as_str(), ADAPTER | DEVICE | BATTERY) {
+        return true;
+    }
+    if changed_iface == DEVICE
+        && let Some(dict) = params.try_child_value(1)
+        && dict.is_container()
+        && params.try_child_value(2).is_none_or(|inv| inv.n_children() == 0)
+    {
+        let mut saw_any = false;
+        let mut only_ambient = true;
+        for entry in dict.iter() {
+            saw_any = true;
+            let key = entry.child_value(0);
+            if !matches!(
+                key.str(),
+                Some("RSSI" | "ManufacturerData" | "ServiceData" | "TxPower" | "AdvertisingData")
+            ) {
+                only_ambient = false;
+                break;
+            }
+        }
+        if saw_any && only_ambient {
+            return true;
+        }
+    }
+    false
+}
+
+/// Compares Bluetooth state ignoring volatile `rssi` (no UI subscriber displays RSSI).
+fn state_visible_eq(a: &State, b: &State) -> bool {
+    a.available == b.available
+        && a.adapter == b.adapter
+        && a.powered == b.powered
+        && a.discovering == b.discovering
+        && a.devices.len() == b.devices.len()
+        && a.devices.iter().zip(&b.devices).all(|(x, y)| {
+            x.path == y.path
+                && x.address == y.address
+                && x.name == y.name
+                && x.named == y.named
+                && x.icon == y.icon
+                && x.paired == y.paired
+                && x.connected == y.connected
+                && x.battery == y.battery
+        })
 }
 
 /// `a{oa{sa{sv}}}` from GetManagedObjects: the first adapter and its devices.

@@ -1,9 +1,11 @@
 //! Quick settings, the quickshell right sidebar in one card: battery and power
 //! profile, brightness and volume, toggles (Wi-Fi, Bluetooth, microphone,
-//! do-not-disturb, night light, WARP, game mode) and actions. Night light also
+//! night light, WARP, game mode) and actions. Night light also
 //! follows its schedule from here.
 
+mod controls;
 mod night;
+mod recorder;
 
 pub(crate) use night::{running as night_running, set as set_night_light};
 
@@ -16,14 +18,12 @@ use super::audio::pulse::{Audio, AudioState};
 use super::audio::slider::Slider;
 use super::power::{self, BatState, Power, Screens};
 use crate::app::Shell;
-use crate::dbus;
 use crate::hypr;
 use crate::niri::Backend;
 use crate::panel::{Panel, Placement};
 use crate::util;
 use crate::widgets::Reveal;
 
-const NM: &str = "org.freedesktop.NetworkManager";
 const GAME_ON: &str = "keyword animations:enabled 0; keyword decoration:shadow:enabled 0; \
     keyword decoration:blur:enabled 0; keyword general:gaps_in 0; keyword general:gaps_out 0; \
     keyword general:border_size 1; keyword decoration:rounding 0; keyword general:allow_tearing 1";
@@ -34,9 +34,20 @@ const GAME_ON_LUA: &str = "eval hl.config({animations = {enabled = false}, \
 
 pub fn init(shell: &Shell) {
     night::init(shell);
+    if shell.niri().backend() == Backend::Hyprland {
+        crate::anim::set_game_mode(game_mode());
+        watch_game_hook(shell);
+        let s = shell.clone();
+        shell.niri().subscribe(move |change| {
+            if change.config { sync_game_mode(&s); }
+            glib::ControlFlow::Continue
+        });
+    }
     let rec = Recording::new();
     shell.provide(rec.clone());
-    shell.register_panel("quick", build);
+    recorder::init(shell, &rec);
+    shell.register_panel("instruments", |s| controls::build(s, "instruments"));
+    shell.register_panel("energy", controls::energy);
     shell.register_command("recording", "[start|stop|status]  screen recording bar indicator", move |_, args| {
         match args.first().map(String::as_str) {
             None | Some("status") => Ok(if rec.active() { format!("recording {}", rec.elapsed_text()) } else { "idle".into() }),
@@ -82,21 +93,58 @@ pub(crate) fn set_game_mode(shell: &Shell, on: bool) -> Result<(), String> {
         (false, _) => "reload".to_owned(),
     };
     hypr::request(&cmd).map_err(|e| e.to_string())?;
-    // The style's live wallpaper stops for the game and comes back after it.
-    super::scene::refresh(shell);
+    apply_game_mode(shell, on);
     Ok(())
 }
 
-/// A square toggle: glyph over a two-line caption.
+fn apply_game_mode(shell: &Shell, on: bool) {
+    if !crate::anim::set_game_mode(on) { return; }
+    super::scene::refresh(shell);
+    super::media::frequency::refresh(shell);
+}
+
+fn sync_game_mode(shell: &Shell) {
+    let s = shell.clone();
+    glib::spawn_future_local(async move {
+        let on = gio::spawn_blocking(game_mode).await.unwrap_or(false);
+        apply_game_mode(&s, on);
+    });
+}
+
+// The system GameMode hook saves/removes the old Hyprland settings just
+// before applying the new ones, without going through the shell toggle.
+// Coalesce file events, then let both renderers read the compositor state.
+fn watch_game_hook(shell: &Shell) {
+    let file = gio::File::for_path(glib::user_runtime_dir().join("gamemode-hypr-state"));
+    let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) else { return };
+    let pending = Rc::new(Cell::new(None::<glib::SourceId>));
+    let s = shell.clone();
+    monitor.connect_changed(move |_, _, _, _| {
+        if let Some(timer) = pending.take() {
+            timer.remove();
+        }
+        let (s, slot) = (s.clone(), pending.clone());
+        pending.set(Some(glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+            slot.take();
+            sync_game_mode(&s);
+        })));
+    });
+    shell.app().connect_shutdown(move |_| { monitor.cancel(); });
+}
+
 struct Toggle {
     button: gtk::Button,
     caption: gtk::Label,
+    name: String,
 }
 
 impl Toggle {
     fn new(glyph: &str, name: &str) -> Self {
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["qt-content"]).build();
-        content.append(&gtk::Label::builder().label(glyph).css_classes(["qt-glyph", "display"]).build());
+        let icon = util::icon(glyph);
+        icon.set_halign(gtk::Align::Center);
+        icon.add_css_class("qt-glyph");
+        content.append(&icon);
         content.append(&gtk::Label::builder().label(name).css_classes(["qt-name"]).build());
         let caption = gtk::Label::builder()
             .css_classes(["qt-caption", "dim"])
@@ -105,269 +153,100 @@ impl Toggle {
             .build();
         content.append(&caption);
         let button = gtk::Button::builder().css_classes(["toggle", "qt"]).child(&content).hexpand(true).build();
-        Self { button, caption }
+        util::set_pointer(&button);
+        Self { button, caption, name: name.into() }
     }
 
     fn set(&self, on: bool, caption: &str) {
-        power::set_class(&self.button, "on", on);
-        self.caption.set_label(caption);
-    }
-}
-
-struct View {
-    root: gtk::Box,
-    battery: gtk::Label,
-    battery_sub: gtk::Label,
-    profile_buttons: Vec<(String, gtk::Button)>,
-    brightness: Option<Slider>,
-    /// Signal handlers hold toggles weakly; the view keeps them.
-    _toggles: Vec<Rc<Toggle>>,
-    open: Cell<bool>,
-}
-
-fn build(shell: &Shell) -> Panel {
-    let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["quick-panel"]).build();
-
-    // Battery and power profile.
-    let battery = gtk::Label::builder().xalign(0.0).css_classes(["panel-title"]).build();
-    let battery_sub = gtk::Label::builder().xalign(0.0).css_classes(["dim"]).build();
-    let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["qs-head"]).build();
-    head.append(&battery);
-    head.append(&battery_sub);
-    root.append(&head);
-    let power = shell.get::<Power>();
-    let profiles = gtk::Box::builder().css_classes(["qs-profiles"]).homogeneous(true).build();
-    let mut profile_buttons = Vec::new();
-    for (id, glyph, name) in power::PROFILES {
-        let button = gtk::Button::builder()
-            .css_classes(["toggle", "qs-profile"])
-            .label(format!("{glyph} {name}"))
-            .tooltip_text(id)
-            .build();
-        if let Some(power) = power.clone() {
-            button.connect_clicked(move |_| {
-                if let Err(e) = power.set_profile(id) {
-                    log::warn!("quick: {e}");
-                }
-            });
-        }
-        profiles.append(&button);
-        profile_buttons.push((id.to_owned(), button));
-    }
-    profiles.set_visible(power.as_ref().is_some_and(|p| p.has_profiles()));
-    root.append(&profiles);
-
-    // Sliders.
-    let sliders = gtk::Grid::builder().css_classes(["qs-sliders"]).build();
-    let mut row = 0;
-    let brightness = shell.get::<Screens>().map(|screens| {
-        let slider = Slider::new(1.0, power_step());
-        let s = shell.clone();
-        slider.connect_value(move |v, user| {
-            if let (true, Some(screen)) = (user, screens.focused(&s)) {
-                let now = screen.set_percent((v * 100.0).round() as i32);
-                s.osd().show("光", &format!("Brightness {now}%"), Some(now as f64 / 100.0));
-            }
-        });
-        attach_slider(&sliders, row, "光", &slider);
-        row += 1;
-        slider
-    });
-    if let Some(audio) = shell.get::<Audio>() {
-        let slider = Slider::new(1.0, 0.05);
-        let a = audio.clone();
-        slider.connect_value(move |v, user| {
-            if user && let Some(sink) = a.state().sink() {
-                a.set_sink_volume(&sink.name, v);
-            }
-        });
-        let weak = slider.downgrade();
-        let render = move |state: &AudioState| {
-            let Some(slider) = weak.upgrade() else { return glib::ControlFlow::Break };
-            if let Some(sink) = state.sink() {
-                slider.set_value(sink.volume.min(1.0));
-            }
-            glib::ControlFlow::Continue
-        };
-        render(&audio.state());
-        audio.connect_changed(render);
-        let mixer = gtk::Button::builder().css_classes(["icon-button"]).label("›").tooltip_text("Mixer").build();
-        let s = shell.clone();
-        mixer.connect_clicked(move |_| open_instead(&s, "audio"));
-        attach_slider(&sliders, row, "音", &slider);
-        sliders.attach(&mixer, 2, row, 1, 1);
-    }
-    root.append(&sliders);
-
-    // Toggles.
-    let grid = gtk::Grid::builder().css_classes(["qs-toggles"]).column_homogeneous(true).build();
-    let mut toggles = Vec::new();
-    let mut add = |t: Toggle| {
-        let n = toggles.len() as i32;
-        grid.attach(&t.button, n % 4, n / 4, 1, 1);
-        let t = Rc::new(t);
-        toggles.push(t.clone());
-        t
-    };
-    // Toggles whose state has no change signal are re-read on every opening.
-    let mut refresh: Vec<Rc<dyn Fn()>> = Vec::new();
-    let first = add(Toggle::new("波", "Wi-Fi"));
-    let focus = first.button.clone();
-    wifi(first);
-    bluetooth(add(Toggle::new("藍", "Bluetooth")), shell);
-    mic(add(Toggle::new("声", "Microphone")), shell);
-    dnd(add(Toggle::new("静", "Do not disturb")), shell);
-    refresh.push(night::toggle(add(Toggle::new("夜", "Night light")), shell));
-    if glib::find_program_in_path("warp-cli").is_some() {
-        refresh.push(warp(add(Toggle::new("雲", "WARP"))));
-    }
-    if shell.niri().backend() == Backend::Hyprland {
-        refresh.push(game(add(Toggle::new("遊", "Game mode")), shell));
-    }
-    drop(add);
-    root.append(&grid);
-
-    // Actions.
-    let actions = gtk::Box::builder().css_classes(["qs-actions"]).homogeneous(true).build();
-    for (glyph, tip, what) in [
-        ("撮", "Screenshot area", Action::Spawn("yamato-shot region")),
-        ("録", "Record screen", Action::Spawn("yamato-record region")),
-        ("色", "Colour picker", Action::Spawn("hyprpicker -a")),
-        ("鍵", "Keybindings", Action::Panel("keys")),
-        ("系", "System", Action::Panel("system")),
-        ("錠", "Lock", Action::Spawn("sh -c 'loginctl lock-session; sleep 1; pidof -q hyprlock || exec yamato-lock'")),
-        ("電", "Session", Action::Panel("session")),
-    ] {
-        let button = gtk::Button::builder().css_classes(["icon-button", "qs-action", "display"]).label(glyph).tooltip_text(tip).build();
-        let s = shell.clone();
-        button.connect_clicked(move |_| match what {
-            Action::Spawn(cmd) => {
-                let _ = s.close_panel("quick");
-                s.spawn(cmd);
-            }
-            Action::Panel(name) => open_instead(&s, name),
-        });
-        actions.append(&button);
-    }
-    root.append(&actions);
-
-    let view = Rc::new(View { root, battery, battery_sub, profile_buttons, brightness, _toggles: toggles, open: Cell::new(false) });
-    let panel = Panel::new(shell, "quick", Placement::TopRight, Reveal::Down, &view.root);
-
-    if let Some(power) = &power {
-        let weak = Rc::downgrade(&view);
-        let render = move |b: &BatState| {
-            let Some(view) = weak.upgrade() else { return glib::ControlFlow::Break };
-            view.render_battery(b);
-            glib::ControlFlow::Continue
-        };
-        render(&power.battery());
-        power.connect_battery(render);
-        let weak = Rc::downgrade(&view);
-        let render = move |id: &str| {
-            let Some(view) = weak.upgrade() else { return glib::ControlFlow::Break };
-            for (p, button) in &view.profile_buttons {
-                power::set_class(button, "on", p == id);
-            }
-            glib::ControlFlow::Continue
-        };
-        render(&power.profile());
-        power.connect_profile(render);
-    }
-    let (opened, s) = (view.clone(), shell.clone());
-    panel.connect_opened(move || {
-        opened.open.set(true);
-        if let (Some(slider), Some(screen)) = (&opened.brightness, s.get::<Screens>().and_then(|screens| screens.focused(&s))) {
-            slider.set_value(screen.percent() as f64 / 100.0);
-        }
-        for r in &refresh {
-            r();
-        }
-        focus.grab_focus();
-    });
-    let closed = view.clone();
-    panel.connect_closed(move || closed.open.set(false));
-    panel
-}
-
-#[derive(Clone, Copy)]
-enum Action {
-    Spawn(&'static str),
-    Panel(&'static str),
-}
-
-fn power_step() -> f64 {
-    power::BRIGHTNESS_STEP as f64 / 100.0
-}
-
-fn open_instead(shell: &Shell, name: &str) {
-    let _ = shell.close_panel("quick");
-    if let Err(e) = shell.open_panel(name) {
-        log::warn!("quick: {e}");
-    }
-}
-
-fn attach_slider(grid: &gtk::Grid, row: i32, glyph: &str, slider: &Slider) {
-    grid.attach(&gtk::Label::builder().label(glyph).css_classes(["qs-slider-glyph", "display"]).build(), 0, row, 1, 1);
-    slider.set_hexpand(true);
-    grid.attach(slider, 1, row, 1, 1);
-}
-
-impl View {
-    fn render_battery(&self, b: &BatState) {
-        if !b.present {
-            self.battery.set_label("On AC power");
-            self.battery_sub.set_label("");
-            self.battery_sub.set_visible(false);
+        if self.button.has_css_class("on") == on && self.caption.label().as_str() == caption {
             return;
         }
-        self.battery.set_label(&format!("{} {:.0}%", power::BATTERY_GLYPH, b.percent));
-        let rate = if b.rate > 0.1 { format!(" · {:.1} W", b.rate) } else { String::new() };
-        self.battery_sub.set_label(&format!("{}{rate}", b.eta()));
-        self.battery_sub.set_visible(true);
+        power::set_class(&self.button, "on", on);
+        self.caption.set_label(caption);
+        let tip = format!("{} · {caption}", self.name);
+        self.button.set_tooltip_text(Some(&tip));
+        self.button.update_property(&[gtk::accessible::Property::Label(&tip)]);
     }
 }
 
-// ---- toggles ----------------------------------------------------------------------
-
 fn on_off(on: bool) -> &'static str {
-    if on { "on" } else { "off" }
+    if on { "Включено" } else { "Выключено" }
 }
 
-fn wifi(t: Rc<Toggle>) {
-    t.set(false, "—");
-    let proxy = Rc::new(RefCell::new(None::<gio::DBusProxy>));
-    let (weak, p) = (Rc::downgrade(&t), proxy.clone());
-    dbus::watch(gio::BusType::System, NM, "/org/freedesktop/NetworkManager", NM, move |nm| {
-        let Some(t) = weak.upgrade() else { return };
-        p.replace(Some(nm.clone()));
-        let on = dbus::bool_prop(nm, "WirelessEnabled");
-        let hw = dbus::bool_prop(nm, "WirelessHardwareEnabled");
-        t.set(on, if hw { on_off(on) } else { "off by switch" });
+fn wifi(t: Rc<Toggle>, shell: &Shell) {
+    let Some(network) = shell.get::<crate::features::network::Network>() else {
+        t.set(false, "Нет связи");
+        t.button.set_sensitive(false);
+        return;
+    };
+    let weak = Rc::downgrade(&t);
+    let apply = move |s: &crate::features::network::NetState| {
+        let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if !s.available {
+            t.button.set_sensitive(false);
+            t.set(false, "Нет связи");
+        } else {
+            let on = s.wireless_enabled.unwrap_or(false);
+            let hw = s.wireless_hw_enabled.unwrap_or(true);
+            t.button.set_sensitive(hw);
+            t.button.set_visible(hw || on);
+            t.set(on && hw, if hw { on_off(on) } else { "Заблокировано" });
+        }
+        glib::ControlFlow::Continue
+    };
+    let on_map = apply.clone();
+    let net_map = network.clone();
+    apply(&network.state());
+    t.button.connect_map(move |_| {
+        on_map(&net_map.state());
+    });
+    let btn_weak = t.button.downgrade();
+    network.subscribe(move |s| {
+        let Some(btn) = btn_weak.upgrade() else { return glib::ControlFlow::Break };
+        if !btn.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        apply(s)
     });
     t.button.connect_clicked(move |_| {
-        if let Some(nm) = proxy.borrow().as_ref() {
-            dbus::set_prop(nm, "WirelessEnabled", (!dbus::bool_prop(nm, "WirelessEnabled")).to_variant());
+        let state = network.state();
+        if state.available {
+            network.set_wifi_enabled(!state.wireless_enabled.unwrap_or(false));
         }
     });
 }
 
 fn bluetooth(t: Rc<Toggle>, shell: &Shell) {
     let Some(bt) = shell.get::<crate::features::bluetooth::Bluetooth>() else {
-        return t.set(false, "no adapter");
+        t.button.set_sensitive(false);
+        return t.set(false, "Нет адаптера");
     };
     let weak = Rc::downgrade(&t);
     let render = move |state: &crate::features::bluetooth::State| {
         let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        t.button.set_sensitive(state.available);
+        t.button.set_visible(state.available);
         if !state.available {
-            t.set(false, "no adapter");
+            t.set(false, "Нет адаптера");
         } else {
             t.set(state.powered, on_off(state.powered));
         }
         glib::ControlFlow::Continue
     };
+    let on_map = render.clone();
+    let bt_map = bt.clone();
     render(&bt.state());
-    bt.subscribe(render);
+    t.button.connect_map(move |_| {
+        on_map(&bt_map.state());
+    });
+    let btn_weak = t.button.downgrade();
+    bt.subscribe(move |state| {
+        let Some(btn) = btn_weak.upgrade() else { return glib::ControlFlow::Break };
+        if !btn.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        render(state)
+    });
     t.button.connect_clicked(move |_| {
         let state = bt.state();
         if state.available {
@@ -378,7 +257,8 @@ fn bluetooth(t: Rc<Toggle>, shell: &Shell) {
 
 fn mic(t: Rc<Toggle>, shell: &Shell) {
     let Some(audio) = shell.get::<Audio>() else {
-        return t.set(false, "no sound");
+        t.button.set_sensitive(false);
+        return t.set(false, "Нет входа");
     };
     let a = audio.clone();
     t.button.connect_clicked(move |_| {
@@ -389,26 +269,37 @@ fn mic(t: Rc<Toggle>, shell: &Shell) {
     let weak = Rc::downgrade(&t);
     let render = move |state: &AudioState| {
         let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
+        t.button.set_sensitive(state.source.is_some());
+        t.button.set_visible(state.source.is_some());
         match &state.source {
             Some(src) => t.set(!src.mute, on_off(!src.mute)),
-            None => t.set(false, "none"),
+            None => t.set(false, "Нет входа"),
         }
         glib::ControlFlow::Continue
     };
+    let on_map = render.clone();
+    let audio_map = audio.clone();
     render(&audio.state());
-    audio.connect_changed(render);
+    t.button.connect_map(move |_| {
+        on_map(&audio_map.state());
+    });
+    let btn_weak = t.button.downgrade();
+    audio.connect_changed(move |state| {
+        let Some(btn) = btn_weak.upgrade() else { return glib::ControlFlow::Break };
+        if !btn.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        render(state)
+    });
 }
 
-fn dnd(t: Rc<Toggle>, shell: &Shell) {
-    t.set(shell.dnd(), on_off(shell.dnd()));
-    let s = shell.clone();
-    t.button.connect_clicked(move |_| s.set_dnd(!s.dnd()));
+fn awake(t: Rc<Toggle>) {
+    t.set(false, "Выключено");
     let weak = Rc::downgrade(&t);
-    shell.connect_dnd(move |on| {
-        let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
-        t.set(*on, on_off(*on));
-        glib::ControlFlow::Continue
+    let toggle = crate::features::sidebar_right::toggles::idle_action(move |on, hint| {
+        if let Some(t) = weak.upgrade() { t.set(on, hint); }
     });
+    t.button.connect_clicked(move |_| toggle());
 }
 
 fn warp(t: Rc<Toggle>) -> Rc<dyn Fn()> {
@@ -418,10 +309,10 @@ fn warp(t: Rc<Toggle>) -> Rc<dyn Fn()> {
         run(&["warp-cli", "--accept-tos", "status"], move |ok, out| {
             let Some(t) = weak.upgrade() else { return };
             if !ok || out.contains("daemon") {
-                t.set(false, "service off");
+                t.set(false, "Нет связи");
             } else {
                 let on = out.contains("Connected");
-                t.set(on, if on { "connected" } else { "disconnected" });
+                t.set(on, if on { "Подключён" } else { "Отключён" });
             }
         });
     });
@@ -536,7 +427,7 @@ pub fn recording(shell: &Shell, _monitor: &gtk::gdk::Monitor) -> gtk::Widget {
     let button = gtk::Button::builder()
         .css_classes(["module", "recording"])
         .child(&row)
-        .tooltip_text("Recording screen — click to stop")
+        .tooltip_text("Остановить и сохранить запись")
         .visible(false)
         .build();
     util::set_pointer(&button);
@@ -545,7 +436,7 @@ pub fn recording(shell: &Shell, _monitor: &gtk::gdk::Monitor) -> gtk::Widget {
         if util::is_test() {
             r.set_active(false);
         } else {
-            util::spawn_argv(&["yamato-record", "region"]);
+            util::spawn_argv(&["yamato-record", "stop"]);
         }
     });
     let update = {

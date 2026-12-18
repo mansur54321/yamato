@@ -31,6 +31,16 @@ pub struct Device {
     channels: ChannelVolumes,
 }
 
+impl PartialEq for Device {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+            && self.name == other.name
+            && self.description == other.description
+            && (self.volume * 1000.0).round() as i64 == (other.volume * 1000.0).round() as i64
+            && self.mute == other.mute
+    }
+}
+
 impl Device {
     fn new(index: u32, name: Option<&str>, description: Option<&str>, channels: ChannelVolumes, mute: bool) -> Self {
         let name = name.unwrap_or_default().to_owned();
@@ -68,17 +78,35 @@ pub struct Stream {
     pub icon: Option<String>,
     /// What is playing, if the app says.
     pub title: String,
+    pub corked: bool,
     pub volume: f64,
     pub mute: bool,
     pub writable: bool,
     channels: ChannelVolumes,
 }
 
+impl PartialEq for Stream {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+            && self.device_index == other.device_index
+            && self.app == other.app
+            && self.icon == other.icon
+            && self.title == other.title
+            && self.corked == other.corked
+            && (self.volume * 1000.0).round() as i64 == (other.volume * 1000.0).round() as i64
+            && self.mute == other.mute
+            && self.writable == other.writable
+    }
+}
+
 impl Stream {
     /// `None` for streams without a volume (e.g. passthrough).
     fn from_info(info: &SinkInputInfo) -> Option<Self> {
         info.has_volume.then(|| {
-            Self::new(info.index, info.sink, info.name.as_deref(), &info.proplist, info.volume, info.mute, info.volume_writable)
+            Self {
+                corked: info.corked,
+                ..Self::new(info.index, info.sink, info.name.as_deref(), &info.proplist, info.volume, info.mute, info.volume_writable)
+            }
         })
     }
 
@@ -99,6 +127,7 @@ impl Stream {
             app,
             icon: prop(properties::APPLICATION_ICON_NAME).or_else(|| prop(properties::APPLICATION_PROCESS_BINARY)),
             title: prop(properties::MEDIA_NAME).unwrap_or_default(),
+            corked: false,
             volume: fraction(&channels),
             mute,
             writable,
@@ -117,7 +146,7 @@ impl Stream {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioState {
     pub connected: bool,
     pub default_sink: Option<String>,
@@ -135,10 +164,14 @@ pub struct AudioState {
 }
 
 impl AudioState {
-    /// The default sink.
+    /// Without a session manager PipeWire can advertise the placeholder
+    /// @DEFAULT_SINK@ even when the only output is ready.
     pub fn sink(&self) -> Option<&Device> {
-        let name = self.default_sink.as_deref()?;
-        self.sinks.iter().find(|s| s.name == name)
+        match (self.default_sink.as_deref(), self.sinks.as_slice()) {
+            (None | Some("@DEFAULT_SINK@"), [only]) => Some(only),
+            (Some(name), _) => self.sinks.iter().find(|s| s.name == name),
+            _ => None,
+        }
     }
 }
 
@@ -148,6 +181,7 @@ pub struct Audio {
     context: RefCell<Option<Context>>,
     mainloop: Mainloop,
     state: RefCell<AudioState>,
+    last_emitted: RefCell<Option<AudioState>>,
     changed: Subscribers<AudioState>,
     emit_queued: Cell<bool>,
     /// Volume and mute writes not yet acknowledged; replies arriving meanwhile keep
@@ -171,6 +205,7 @@ impl Audio {
             context: RefCell::new(None),
             mainloop,
             state: RefCell::default(),
+            last_emitted: RefCell::new(None),
             changed: Subscribers::default(),
             emit_queued: Cell::new(false),
             writes: Cell::new(0),
@@ -476,6 +511,10 @@ impl Audio {
             let Some(audio) = me.upgrade() else { return };
             audio.emit_queued.set(false);
             let state = audio.state();
+            if audio.last_emitted.borrow().as_ref() == Some(&state) {
+                return;
+            }
+            audio.last_emitted.replace(Some(state.clone()));
             audio.changed.emit(&state);
         });
     }
@@ -487,13 +526,23 @@ impl Audio {
         match facility {
             Some(Facility::Server) => self.fetch_server(),
             Some(Facility::Sink) if removed => {
-                self.state.borrow_mut().sinks.retain(|s| s.index != index);
-                self.queue_emit();
+                let mut state = self.state.borrow_mut();
+                let before = state.sinks.len();
+                state.sinks.retain(|s| s.index != index);
+                let changed = state.sinks.len() != before;
+                drop(state);
+                if changed {
+                    self.queue_emit();
+                }
             }
             Some(Facility::Sink) => self.fetch_sink(index),
             Some(Facility::Source) => {
+                let mut source_removed = false;
                 if removed {
-                    self.state.borrow_mut().sources.retain(|s| s.index != index);
+                    let mut state = self.state.borrow_mut();
+                    let before = state.sources.len();
+                    state.sources.retain(|s| s.index != index);
+                    source_removed = state.sources.len() != before;
                 } else {
                     self.fetch_source_entry(index);
                 }
@@ -503,19 +552,34 @@ impl Audio {
                     state.source = None;
                     drop(state);
                     self.queue_emit();
+                } else if source_removed {
+                    drop(state);
+                    self.queue_emit();
                 } else if !removed && current.is_none_or(|i| i == index) {
                     drop(state);
                     self.fetch_source();
                 }
             }
             Some(Facility::SinkInput) if removed => {
-                self.state.borrow_mut().streams.retain(|s| s.index != index);
-                self.queue_emit();
+                let mut state = self.state.borrow_mut();
+                let before = state.streams.len();
+                state.streams.retain(|s| s.index != index);
+                let changed = state.streams.len() != before;
+                drop(state);
+                if changed {
+                    self.queue_emit();
+                }
             }
             Some(Facility::SinkInput) => self.fetch_stream(index),
             Some(Facility::SourceOutput) if removed => {
-                self.state.borrow_mut().records.retain(|s| s.index != index);
-                self.queue_emit();
+                let mut state = self.state.borrow_mut();
+                let before = state.records.len();
+                state.records.retain(|s| s.index != index);
+                let changed = state.records.len() != before;
+                drop(state);
+                if changed {
+                    self.queue_emit();
+                }
             }
             Some(Facility::SourceOutput) => self.fetch_record(index),
             _ => {}
@@ -792,6 +856,21 @@ mod tests {
         channels.get_mut()[0] = Volume((left * Volume::NORMAL.0 as f64) as u32);
         channels.get_mut()[1] = Volume((right * Volume::NORMAL.0 as f64) as u32);
         channels
+    }
+
+    #[test]
+    fn only_sink_is_unambiguous_without_a_default() {
+        let device = Device::new(1, Some("speakers"), None, stereo(0.5, 0.5), false);
+        let mut state = AudioState { sinks: vec![device], ..Default::default() };
+        assert_eq!(state.sink().unwrap().index, 1);
+        state.default_sink = Some("@DEFAULT_SINK@".into());
+        assert_eq!(state.sink().unwrap().index, 1);
+        state.default_sink = Some("other".into());
+        assert!(state.sink().is_none());
+        state.sinks.push(Device::new(2, Some("other"), None, stereo(0.4, 0.4), false));
+        assert_eq!(state.sink().unwrap().index, 2);
+        state.default_sink = None;
+        assert!(state.sink().is_none());
     }
 
     #[test]

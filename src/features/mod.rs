@@ -5,9 +5,11 @@
 pub mod agenda;
 pub mod audio;
 pub mod bluetooth;
+pub mod day;
 pub mod ii_bar;
 pub mod keys;
 pub mod media;
+pub mod miku;
 pub mod network;
 pub mod notifications;
 pub mod overlay;
@@ -16,6 +18,7 @@ pub mod paper;
 pub mod scene;
 pub mod power;
 pub mod quick;
+pub mod rail;
 pub mod session;
 pub mod settings;
 pub mod sidebar_left;
@@ -33,10 +36,12 @@ use crate::app::Shell;
 
 /// Each feature's stylesheet, loaded after base.css and before the style's
 /// style.css (see `style.rs`).
-pub const CSS: [(&str, &str); 22] = [
+pub const CSS: [(&str, &str); 24] = [
     ("agenda", include_str!("agenda.css")),
     ("audio", include_str!("audio.css")),
     ("bluetooth", include_str!("bluetooth.css")),
+    ("day", include_str!("day.css")),
+    ("desktop", include_str!("desktop.css")),
     ("ii_bar", include_str!("ii_bar.css")),
     ("keys", include_str!("keys.css")),
     ("media", include_str!("media.css")),
@@ -77,12 +82,15 @@ pub fn init(shell: &Shell) {
     overview::init(shell);
     overlay::init(shell);
     wallpaper::init(shell);
+    media::frequency::init(shell);
     paper::init(shell);
     winter::init(shell);
     scene::init(shell);
     sidebar_right::init(shell);
     sidebar_left::init(shell);
     ii_bar::init(shell);
+    rail::init(shell);
+    day::init(shell);
 }
 
 /// One bar module, built per monitor.
@@ -91,16 +99,10 @@ type Module = fn(&Shell, &gdk::Monitor) -> gtk::Widget;
 /// `[bar]` in config.toml.
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
-struct BarConfig {
+pub(crate) struct BarConfig {
     /// Module names left out of the bar, e.g. `hide = ["rank", "next_up"]`.
     hide: Vec<String>,
-    /// `"ii"`: quickshell ii's layout (features/ii_bar) instead of the list below.
-    layout: String,
-}
-
-/// `[bar] layout = "ii"`: panels that ii draws differently follow it too.
-pub fn ii_layout() -> bool {
-    crate::config::section::<BarConfig>("bar").layout == "ii"
+    pub desktop: Option<bool>,
 }
 
 /// Fills one bar. Order here is the order on screen.
@@ -112,10 +114,8 @@ pub fn populate_bar(
     right: &gtk::Box,
 ) {
     let config = crate::config::section::<BarConfig>("bar");
-    if config.layout == "ii" {
-        return ii_bar::populate(shell, monitor, left, center, right);
-    }
     let hide = config.hide;
+    let width = monitor.geometry().width();
     let sections: [(&gtk::Box, &[(&str, Module)]); 3] = [
         (
             left,
@@ -130,6 +130,7 @@ pub fn populate_bar(
             right,
             &[
                 ("recording", quick::recording),
+                ("updates", ii_bar::afk::island),
                 ("next_up", agenda::next_up),
                 ("media", media::media),
                 ("weather", weather::weather),
@@ -148,8 +149,31 @@ pub fn populate_bar(
     ];
     for (section, modules) in sections {
         for (name, build) in modules {
-            if !hide.iter().any(|h| h == name) {
-                section.append(&build(shell, monitor));
+            let fits = match *name {
+                "resources" => width >= 900,
+                "next_up" => width >= 1560,
+                "title" | "weather" => width >= 1120,
+                "media" | "rank" => width >= 1000,
+                _ => true,
+            };
+            if fits && !hide.iter().any(|h| h == name) {
+                if *name == "resources" && width < 1700 {
+                    let meters = rail::gauges(shell);
+                    meters.add_css_class("bar-meters");
+                    section.append(&meters);
+                } else if *name == "network" && width < 1280 {
+                    section.append(&rail::net_button(shell));
+                } else if *name == "tray" {
+                    let limit = match width {
+                        2300.. => 10, 1880.. => 7, 1440.. => 5, 1120.. => 4, 900.. => 2, _ => 1,
+                    };
+                    section.append(&tray::compact(shell, monitor, limit));
+                } else {
+                    section.append(&build(shell, monitor));
+                }
+            }
+            if *name == "style_badge" && !hide.iter().any(|h| h == "day") {
+                section.append(&day::button(shell));
             }
         }
     }
@@ -159,9 +183,6 @@ pub fn populate_bar(
 /// brightness over the left half, volume over the right one, as on ii's bar.
 pub fn bar_wheel(shell: &Shell, monitor: &gdk::Monitor, bar: &impl IsA<gtk::Widget>) {
     const BRIGHTNESS_STEP: i32 = 5;
-    if ii_layout() {
-        return;
-    }
     let (shell, output, weak) = (shell.clone(), monitor.connector(), bar.downgrade());
     // A scroll event carries no position: the pointer's last one is kept.
     let pointer = std::rc::Rc::new(std::cell::Cell::new(f64::MAX));

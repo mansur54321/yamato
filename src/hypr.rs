@@ -23,15 +23,25 @@ const SHOWN: i64 = 10;
 /// How long a burst of events may keep arriving before the state is re-read.
 const COALESCE: Duration = Duration::from_millis(12);
 
+/// A focus change has a 5 ms display budget at 200 Hz. Drain the lines
+/// already buffered with it, without waiting for a quiet spell on the socket.
+fn interactive_event(name: &str) -> bool {
+    matches!(name, "workspacev2" | "focusedmonv2" | "activewindowv2" | "activelayout")
+}
+
 pub fn available() -> bool {
     socket_dir().is_some()
 }
 
-fn socket_dir() -> Option<PathBuf> {
-    let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|s| !s.is_empty())?;
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
-    let dir = PathBuf::from(runtime).join("hypr").join(sig);
-    dir.join(".socket.sock").exists().then_some(dir)
+fn socket_dir() -> Option<&'static PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|s| !s.is_empty())?;
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+        let dir = PathBuf::from(runtime).join("hypr").join(sig);
+        dir.join(".socket.sock").exists().then_some(dir)
+    })
+    .as_ref()
 }
 
 /// One request on Hyprland's command socket.
@@ -152,6 +162,7 @@ pub fn lua_str(s: &str) -> String {
 /// Runs the Hyprland equivalent of a niri action (blocking).
 pub fn action(action: Action) -> Result<(), String> {
     match action {
+        Action::FocusWindow { id } => dispatch(Dispatch::FocusWindow(&format!("0x{id:x}"))),
         Action::FocusWorkspace { reference } => match reference {
             WorkspaceReferenceArg::Id(id) => dispatch(Dispatch::Workspace(&id.to_string())),
             WorkspaceReferenceArg::Index(idx) => dispatch(Dispatch::Workspace(&idx.to_string())),
@@ -200,16 +211,35 @@ pub fn id_or_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Erro
     Ok(Option::<i64>::deserialize(d)?.unwrap_or(0))
 }
 
+/// Zero-alloc deserializer for Hyprland's `fullscreen` field (bool before 0.42, integer mode since).
+fn fullscreen_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    struct Visitor;
+    impl serde::de::Visitor<'_> for Visitor {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("bool or integer fullscreen mode")
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<bool, E> { Ok(v) }
+        fn visit_i64<E>(self, v: i64) -> Result<bool, E> { Ok(v >= 2) }
+        fn visit_u64<E>(self, v: u64) -> Result<bool, E> { Ok(v >= 2) }
+    }
+    d.deserialize_any(Visitor)
+}
+
 #[derive(Deserialize)]
 struct HClient {
     address: String,
     mapped: bool,
+    #[serde(default)]
+    hidden: bool,
+    at: Option<[i32; 2]>,
+    size: Option<[i32; 2]>,
     workspace: HRef,
     floating: bool,
     /// 0 none, 1 as large as the bar allows, 2 and 3 the whole screen (a bool
     /// before 0.42).
-    #[serde(default)]
-    fullscreen: serde_json::Value,
+    #[serde(default, deserialize_with = "fullscreen_bool")]
+    fullscreen: bool,
     pid: i64,
     class: String,
     title: String,
@@ -247,6 +277,7 @@ fn address(s: &str) -> Option<u64> {
 #[derive(Clone, PartialEq)]
 struct WinRow {
     id: u64,
+    rect: Option<([i32; 2], [i32; 2])>,
     title: String,
     class: String,
     pid: i64,
@@ -330,13 +361,14 @@ fn snapshot(urgent: &HashSet<u64>, need_ws_win: bool, need_kb: bool, prev: &Snap
                 let id = address(&c.address)?;
                 Some(WinRow {
                     id,
+                    rect: c.at.zip(c.size).filter(|_| !c.hidden),
                     title: c.title.clone(),
                     class: c.class.clone(),
                     pid: c.pid,
                     workspace: c.workspace.id as u64,
                     focused: focused == Some(id),
                     floating: c.floating,
-                    fullscreen: c.fullscreen.as_i64().map_or(c.fullscreen == true, |mode| mode >= 2),
+                    fullscreen: c.fullscreen,
                     urgent: urgent.contains(&id),
                 })
             })
@@ -377,8 +409,8 @@ fn window(w: &WinRow) -> Window {
         layout: WindowLayout {
             pos_in_scrolling_layout: None,
             tile_size: (0.0, 0.0),
-            window_size: (0, 0),
-            tile_pos_in_workspace_view: None,
+            window_size: w.rect.map_or((0, 0), |(_, [x, y])| (x, y)),
+            tile_pos_in_workspace_view: w.rect.map(|([x, y], _)| (f64::from(x), f64::from(y))),
             window_offset_in_tile: (0.0, 0.0),
         },
         focus_timestamp: None,
@@ -443,11 +475,12 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
     let mut last = Snapshot::default();
     let mut dirty_ws_win = true;
     let mut dirty_kb = true;
+    let mut interactive = false;
     let mut dirty_since: Option<std::time::Instant> = Some(std::time::Instant::now());
     let mut line = Vec::new();
     loop {
         let dirty = dirty_ws_win || dirty_kb;
-        if dirty && dirty_since.is_some_and(|t| t.elapsed() >= MAX_COALESCE) {
+        if dirty && ((interactive && reader.buffer().is_empty()) || dirty_since.is_some_and(|t| t.elapsed() >= MAX_COALESCE)) {
             let new = snapshot(&urgent, dirty_ws_win, dirty_kb, &last)?;
             if !send_diff(tx, &last, &new) {
                 return Ok(());
@@ -455,6 +488,7 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
             last = new;
             dirty_ws_win = false;
             dirty_kb = false;
+            interactive = false;
             dirty_since = None;
             continue;
         }
@@ -470,7 +504,11 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
             Ok(_) if line.ends_with(b"\n") => {
                 let text = String::from_utf8_lossy(&line);
                 let (name, data) = text.trim_end().split_once(">>").unwrap_or((&text, ""));
+                let mut handled_incrementally = false;
                 match name {
+                    "configreloaded" => {
+                        if tx.send_blocking(Msg::ConfigReloaded).is_err() { return Ok(()); }
+                    }
                     "urgent" => {
                         urgent.extend(address(data));
                     }
@@ -484,14 +522,48 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
                             urgent.remove(&a);
                         }
                     }
+                    "windowtitlev2" if !dirty_ws_win => {
+                        if let Some((addr_s, title)) = data.split_once(',')
+                            && let Some(id) = address(addr_s)
+                            && let Some(w) = last.windows.iter_mut().find(|w| w.id == id)
+                        {
+                            if w.title != title {
+                                w.title = title.to_owned();
+                                if tx.send_blocking(Msg::Event(Event::WindowOpenedOrChanged { window: window(w) })).is_err() {
+                                    return Ok(());
+                                }
+                            }
+                            handled_incrementally = true;
+                        }
+                    }
+                    "activelayout" if !dirty_kb => {
+                        if let Some((_, layout_s)) = data.split_once(',')
+                            && let Some(kb) = last.keyboard.as_mut()
+                        {
+                            let mapped = layout_name(layout_s);
+                            if let Some(idx) = kb.names.iter().position(|n| n == layout_s || n == &mapped) {
+                                let idx = idx as u8;
+                                if kb.current_idx != idx {
+                                    kb.current_idx = idx;
+                                    if tx.send_blocking(Msg::Event(Event::KeyboardLayoutSwitched { idx })).is_err() {
+                                        return Ok(());
+                                    }
+                                }
+                                handled_incrementally = true;
+                            }
+                        }
+                    }
                     _ => {}
                 }
-                let (ws_win, kb) = classify(name);
-                if (ws_win || kb) && dirty_since.is_none() {
-                    dirty_since = Some(std::time::Instant::now());
+                if !handled_incrementally {
+                    let (ws_win, kb) = classify(name);
+                    interactive |= interactive_event(name);
+                    if (ws_win || kb) && dirty_since.is_none() {
+                        dirty_since = Some(std::time::Instant::now());
+                    }
+                    dirty_ws_win |= ws_win;
+                    dirty_kb |= kb;
                 }
-                dirty_ws_win |= ws_win;
-                dirty_kb |= kb;
                 line.clear();
             }
             Ok(_) => {}
@@ -503,6 +575,7 @@ fn stream_once(tx: &async_channel::Sender<Msg>) -> io::Result<()> {
                 last = new;
                 dirty_ws_win = false;
                 dirty_kb = false;
+                interactive = false;
                 dirty_since = None;
             }
             Err(e) => return Err(e),
@@ -553,6 +626,17 @@ mod tests {
         assert_eq!(layout_name("us"), "English (US)");
         assert_eq!(layout_name(" ru"), "Russian");
         assert_eq!(layout_name("fr"), "fr");
+    }
+
+    #[test]
+    fn latency_sensitive_events_skip_the_quiet_period() {
+        for name in ["workspacev2", "activewindowv2", "activelayout", "focusedmonv2"] {
+            assert!(interactive_event(name));
+            assert_ne!(classify(name), (false, false));
+        }
+        for name in ["windowtitlev2", "openlayer", "movewindowv2", "workspace"] {
+            assert!(!interactive_event(name));
+        }
     }
 
     #[test]

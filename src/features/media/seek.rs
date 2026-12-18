@@ -6,6 +6,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use gtk::{gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
 
 use crate::anim::{Anim, Motion};
+use super::cava::Spectrum;
 
 const LINE: f32 = 2.0;
 const KNOB: f32 = 1.5;
@@ -27,6 +28,7 @@ mod imp {
         pub hovered: Cell<bool>,
         pub grow: Cell<f64>,
         pub grow_anim: OnceCell<Anim>,
+        pub spectrum: OnceCell<glib::WeakRef<Spectrum>>,
         pub on_seek: RefCell<Option<SeekFn>>,
         pub on_preview: RefCell<Option<PreviewFn>>,
     }
@@ -62,6 +64,16 @@ mod imp {
             let track = gdk::RGBA::new(color.red(), color.green(), color.blue(), color.alpha() * 0.22);
             let f = self.preview.get().unwrap_or(self.fraction.get()).clamp(0.0, 1.0) as f32;
             let cy = h / 2.0;
+            if self.spectrum.get().is_some() {
+                let r = 1.45 + self.grow.get() as f32 * 1.3;
+                let x = INSET + span * f;
+                let rect = graphene::Rect::new(x - r, 1., 2. * r, h - 2.);
+                let clip = gsk::RoundedRect::from_rect(rect, r);
+                snapshot.push_rounded_clip(&clip);
+                snapshot.append_color(&color, &rect);
+                snapshot.pop();
+                return;
+            }
             let line = graphene::Rect::new(INSET, cy - LINE / 2.0, span, LINE);
             let square = crate::widgets::square_corners();
             if !square {
@@ -93,6 +105,19 @@ glib::wrapper! {
 }
 
 impl SeekBar {
+    pub(super) fn attach_spectrum(&self, spectrum: &Spectrum) {
+        self.imp().spectrum.get_or_init(|| spectrum.downgrade());
+        self.update_spectrum();
+    }
+
+    fn update_spectrum(&self) {
+        let imp = self.imp();
+        if let Some(area) = imp.spectrum.get().and_then(|weak| weak.upgrade()) {
+            let fraction = imp.preview.get().unwrap_or(imp.fraction.get());
+            area.imp().playhead.set(Some(fraction as f32));
+            area.queue_draw();
+        }
+    }
     pub fn new() -> Self {
         glib::Object::new()
     }
@@ -104,6 +129,7 @@ impl SeekBar {
             return;
         }
         self.update_property(&[gtk::accessible::Property::ValueNow(fraction * 100.0)]);
+        self.update_spectrum();
         self.queue_draw();
     }
 
@@ -208,6 +234,7 @@ impl SeekBar {
 
     fn preview(&self, fraction: Option<f64>) {
         self.imp().preview.set(fraction);
+        self.update_spectrum();
         if let Some(f) = self.imp().on_preview.borrow().as_ref() {
             f(fraction);
         }

@@ -16,27 +16,11 @@ use crate::widgets::{Meter, Reveal};
 
 /// Rows in the process table.
 const TOP: usize = 6;
-/// Kernel clock ticks per second (USER_HZ), 100 on every Linux target.
-const HZ: f64 = 100.0;
 
 struct Gauge {
+    key: gtk::Label,
     value: gtk::Label,
     meter: Meter,
-}
-
-struct FastSample {
-    up: Option<u64>,
-    loadavg: String,
-    cpu_mhz: Option<u64>,
-    temps: Vec<(String, f64)>,
-    net_bytes: (u64, u64),
-    procs: Vec<Proc>,
-    taken: Instant,
-}
-
-struct SlowSample {
-    disks: Vec<(String, u64, u64)>,
-    battery: Option<stats::BatteryHealth>,
 }
 
 struct ProcRow {
@@ -50,7 +34,10 @@ struct View {
     root: gtk::Box,
     head: gtk::Label,
     sub: gtk::Label,
+    history: gtk::DrawingArea,
     cpu: Gauge,
+    gpu: Gauge,
+    vram: Gauge,
     ram: Gauge,
     swap: Gauge,
     temps: gtk::Label,
@@ -59,8 +46,8 @@ struct View {
     battery_section: gtk::Box,
     net: gtk::Label,
     proc_rows: Vec<ProcRow>,
-    sort_by_mem: Cell<bool>,
-    sort_btn: gtk::Button,
+    rows: RefCell<Vec<(Option<f64>, Proc)>>,
+    sort_btn: gtk::ToggleButton,
     open: Cell<bool>,
     sampling: Cell<bool>,
     timer: RefCell<Option<glib::SourceId>>,
@@ -71,8 +58,15 @@ struct View {
 
 pub fn build(shell: &Shell) -> Panel {
     let view = Rc::new(View::new(shell));
-    let panel = Panel::new(shell, "system", Placement::TopLeft, Reveal::Down, &view.root);
+    let panel = Panel::new(shell, "system", Placement::TopCenter, Reveal::Down, &view.root);
     let stats = shell.get::<Stats>();
+    let weak = Rc::downgrade(&view);
+    view.sort_btn.connect_toggled(move |btn| {
+        if let Some(view) = weak.upgrade() {
+            btn.set_label(if btn.is_active() { "Память ↓" } else { "CPU ↓" });
+            view.render_procs();
+        }
+    });
 
     let (opened, s) = (view.clone(), stats.clone());
     panel.connect_opened(move || {
@@ -97,6 +91,8 @@ pub fn build(shell: &Shell) -> Panel {
     let closed = view.clone();
     panel.connect_closed(move || {
         closed.open.set(false);
+        closed.rows.take();
+        closed.last_procs.take();
         if let Some(id) = closed.timer.take() {
             id.remove();
         }
@@ -107,14 +103,20 @@ pub fn build(shell: &Shell) -> Panel {
 impl View {
     fn new(shell: &Shell) -> Self {
         let head = label("", &["panel-title"]);
-        let sub = label("", &["dim", "mono"]);
-        let top = vbox(&["sys-head"]);
-        top.append(&head);
-        top.append(&sub);
+        let sub = label("", &["dim", "sys-uptime"]);
+        sub.set_ellipsize(pango::EllipsizeMode::End);
+        let title = vbox(&["sys-title"]);
+        title.set_hexpand(true);
+        title.append(&head);
+        title.append(&sub);
+        let top = gtk::Box::builder().spacing(12).css_classes(["sys-head"]).build();
+        top.append(&crate::util::icon("computer"));
+        top.append(&title);
 
         let gauges = gtk::Grid::builder().css_classes(["sys-gauges"]).build();
         let gauge = |row: i32, tag: &str| {
-            gauges.attach(&label(tag, &["sys-key", "dim"]), 0, row, 1, 1);
+            let key = label(tag, &["sys-key", "dim"]);
+            gauges.attach(&key, 0, row, 1, 1);
             let meter = Meter::new();
             meter.set_hexpand(true);
             meter.set_valign(gtk::Align::Center);
@@ -122,15 +124,33 @@ impl View {
             let value = label("", &["sys-value", "mono"]);
             value.set_xalign(1.0);
             gauges.attach(&value, 2, row, 1, 1);
-            Gauge { value, meter }
+            Gauge { key, value, meter }
         };
-        let (cpu, ram, swap) = (gauge(0, "CPU"), gauge(1, "RAM"), gauge(2, "SWP"));
+        let (cpu, gpu, vram) = (gauge(0, "CPU"), gauge(1, "GPU"), gauge(2, "VRAM"));
+        let (ram, swap) = (gauge(3, "RAM"), gauge(4, "Swap"));
+        vram.key.set_tooltip_text(Some("Память видеокарты"));
+        ram.key.set_tooltip_text(Some("Оперативная память"));
+        swap.key.set_tooltip_text(Some("Подкачка"));
+        vram.meter.add_css_class("sys-gpu");
+        gpu.meter.add_css_class("sys-gpu");
+        cpu.key.add_css_class("sys-cpu");
+        gpu.key.add_css_class("sys-gpu");
+        let history = history_plot(shell, &cpu.key, &gpu.key);
 
-        let temps = label("", &["mono"]);
+        let temps = label("", &["sys-temps"]);
+        temps.set_max_width_chars(37);
+        temps.set_wrap(true);
         let disks = vbox(&["sys-disks"]);
         let battery = label("", &["mono"]);
         let net = label("", &["mono"]);
+        top.append(&net);
+        net.set_tooltip_text(Some("Загрузка и отдача"));
         let procs = gtk::Grid::builder().css_classes(["sys-procs"]).build();
+        for (i, title) in ["Приложение", "CPU", "Память"].iter().enumerate() {
+            let name = label(title, &["sys-table-head", "dim"]);
+            name.set_xalign(if i == 0 { 0. } else { 1. });
+            procs.attach(&name, i as i32, 0, 1, 1);
+        }
         // Pre-allocate the 6 process rows and update labels in place (0 widget churn).
         let mut proc_rows = Vec::with_capacity(TOP);
         for row in 0..TOP {
@@ -143,9 +163,9 @@ impl View {
             let mem_lbl = label("", &["sys-value", "mono"]);
             mem_lbl.set_xalign(1.0);
             let pid = Cell::new(0u32);
-            procs.attach(&name, 0, row as i32, 1, 1);
-            procs.attach(&cpu_lbl, 1, row as i32, 1, 1);
-            procs.attach(&mem_lbl, 2, row as i32, 1, 1);
+            procs.attach(&name, 0, row as i32 + 1, 1, 1);
+            procs.attach(&cpu_lbl, 1, row as i32 + 1, 1, 1);
+            procs.attach(&mem_lbl, 2, row as i32 + 1, 1, 1);
             proc_rows.push(ProcRow { name, cpu: cpu_lbl, mem: mem_lbl, pid });
         }
         for r in &proc_rows {
@@ -158,20 +178,21 @@ impl View {
                     && let Some(pid) = tip.strip_prefix("PID ")
                 {
                     crate::util::spawn_argv(&["wl-copy", "--", pid]);
-                    s.osd().show("写", &format!("Copied PID {pid}"), None);
+                    s.osd().show("写", &format!("PID {pid} скопирован"), None);
                 }
             });
             r.name.add_controller(click);
         }
 
-        let sort_btn = gtk::Button::builder()
-            .label("by CPU")
+        let sort_btn = gtk::ToggleButton::builder()
+            .label("CPU ↓")
+            .tooltip_text("Переключить сортировку по CPU и памяти")
             .focus_on_click(false)
             .css_classes(["chip", "sys-sort"])
             .build();
         crate::util::set_pointer(&sort_btn);
         let proc_head = gtk::Box::builder().build();
-        let proc_title = label("工程 · PROCESSES", &["section-title"]);
+        let proc_title = label("Процессы", &["section-title"]);
         proc_title.set_hexpand(true);
         proc_title.set_valign(gtk::Align::Center);
         proc_head.append(&proc_title);
@@ -182,19 +203,31 @@ impl View {
 
         let root = vbox(&["sys-panel"]);
         root.append(&top);
-        root.append(&section("負荷 · LOAD", &gauges));
-        root.append(&section("温度 · TEMPERATURE", &temps));
-        root.append(&section("記憶 · DISKS", &disks));
-        let battery_section = section("電池 · BATTERY", &battery);
-        root.append(&battery_section);
-        root.append(&section("流量 · NETWORK", &net));
-        root.append(&proc_section);
+        let left = vbox(&["sys-live"]);
+        let load = section("Нагрузка за минуту", &history);
+        history.set_tooltip_text(Some("Нагрузка CPU и GPU от 0 до 100%"));
+        load.append(&gauges);
+        left.append(&load);
+        left.append(&section("Температура", &temps));
+        let battery_section = section("Батарея", &battery);
+        left.append(&battery_section);
+        let right = vbox(&["sys-tables"]);
+        right.append(&proc_section);
+        right.append(&section("Занято на дисках", &disks));
+        let body = gtk::Box::builder().spacing(20).css_classes(["sys-body"]).build();
+        body.append(&left);
+        body.append(&gtk::Box::builder().css_classes(["separator"]).build());
+        body.append(&right);
+        root.append(&body);
 
-        let view = Self {
+        Self {
             root,
             head,
             sub,
+            history,
             cpu,
+            gpu,
+            vram,
             ram,
             swap,
             temps,
@@ -203,24 +236,14 @@ impl View {
             battery_section,
             net,
             proc_rows,
-            sort_by_mem: Cell::new(false),
+            rows: RefCell::default(),
             sort_btn,
             open: Cell::new(false),
             sampling: Cell::new(false),
             timer: RefCell::new(None),
             last_procs: RefCell::new((HashMap::new(), None)),
             last_net: Cell::new(None),
-        };
-        let sort_btn = view.sort_btn.clone();
-        // Wire sort toggle via button label state; `fast` reads `sort_by_mem` on next tick
-        // or immediately when toggled (stored on the widget name as a lightweight flag).
-        sort_btn.set_widget_name("cpu");
-        sort_btn.connect_clicked(move |btn| {
-            let mem = btn.widget_name() != "mem";
-            btn.set_widget_name(if mem { "mem" } else { "cpu" });
-            btn.set_label(if mem { "by RAM" } else { "by CPU" });
-        });
-        view
+        }
     }
 
     /// What changes slowly: read off the main thread once per opening.
@@ -228,12 +251,7 @@ impl View {
         self.head.set_label(&stats::hostname());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let sample = gtk::gio::spawn_blocking(|| SlowSample {
-                disks: stats::disks(),
-                battery: stats::battery_health(),
-            })
-            .await
-            .ok();
+            let sample = gtk::gio::spawn_blocking(stats::slow).await.ok();
             let (Some(view), Some(sample)) = (weak.upgrade(), sample) else { return };
             if !view.open.get() {
                 return;
@@ -250,7 +268,8 @@ impl View {
                 let meter = Meter::new();
                 meter.set_hexpand(true);
                 meter.set_valign(gtk::Align::Center);
-                meter.set_fraction(used as f64 / size as f64);
+                meter.set_fraction(used as f64 / size.max(1) as f64);
+                name.set_tooltip_text(Some(&format!("{point} · свободно {}", bytes(size.saturating_sub(used)))));
                 row.append(&meter);
                 let value = label(&format!("{} / {}", bytes(used), bytes(size)), &["sys-value", "mono"]);
                 value.set_xalign(1.0);
@@ -261,13 +280,13 @@ impl View {
                 Some(b) => {
                     let mut parts = Vec::new();
                     if let Some(h) = b.health {
-                        parts.push(format!("wear: {h:.0}% of design capacity"));
+                        parts.push(format!("Ёмкость {h:.0}% от номинала"));
                     }
                     if let (Some(full), Some(design)) = (b.full_wh, b.design_wh) {
-                        parts.push(format!("{full:.1} of {design:.1} Wh"));
+                        parts.push(format!("{full:.1} из {design:.1} Вт·ч"));
                     }
                     if let Some(c) = b.cycles {
-                        parts.push(format!("{c} cycles"));
+                        parts.push(format!("Число циклов  {c}"));
                     }
                     view.battery.set_label(&parts.join("\n"));
                     view.battery_section.set_visible(!parts.is_empty());
@@ -284,35 +303,34 @@ impl View {
         }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let sample = gtk::gio::spawn_blocking(|| {
-                let mut temps = stats::temperatures();
-                if !temps.iter().any(|(n, _)| n == "GPU")
-                    && let Some(t) = stats::nvidia_temp()
-                {
-                    temps.push(("GPU".into(), t));
-                }
-                FastSample {
-                    up: stats::uptime_secs(),
-                    loadavg: stats::loadavg(),
-                    cpu_mhz: stats::cpu_mhz(),
-                    temps,
-                    net_bytes: stats::net_bytes(),
-                    procs: stats::processes(),
-                    taken: Instant::now(),
-                }
-            })
-            .await
-            .ok();
+            let sample = gtk::gio::spawn_blocking(stats::fast).await.ok();
             let Some(view) = weak.upgrade() else { return };
             view.sampling.set(false);
-            let Some(sample) = sample.filter(|_| view.open.get()) else { return };
+            let Some(mut sample) = sample.filter(|_| view.open.get()) else { return };
 
             let up = sample.up.map(uptime).unwrap_or_default();
-            view.sub.set_label(&format!("{} · up {up} · load {}", stats::kernel(), sample.loadavg));
+            view.sub.set_label(&format!("{}  ·  В работе {up}", stats::kernel()));
+            view.sub.set_tooltip_text(Some(&format!("Средняя нагрузка за 1, 5 и 15 мин\n{}", sample.loadavg)));
 
             if let Some(l) = stats_svc.as_deref().map(Stats::load) {
+                view.history.queue_draw();
                 let mhz = sample.cpu_mhz.map(|m| format!(" · {:.1} GHz", m as f64 / 1000.0)).unwrap_or_default();
                 set_gauge(&view.cpu, l.cpu / 100.0, format!("{:.0}%{mhz}", l.cpu));
+                view.gpu.key.set_visible(l.gpu.is_some());
+                view.gpu.meter.set_visible(l.gpu.is_some());
+                view.gpu.value.set_visible(l.gpu.is_some());
+                if let Some(gpu) = l.gpu {
+                    view.gpu.meter.animate_to(gpu / 100.0);
+                    view.gpu.value.set_label(&format!("{gpu:.0}%"));
+                }
+                sample.add_gpu_temp(l.gpu_temp);
+                for widget in [view.vram.key.upcast_ref::<gtk::Widget>(), view.vram.value.upcast_ref(), view.vram.meter.upcast_ref()] {
+                    widget.set_visible(l.vram_mib.is_some());
+                }
+                if let Some((used, total)) = l.vram_mib {
+                    set_gauge(&view.vram, pct(used, total) / 100.,
+                        format!("{} / {}", stats::size(used * 1024), stats::size(total * 1024)));
+                }
                 let m = l.mem;
                 set_gauge(&view.ram, pct(m.used, m.total) / 100.0, format!("{} / {}", stats::size(m.used), stats::size(m.total)));
                 set_gauge(
@@ -339,28 +357,40 @@ impl View {
                 None => "↓ —   ↑ —".into(),
             });
 
-            view.sort_by_mem.set(view.sort_btn.widget_name() == "mem");
-            view.render_procs(sample.procs, now);
+            view.update_procs(sample.procs, now);
         });
     }
 
-    fn render_procs(&self, procs: Vec<Proc>, now: Instant) {
+    fn update_procs(&self, procs: Vec<Proc>, now: Instant) {
         let mut last = self.last_procs.borrow_mut();
         let elapsed = last.1.map(|t| now.duration_since(t)).unwrap_or(Duration::ZERO).as_secs_f64();
-        let mut rows: Vec<(f64, &Proc)> = procs
-            .iter()
-            .map(|p| {
-                let before = last.0.get(&p.pid).copied().unwrap_or(p.ticks);
-                let cpu = if elapsed > 0.0 { p.ticks.saturating_sub(before) as f64 / HZ / elapsed * 100.0 } else { 0.0 };
-                (cpu, p)
-            })
-            .collect();
-        if self.sort_by_mem.get() {
-            rows.sort_by(|a, b| b.1.rss.cmp(&a.1.rss).then(b.0.total_cmp(&a.0)));
-        } else {
-            rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.rss.cmp(&a.1.rss)));
+        let mut rows = self.rows.borrow_mut();
+        rows.clear();
+        rows.extend(procs.into_iter().map(|p| {
+            let cpu = stats::process_cpu(p.ticks, last.0.get(&p.pid).copied(), elapsed);
+            (cpu, p)
+        }));
+        last.0.clear();
+        last.0.extend(rows.iter().map(|(_, p)| (p.pid, p.ticks)));
+        last.1 = Some(now);
+        drop(rows);
+        self.render_procs();
+    }
+
+    fn render_procs(&self) {
+        let by_ram = self.sort_btn.is_active();
+        let mut rows = self.rows.borrow_mut();
+        let cmp = |a: &(Option<f64>, Proc), b: &(Option<f64>, Proc)| {
+            let mem = b.1.rss.cmp(&a.1.rss);
+            let cpu = b.0.unwrap_or(-1.).total_cmp(&a.0.unwrap_or(-1.));
+            (if by_ram { mem.then(cpu) } else { cpu.then(mem) }).then(a.1.pid.cmp(&b.1.pid))
+        };
+        // Only the first six need ordering. Keep the rest for instant re-sorting.
+        let n = rows.len().min(TOP);
+        if rows.len() > n {
+            rows.select_nth_unstable_by(n, cmp);
         }
-        rows.truncate(TOP);
+        rows[..n].sort_unstable_by(cmp);
         for (slot, entry) in self.proc_rows.iter().zip(rows.iter().map(Some).chain(std::iter::repeat(None))) {
             match entry {
                 Some((cpu, p)) => {
@@ -370,7 +400,7 @@ impl View {
                     if slot.pid.replace(p.pid) != p.pid {
                         slot.name.set_tooltip_text(Some(&format!("PID {}", p.pid)));
                     }
-                    let cpu_s = format!("{cpu:.0}%");
+                    let cpu_s = cpu.map_or_else(|| "—".into(), |v| format!("{v:.0}%"));
                     if slot.cpu.label() != cpu_s {
                         slot.cpu.set_label(&cpu_s);
                     }
@@ -389,10 +419,21 @@ impl View {
                 }
             }
         }
-        *last = (procs.iter().map(|p| (p.pid, p.ticks)).collect(), Some(now));
     }
 }
 
+fn history_plot(shell: &Shell, cpu: &gtk::Label, gpu: &gtk::Label) -> gtk::DrawingArea {
+    use super::plot::{self, Metric};
+    let area = gtk::DrawingArea::builder().css_classes(["sys-history"]).hexpand(true).build();
+    let stats = shell.get::<Stats>();
+    let (cpu, gpu) = (cpu.clone(), gpu.clone());
+    area.set_draw_func(move |area, cr, width, height| {
+        let Some(stats) = &stats else { return };
+        let series = [(Metric::Cpu, cpu.color()), (Metric::Gpu, gpu.color())];
+        plot::draw(stats, area, cr, width, height, &series);
+    });
+    area
+}
 fn set_gauge(g: &Gauge, fraction: f64, text: String) {
     g.meter.animate_to(fraction);
     g.value.set_label(&text);
@@ -407,9 +448,9 @@ fn set_gauge(g: &Gauge, fraction: f64, text: String) {
 fn uptime(secs: u64) -> String {
     let (d, h, m) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
     match (d, h) {
-        (0, 0) => format!("{m} min"),
-        (0, h) => format!("{h} h {m} min"),
-        (d, h) => format!("{d} d {h} h"),
+        (0, 0) => format!("{m} мин"),
+        (0, h) => format!("{h} ч {m} мин"),
+        (d, h) => format!("{d} д {h} ч"),
     }
 }
 

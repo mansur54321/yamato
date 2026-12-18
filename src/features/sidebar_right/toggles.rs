@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use super::Store;
 use crate::app::Shell;
-use crate::dbus;
 use crate::features::audio::pulse::{Audio, AudioState};
 use crate::features::network::{Link, NetState, Network};
 use crate::features::power::{Power, set_class};
@@ -23,7 +22,6 @@ use crate::features::quick;
 use crate::niri::Backend;
 use crate::util::{self, Subscribers};
 
-const NM: &str = "org.freedesktop.NetworkManager";
 const SPACING: i32 = 6;
 const PADDING: i32 = 6;
 const HEIGHT: i32 = 56;
@@ -83,7 +81,6 @@ impl Layout {
                     ("audio", 1),
                     ("darkMode", 1),
                     ("powerProfile", 1),
-                    ("notifications", 1),
                 ]
                 .iter()
                 .map(|&(kind, size)| Entry { kind: kind.into(), size })
@@ -151,6 +148,12 @@ impl Tile {
     }
 
     fn set(&self, on: bool, icon: &str, status: &str) {
+        if self.button.has_css_class("on") == on
+            && self.icon.label().as_str() == icon
+            && self.status.label().as_str() == status
+        {
+            return;
+        }
         set_class(&self.button, "on", on);
         set_class(&self.icon, "fill", on);
         self.icon.set_label(icon);
@@ -212,7 +215,7 @@ impl QuickPanel {
             .halign(gtk::Align::Start)
             .build();
         let unused_title = gtk::Label::builder()
-            .label("Unused")
+            .label("Скрытые")
             .css_classes(["sbr-toggles-unused-title"])
             .xalign(0.0)
             .visible(false)
@@ -278,6 +281,9 @@ impl QuickPanel {
 
     pub fn refresh(&self) {
         for (_, tile) in &self.tiles {
+            if tile.button.parent().is_none() {
+                continue;
+            }
             let f = tile.refresh.borrow().clone();
             if let Some(f) = f {
                 f();
@@ -448,41 +454,47 @@ fn make(kind: &str, shell: &Shell) -> Option<Rc<Tile>> {
 /// end however it ends (a crash, a restart with `KillMode=process`): no process is
 /// left holding it, and the tile shows exactly what yamato holds.
 fn idle_inhibitor() -> Rc<Tile> {
-    let t = Tile::new("Keep Awake");
-    t.set(false, "coffee", "Off");
-    let held: Rc<RefCell<Option<std::os::fd::OwnedFd>>> = Rc::default();
+    let t = Tile::new("Не засыпать");
+    t.set(false, "coffee", "Выключено");
+    let weak = Rc::downgrade(&t);
+    t.on_main(idle_action(move |on, hint| {
+        if let Some(t) = weak.upgrade() { t.set(on, "coffee", hint); }
+    }));
+    t
+}
+
+pub(crate) fn idle_action(update: impl Fn(bool, &str) + 'static) -> impl Fn() {
+    let held = Rc::new(RefCell::new(None::<std::os::fd::OwnedFd>));
     let asking = Rc::new(Cell::new(false));
-    let (weak, h) = (Rc::downgrade(&t), held.clone());
-    t.on_main(move || {
-        let Some(t) = weak.upgrade() else { return };
-        if h.take().is_some() {
-            t.set(false, "coffee", "Off");
-            return;
-        }
+    let simulated = Cell::new(false);
+    let update = Rc::new(update);
+    move || {
         if util::is_test() {
-            t.set(true, "coffee", "Active (test)");
+            simulated.set(!simulated.get());
+            update(simulated.get(), "Тестовый режим");
             return;
         }
-        if asking.replace(true) {
+        if held.take().is_some() {
+            update(false, "Выключено");
             return;
         }
-        let (weak, h, asking) = (Rc::downgrade(&t), h.clone(), asking.clone());
+        if asking.replace(true) { return; }
+        update(false, "Запрашиваю…");
+        let (h, asking, update) = (held.clone(), asking.clone(), update.clone());
         inhibit_idle(move |fd| {
             asking.set(false);
-            let Some(t) = weak.upgrade() else { return };
             match fd {
                 Ok(fd) => {
                     h.replace(Some(fd));
-                    t.set(true, "coffee", "Active");
+                    update(true, "Включено");
                 }
                 Err(e) => {
                     log::warn!("keep awake: {e}");
-                    t.set(false, "coffee", "Failed");
+                    update(false, "Ошибка");
                 }
             }
         });
-    });
-    t
+    }
 }
 
 /// logind's `Inhibit("idle", …, "block")`: the lock lasts while the returned fd is open.
@@ -517,41 +529,38 @@ fn inhibit_idle(done: impl FnOnce(Result<std::os::fd::OwnedFd, String>) + 'stati
 }
 
 fn network(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Internet");
-    let nm = Rc::new(RefCell::new(None::<gio::DBusProxy>));
+    let t = Tile::new("Сеть");
     let net = shell.get::<Network>();
     let render = {
-        let (weak, nm, net) = (Rc::downgrade(&t), nm.clone(), net.clone());
+        let (weak, net) = (Rc::downgrade(&t), net.clone());
         Rc::new(move || {
             let Some(t) = weak.upgrade() else { return };
-            let wifi = nm.borrow().as_ref().is_some_and(|p| dbus::bool_prop(p, "WirelessEnabled"));
             let state = net.as_ref().map(|n| n.state()).unwrap_or_default();
+            let wifi = state.wireless_enabled.unwrap_or(false);
             let (on, icon, status) = net_look(&state, wifi);
             t.set(on, icon, &status);
         })
     };
-    let r = render.clone();
-    dbus::watch(gio::BusType::System, NM, "/org/freedesktop/NetworkManager", NM, {
-        let nm = nm.clone();
-        move |p| {
-            nm.replace(Some(p.clone()));
-            r();
-        }
-    });
     if let Some(net) = &net {
         let weak = Rc::downgrade(&render);
-        net.subscribe(move |_| match weak.upgrade() {
-            Some(r) => {
+        let btn_w = t.button.downgrade();
+        net.subscribe(move |_| {
+            let (Some(r), Some(btn)) = (weak.upgrade(), btn_w.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            if btn.is_mapped() {
                 r();
-                glib::ControlFlow::Continue
             }
-            None => glib::ControlFlow::Break,
+            glib::ControlFlow::Continue
         });
     }
+    let r_map = render.clone();
+    t.button.connect_map(move |_| r_map());
     render();
     t.on_main(move || {
-        if let Some(p) = nm.borrow().as_ref() {
-            dbus::set_prop(p, "WirelessEnabled", (!dbus::bool_prop(p, "WirelessEnabled")).to_variant());
+        if let Some(net) = &net {
+            let on = net.state().wireless_enabled.unwrap_or(false);
+            net.set_wifi_enabled(!on);
         }
     });
     let s = shell.clone();
@@ -565,7 +574,7 @@ fn network(shell: &Shell) -> Rc<Tile> {
 fn net_look(state: &NetState, wifi: bool) -> (bool, &'static str, String) {
     let Some(primary) = &state.primary else {
         let icon = if wifi { "signal_wifi_statusbar_not_connected" } else { "signal_wifi_off" };
-        return (wifi, icon, "Not connected".into());
+        return (wifi, icon, "Нет связи".into());
     };
     let name = primary.conn.name.clone();
     match &primary.link {
@@ -587,28 +596,40 @@ fn net_look(state: &NetState, wifi: bool) -> (bool, &'static str, String) {
 fn bluetooth(shell: &Shell) -> Rc<Tile> {
     let t = Tile::new("Bluetooth");
     let Some(bt) = shell.get::<crate::features::bluetooth::Bluetooth>() else {
-        t.unavailable("bluetooth_disabled", "No adapter");
+        t.unavailable("bluetooth_disabled", "Нет адаптера");
         return t;
     };
     let weak = Rc::downgrade(&t);
     let render = move |state: &crate::features::bluetooth::State| {
         let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
         if !state.available {
-            t.unavailable("bluetooth_disabled", "No adapter");
+            t.unavailable("bluetooth_disabled", "Нет адаптера");
             return glib::ControlFlow::Continue;
         }
         t.button.remove_css_class("unavailable");
         if !state.powered {
-            t.set(false, "bluetooth_disabled", "Off");
+            t.set(false, "bluetooth_disabled", "Выключено");
         } else if let Some(dev) = state.devices.iter().find(|d| d.connected) {
             t.set(true, "bluetooth_connected", &dev.name);
         } else {
-            t.set(true, "bluetooth", "Not connected");
+            t.set(true, "bluetooth", "Нет связи");
         }
         glib::ControlFlow::Continue
     };
+    let render = Rc::new(render);
     render(&bt.state());
-    bt.subscribe(render);
+    let (r_map, bt_map) = (render.clone(), bt.clone());
+    t.button.connect_map(move |_| {
+        r_map(&bt_map.state());
+    });
+    let (r_sub, btn_w) = (render.clone(), t.button.downgrade());
+    bt.subscribe(move |state| {
+        let Some(btn) = btn_w.upgrade() else { return glib::ControlFlow::Break };
+        if !btn.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        r_sub(state)
+    });
     t.on_main(move || {
         let state = bt.state();
         if state.available {
@@ -622,9 +643,9 @@ fn bluetooth(shell: &Shell) -> Rc<Tile> {
 }
 
 fn night_light(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Night Light");
+    let t = Tile::new("Ночной свет");
     if glib::find_program_in_path("hyprsunset").is_none() {
-        t.unavailable("night_sight_auto", "No hyprsunset");
+        t.unavailable("night_sight_auto", "Нет hyprsunset");
         return t;
     }
     let weak = Rc::downgrade(&t);
@@ -633,7 +654,7 @@ fn night_light(shell: &Shell) -> Rc<Tile> {
         glib::spawn_future_local(async move {
             let on = gio::spawn_blocking(quick::night_running).await.unwrap_or(false);
             if let Some(t) = weak.upgrade() {
-                t.set(on, "night_sight_auto", if on { "Auto, Active" } else { "Auto, Inactive" });
+                t.set(on, "night_sight_auto", if on { "Авто · вкл." } else { "Авто · выкл." });
             }
         });
     });
@@ -650,9 +671,9 @@ fn night_light(shell: &Shell) -> Rc<Tile> {
 }
 
 fn game_mode(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Game mode");
+    let t = Tile::new("Игровой режим");
     if shell.niri().backend() != Backend::Hyprland {
-        t.unavailable("gamepad", "Needs Hyprland");
+        t.unavailable("gamepad", "Только Hyprland");
         return t;
     }
     let weak = Rc::downgrade(&t);
@@ -661,7 +682,7 @@ fn game_mode(shell: &Shell) -> Rc<Tile> {
         glib::spawn_future_local(async move {
             let on = gio::spawn_blocking(quick::game_mode).await.unwrap_or(false);
             if let Some(t) = weak.upgrade() {
-                t.set(on, "gamepad", if on { "Active" } else { "Inactive" });
+                t.set(on, "gamepad", if on { "Включено" } else { "Выключено" });
             }
         });
     });
@@ -672,7 +693,7 @@ fn game_mode(shell: &Shell) -> Rc<Tile> {
         if let Err(e) = quick::set_game_mode(&s, next) {
             log::warn!("game mode: {e}");
         } else if let Some(t) = w.upgrade() {
-            t.set(next, "gamepad", if next { "Active" } else { "Inactive" });
+            t.set(next, "gamepad", if next { "Включено" } else { "Выключено" });
         }
     });
     t
@@ -687,10 +708,10 @@ fn warp() -> Option<Rc<Tile>> {
         quick::run(&["warp-cli", "--accept-tos", "status"], move |ok, out| {
             let Some(t) = weak.upgrade() else { return };
             if !ok || out.contains("daemon") {
-                t.set(false, "cloud_lock", "Service off");
+                t.set(false, "cloud_lock", "Нет связи");
             } else {
                 let on = out.contains("Connected");
-                t.set(on, "cloud_lock", if on { "Connected" } else { "Disconnected" });
+                t.set(on, "cloud_lock", if on { "Подключён" } else { "Отключён" });
             }
         });
     });
@@ -706,20 +727,32 @@ fn warp() -> Option<Rc<Tile>> {
 }
 
 fn audio(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Audio output");
+    let t = Tile::new("Вывод звука");
     let Some(audio) = shell.get::<Audio>() else {
-        t.unavailable("volume_off", "No audio");
+        t.unavailable("volume_off", "Нет звука");
         return t;
     };
     let weak = Rc::downgrade(&t);
     let render = move |state: &AudioState| {
         let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
         let muted = state.sink().is_none_or(|s| s.mute);
-        t.set(!muted, if muted { "volume_off" } else { "volume_up" }, if muted { "Muted" } else { "Unmuted" });
+        t.set(!muted, if muted { "volume_off" } else { "volume_up" }, if muted { "Без звука" } else { "Включено" });
         glib::ControlFlow::Continue
     };
+    let render = Rc::new(render);
     render(&audio.state());
-    audio.connect_changed(render);
+    let (r_map, a_map) = (render.clone(), audio.clone());
+    t.button.connect_map(move |_| {
+        r_map(&a_map.state());
+    });
+    let (r_sub, btn_w) = (render.clone(), t.button.downgrade());
+    audio.connect_changed(move |state| {
+        let Some(btn) = btn_w.upgrade() else { return glib::ControlFlow::Break };
+        if !btn.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        r_sub(state)
+    });
     t.on_main(move || {
         if let Some(sink) = audio.state().sink() {
             audio.set_sink_mute(&sink.name, !sink.mute);
@@ -731,20 +764,32 @@ fn audio(shell: &Shell) -> Rc<Tile> {
 }
 
 fn mic(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Microphone");
+    let t = Tile::new("Микрофон");
     let Some(audio) = shell.get::<Audio>() else {
-        t.unavailable("mic_off", "No audio");
+        t.unavailable("mic_off", "Нет звука");
         return t;
     };
     let weak = Rc::downgrade(&t);
     let render = move |state: &AudioState| {
         let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
         let muted = state.source.as_ref().is_none_or(|s| s.mute);
-        t.set(!muted, if muted { "mic_off" } else { "mic" }, if muted { "Muted" } else { "Unmuted" });
+        t.set(!muted, if muted { "mic_off" } else { "mic" }, if muted { "Без звука" } else { "Включено" });
         glib::ControlFlow::Continue
     };
+    let render = Rc::new(render);
     render(&audio.state());
-    audio.connect_changed(render);
+    let (r_map, a_map) = (render.clone(), audio.clone());
+    t.button.connect_map(move |_| {
+        r_map(&a_map.state());
+    });
+    let (r_sub, btn_w) = (render.clone(), t.button.downgrade());
+    audio.connect_changed(move |state| {
+        let Some(btn) = btn_w.upgrade() else { return glib::ControlFlow::Break };
+        if !btn.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        r_sub(state)
+    });
     t.on_main(move || {
         if let Some(src) = audio.state().source {
             audio.set_source_mute(!src.mute);
@@ -758,7 +803,7 @@ fn mic(shell: &Shell) -> Rc<Tile> {
 /// Dark Mode: switches a style's day/night twin (kami <-> yoru) natively when one
 /// exists, otherwise triggers ii's wallpaper switcher to regenerate Material colours.
 fn dark_mode(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Dark Mode");
+    let t = Tile::new("Тёмная тема");
     let script = glib::user_config_dir().join("quickshell/ii/scripts/colors/switchwall.sh");
     let colors = util::state_dir().with_file_name("quickshell/user/generated/colors.json");
     let weak = Rc::downgrade(&t);
@@ -769,31 +814,37 @@ fn dark_mode(shell: &Shell) -> Rc<Tile> {
         if s.style().meta().pair.is_some() {
             t.button.remove_css_class("unavailable");
             let dark = cur == "yoru";
-            t.set(dark, "contrast", if dark { "Yoru (Dark)" } else { "Kami (Light)" });
+            t.set(dark, "contrast", if dark { "Yoru · тёмная" } else { "Kami · светлая" });
             return;
         }
         if !script.is_file() {
-            t.unavailable("contrast", "No ii switchwall.sh");
+            t.unavailable("contrast", "Нет switchwall.sh");
             return;
         }
         t.button.remove_css_class("unavailable");
         let dark = is_dark(&c);
-        t.set(dark, "contrast", if dark { "Dark" } else { "Light" });
+        t.set(dark, "contrast", if dark { "Тёмная" } else { "Светлая" });
     });
     refresh();
     let r = refresh.clone();
     let w = Rc::downgrade(&t);
     shell.style().connect_changed(move |_| {
-        if w.upgrade().is_none() {
+        let Some(t) = w.upgrade() else {
             return glib::ControlFlow::Break;
+        };
+        if t.button.is_mapped() {
+            r();
         }
-        r();
         glib::ControlFlow::Continue
     });
     let file = gio::File::for_path(&colors);
     if let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
-        let r = refresh.clone();
-        monitor.connect_changed(move |_, _, _, _| r());
+        let (r, w) = (refresh.clone(), Rc::downgrade(&t));
+        monitor.connect_changed(move |_, _, _, _| {
+            if w.upgrade().is_some_and(|t| t.button.is_mapped()) {
+                r();
+            }
+        });
         // The monitor lives as long as the tile.
         unsafe { t.button.set_data("sbr-monitor", monitor) };
     }
@@ -827,9 +878,9 @@ pub(crate) fn is_dark(colors: &std::path::Path) -> bool {
 }
 
 fn power_profile(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Power Profile");
+    let t = Tile::new("Питание");
     let Some(power) = shell.get::<Power>() else {
-        t.unavailable("settings_slow_motion", "Unavailable");
+        t.unavailable("settings_slow_motion", "Недоступно");
         return t;
     };
     let weak = Rc::downgrade(&t);
@@ -837,22 +888,32 @@ fn power_profile(shell: &Shell) -> Rc<Tile> {
     let render = move |profile: &str| {
         let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
         if !p.has_profiles() {
-            t.unavailable("settings_slow_motion", "No power-profiles-daemon");
+            t.unavailable("settings_slow_motion", "Нет службы питания");
             return glib::ControlFlow::Continue;
         }
         t.button.remove_css_class("unavailable");
         let (icon, name) = match profile {
-            "power-saver" => ("energy_savings_leaf", "Power Saver"),
-            "performance" => ("local_fire_department", "Performance"),
-            _ => ("settings_slow_motion", "Balanced"),
+            "power-saver" => ("energy_savings_leaf", "Экономия"),
+            "performance" => ("local_fire_department", "Максимум"),
+            _ => ("settings_slow_motion", "Баланс"),
         };
         t.set(profile != "balanced", icon, name);
         glib::ControlFlow::Continue
     };
     render(&power.profile());
     let render = Rc::new(render);
-    let r = render.clone();
-    power.connect_profile(move |p| r(p));
+    let (r, btn_w) = (render.clone(), t.button.downgrade());
+    power.connect_profile(move |p| {
+        let Some(btn) = btn_w.upgrade() else { return glib::ControlFlow::Break };
+        if !btn.is_mapped() {
+            return glib::ControlFlow::Continue;
+        }
+        r(p)
+    });
+    let (r_map, p_map) = (render.clone(), power.clone());
+    t.button.connect_map(move |_| {
+        r_map(&p_map.profile());
+    });
     let p = power.clone();
     t.on_refresh(move || {
         render(&p.profile());
@@ -866,9 +927,9 @@ fn power_profile(shell: &Shell) -> Rc<Tile> {
 }
 
 fn notifications(shell: &Shell) -> Rc<Tile> {
-    let t = Tile::new("Notifications");
+    let t = Tile::new("Уведомления");
     let render = |t: &Tile, dnd: bool| {
-        t.set(!dnd, if dnd { "notifications_paused" } else { "notifications_active" }, if dnd { "Silent" } else { "Show" });
+        t.set(!dnd, if dnd { "notifications_paused" } else { "notifications_active" }, if dnd { "Тишина" } else { "Показывать" });
     };
     render(&t, shell.dnd());
     let weak = Rc::downgrade(&t);

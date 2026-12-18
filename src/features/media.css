@@ -82,3 +82,34 @@ media-seek:disabled {
 .media-empty {
   padding: 12px 0;
 }
+
+/* Expanded player shared by the two layouts with a desktop mini-player. */
+.media-panel.studio { min-width: 510px; }
+.studio-card { background: #101825; border-radius: 17px; color: #f3f9ff; }
+.studio-backdrop { opacity: 0.26; }
+.studio .media-head { padding: 15px; border-spacing: 22px; }
+.vinyl { color: var(--accent); }
+.studio .studio-cover {
+  min-width: 230px; min-height: 190px; border: none; border-radius: 0;
+  background: transparent;
+}
+.studio-details { min-width: 308px; border-spacing: 9px; }
+.studio-caption { min-height: 73px; }
+.studio .media-info { border-spacing: 1px; }
+.studio .media-title { font-family: var(--font); font-size: 20px; font-weight: 650; }
+.studio .media-artist { font-size: 14px; color: #d0def2; }
+.studio .media-album { font-size: 12px; color: #acbcd1; }
+.studio .media-time { font-family: var(--font-mono); font-size: 11px; color: #d4e0f4; }
+.studio .media-cava { min-height: 40px; color: var(--accent); }
+.studio media-seek { color: var(--accent); min-height: 18px; }
+.studio .media-controls { border-spacing: 8px; }
+.studio .media-controls button, .studio-close {
+  min-width: 34px; min-height: 34px; padding: 0; border-radius: 23px;
+  transition: color 135ms ease-out, background-color 145ms ease-out, transform 170ms ease-out;
+}
+.studio-close { color: #d2ddf0; background-color: rgba(220,240,255,0.11); }
+.studio .media-controls .icon { font-size: 23px; }
+.studio .media-controls .media-play { background: var(--accent); color: var(--accent-fg); min-width: 46px; min-height: 46px; }
+.studio .media-play .icon { font-size: 27px; }
+.studio .media-controls button:hover, .studio-close:hover { transform: scale(1.06); }
+.studio .media-controls button:active, .studio-close:active { transform: scale(0.93); }

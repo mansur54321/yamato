@@ -79,10 +79,11 @@ pub fn start(bus: &gio::DBusConnection) {
         log::warn!("tray: cannot serve the StatusNotifierWatcher: {e}");
         return;
     }
-    gio::bus_own_name_on_connection(
-        bus,
+    gio::bus_own_name(
+        gio::BusType::Session,
         WATCHER,
         gio::BusNameOwnerFlags::ALLOW_REPLACEMENT | gio::BusNameOwnerFlags::REPLACE,
+        |_, _| {},
         |_, _| log::info!("tray: serving the StatusNotifierWatcher"),
         move |_, _| {
             // Apps register again with whoever took the name; yamato follows it as a host.
@@ -98,9 +99,6 @@ impl Watcher {
         let address = if arg.starts_with('/') { format!("{sender}{arg}") } else { arg.to_owned() };
         let (service, path) = parse_address(&address).ok_or_else(|| format!("not an item: {arg:?}"))?;
         let id = format!("{service}{path}");
-        if self.items.borrow().iter().any(|e| e.id == id) {
-            return Ok(());
-        }
         // A name already gone would be announced and withdrawn at once.
         let weak = Rc::downgrade(self);
         self.bus.call(
@@ -133,11 +131,11 @@ impl Watcher {
 
     /// Lists an item whose name is on the bus; it may have come twice meanwhile.
     fn add_item(self: &Rc<Self>, service: &str, id: String) {
-        if self.items.borrow().iter().any(|e| e.id == id) {
-            return;
+        // A fresh tray object can reuse the same address on a live connection.
+        if !self.items.borrow().iter().any(|e| e.id == id) {
+            let unwatch = self.watch(service, Kind::Item, &id);
+            self.items.borrow_mut().push(Entry { id: id.clone(), unwatch });
         }
-        let unwatch = self.watch(service, Kind::Item, &id);
-        self.items.borrow_mut().push(Entry { id: id.clone(), unwatch });
         self.emit("StatusNotifierItemRegistered", Some(&(id.as_str(),).to_variant()));
     }
 

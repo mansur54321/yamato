@@ -1,48 +1,27 @@
-/* weather: the bar module and the agenda panel's weather block. */
-
-.weather-row {
-  border-spacing: 5px;
+.weather-row { border-spacing: 5px; }
+.weather-panel { min-width: 334px; }
+.weather-glyph { font-family: var(--font-display); color: var(--accent); }
+.weather.stale { opacity: 0.55; }
+.weather-block {
+  font: 500 13px "Noto Sans", sans-serif;
+  border-spacing: 12px;
 }
-
-.weather-panel {
-  min-width: 250px;
-}
-
-.weather-glyph {
-  font-family: var(--font-display);
-  color: var(--accent);
-}
-
-.weather.stale,
-.weather-block.stale {
-  opacity: 0.55;
-}
-
-.weather-now {
-  border-spacing: 10px;
-}
-
-.weather-big-glyph {
-  font-size: 2.2em;
-  color: var(--accent);
-}
-
-/* Twice the pixel font's 12 px grid. */
-.weather-big-temp {
-  font-size: 24px;
-}
-
-.weather-days {
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
-  border-spacing: 6px;
-}
-
-.weather-day {
-  border-spacing: 2px;
-}
-
-.weather-day-glyph {
-  font-family: var(--font-display);
-  font-size: 1.2em;
-}
+.wx-hero { border-radius: min(var(--radius), 17px); color: white; background-color: #112642; }
+.wx-details { padding: 12px 15px 14px 18px; }
+.wx-place { font-size: 15px; font-weight: 600; color: #f1f7ff; }
+.wx-refresh { padding: 5px; border-radius: 16px; background: rgba(8,19,39,.38); color: white; }
+.wx-refresh .icon { font-size: 17px; }
+.wx-refresh:hover { background-color: rgba(205,234,255,.22); }
+.wx-temp { font: 630 52px "Space Grotesk", sans-serif; letter-spacing: -2px; color: white; }
+.wx-condition { color: #e1ecfd; font-weight: 500; }
+.wx-readings { border-spacing: 14px; }
+.wx-days { border-top: 1px solid var(--line); padding-top: 11px; }
+.wx-readings .icon, .wx-days .icon { color: var(--accent); font-size: 18px; }
+.wx-seasons { border-top: 1px solid var(--line); padding-top: 9px; color: var(--fg-dim); }
+.wx-seasons button { padding: 5px 10px; border-radius: min(9px, var(--radius)); color: var(--fg-dim); }
+.wx-seasons button:hover { background: var(--hover); color: var(--fg); }
+.wx-seasons button:checked { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.short-output .weather-block { border-spacing: 7px; }
+.short-output .wx-temp { font-size: 39px; }
+.short-output .wx-details { padding: 7px 12px 9px; }
+.short-output .wx-days { padding-top: 6px; }

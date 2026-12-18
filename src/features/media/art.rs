@@ -1,6 +1,8 @@
 //! Album art for the media panel. `file://` URLs are decoded in place, http(s) ones
 //! are downloaded once into the cache; both happen on a worker thread.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +17,12 @@ const MAX_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PIXELS: i64 = 4096 * 4096;
 /// Cached downloads kept, newest first.
 const KEEP: usize = 48;
+/// Small in-memory cover cache for rapid track skipping / panel reopening.
+const MEM_CACHE: usize = 4;
+
+thread_local! {
+    static RECENT: RefCell<VecDeque<(String, i32, gdk::Texture, gdk::Texture)>> = RefCell::default();
+}
 
 static DOWNLOAD_WARNED: AtomicBool = AtomicBool::new(false);
 static DECODE_WARNED: AtomicBool = AtomicBool::new(false);
@@ -134,14 +142,37 @@ fn make_blurred(pixbuf: &Pixbuf) -> Option<Decoded> {
 /// Loads `url` scaled for a `size` px square on GLib's blocking pool and calls
 /// `done` on the main thread with `(sharp, blurred_backdrop)`.
 pub fn load(url: &str, size: i32, done: impl FnOnce(Option<(gdk::Texture, gdk::Texture)>) + 'static) {
+    if let Some(hit) = RECENT.with(|cache| {
+        let mut c = cache.borrow_mut();
+        let pos = c.iter().position(|(u, s, _, _)| u == url && *s == size)?;
+        let entry = c.remove(pos)?;
+        let textures = (entry.2.clone(), entry.3.clone());
+        c.push_front(entry);
+        Some(textures)
+    }) {
+        done(Some(hit));
+        return;
+    }
     let Some(source) = source(url) else {
         log::debug!("album art: unsupported URL scheme");
         done(None);
         return;
     };
+    let key = url.to_owned();
     glib::spawn_future_local(async move {
         let decoded = gtk::gio::spawn_blocking(move || decode(source, size)).await.ok().flatten();
-        done(decoded.map(|(sharp, blur)| (sharp.texture(), blur.texture())));
+        let textures = decoded.map(|(sharp, blur)| (sharp.texture(), blur.texture()));
+        if let Some((ref sharp, ref blur)) = textures {
+            RECENT.with(|cache| {
+                let mut c = cache.borrow_mut();
+                c.retain(|(u, s, _, _)| !(u == &key && *s == size));
+                c.push_front((key, size, sharp.clone(), blur.clone()));
+                while c.len() > MEM_CACHE {
+                    c.pop_back();
+                }
+            });
+        }
+        done(textures);
     });
 }
 
@@ -189,18 +220,22 @@ fn fetch(url: &str) -> Option<PathBuf> {
     let name = glib::compute_checksum_for_string(glib::ChecksumType::Sha256, url)?;
     let path = dir.join(name.as_str());
     if path.is_file() {
-        // Refresh the mtime so pruning keeps recently shown art.
-        let _ = fs::File::options()
-            .append(true)
-            .open(&path)
-            .and_then(|f| f.set_modified(SystemTime::now()));
+        // Refresh the mtime at most once an hour so pruning keeps recently shown art.
+        let stale = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age > Duration::from_secs(3600));
+        if stale {
+            let _ = fs::File::options()
+                .append(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(SystemTime::now()));
+        }
         return Some(path);
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .into();
-    let bytes = agent
+    let bytes = util::http_agent()
         .get(url)
         .call()
         .and_then(|mut response| response.body_mut().with_config().limit(MAX_BYTES).read_to_vec());

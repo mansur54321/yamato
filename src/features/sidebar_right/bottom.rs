@@ -25,11 +25,11 @@ impl Bottom {
             .child(&util::icon("keyboard_arrow_down"))
             .css_classes(["sbr-rail-collapse"])
             .valign(gtk::Align::Start)
-            .tooltip_text("Collapse")
+            .tooltip_text("Свернуть")
             .build();
         let page = timer::view(timers);
         page.set_hexpand(true);
-        let expanded = gtk::Box::builder().spacing(10).height_request(350).vexpand(false).build();
+        let expanded = gtk::Box::builder().spacing(10).css_classes(["sbr-expanded"]).vexpand(false).build();
         expanded.append(&collapse);
         expanded.append(&page);
         let revealer = gtk::Revealer::builder()
@@ -41,7 +41,7 @@ impl Bottom {
         let expand = gtk::Button::builder()
             .child(&util::icon("keyboard_arrow_up"))
             .css_classes(["sbr-rail-collapse"])
-            .tooltip_text("Expand")
+            .tooltip_text("Развернуть")
             .build();
         let collapsed = gtk::Box::builder().spacing(10).css_classes(["sbr-bottom-collapsed"]).build();
         collapsed.append(&expand);
@@ -70,7 +70,9 @@ impl Bottom {
     }
 
     pub fn opened(&self) {
-        self.summary.set_label(&Local::now().format("%A, %B %-d").to_string());
+        let date = Local::now().date_naive();
+        use crate::features::agenda::dates;
+        self.summary.set_label(&format!("{}, {}", dates::weekday(date), dates::long_date(date)));
     }
 
     fn set_collapsed(&self, collapsed: bool) {

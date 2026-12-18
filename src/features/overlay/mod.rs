@@ -10,10 +10,10 @@ mod frame;
 mod image;
 mod notes;
 mod recorder;
-mod resources;
+pub(super) mod resources;
 mod state;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -28,18 +28,17 @@ use crate::features::power::Power;
 use crate::features::system::Stats;
 use crate::util::{self, Subscribers};
 use frame::{Frame, Kind, MARGIN, set_class};
-use resources::History;
 use state::State;
 
 /// The taskbar, in this order.
 const KINDS: [Kind; 7] = [
-    Kind { id: "crosshair", title: "Crosshair", icon: "point_scan", min: (0, 0), resizable: false, center_button: true, clickable: false, card: false },
+    Kind { id: "crosshair", title: "Прицел", icon: "point_scan", min: (0, 0), resizable: false, center_button: true, clickable: false, card: false },
     Kind { id: "fpsLimiter", title: "MangoHud FPS", icon: "animation", min: (275, 100), resizable: true, center_button: false, clickable: true, card: true },
-    Kind { id: "floatingImage", title: "Floating image", icon: "imagesmode", min: (0, 0), resizable: false, center_button: false, clickable: false, card: true },
-    Kind { id: "recorder", title: "Recorder", icon: "screen_record", min: (310, 130), resizable: true, center_button: false, clickable: true, card: true },
-    Kind { id: "resources", title: "Resources", icon: "browse_activity", min: (300, 200), resizable: true, center_button: false, clickable: true, card: true },
-    Kind { id: "notes", title: "Notes", icon: "note_stack", min: (300, 200), resizable: true, center_button: true, clickable: true, card: true },
-    Kind { id: "volumeMixer", title: "Volume mixer", icon: "volume_up", min: (300, 380), resizable: true, center_button: false, clickable: true, card: true },
+    Kind { id: "floatingImage", title: "Изображение", icon: "imagesmode", min: (0, 0), resizable: false, center_button: false, clickable: false, card: true },
+    Kind { id: "recorder", title: "Снимки и запись", icon: "screen_record", min: (310, 130), resizable: true, center_button: false, clickable: true, card: true },
+    Kind { id: "resources", title: "Нагрузка", icon: "browse_activity", min: (300, 200), resizable: true, center_button: false, clickable: true, card: true },
+    Kind { id: "notes", title: "Заметки", icon: "note_stack", min: (300, 200), resizable: true, center_button: true, clickable: true, card: true },
+    Kind { id: "volumeMixer", title: "Микшер", icon: "volume_up", min: (300, 380), resizable: true, center_button: false, clickable: true, card: true },
 ];
 
 /// The closing fade, before the window or the unpinned widgets go.
@@ -100,28 +99,38 @@ struct Overlay {
     /// The closing fade is running.
     fading: Cell<bool>,
     fade_timer: RefCell<Option<glib::SourceId>>,
+    release: RefCell<Option<glib::SourceId>>,
     /// The input region last given to the surface; `None` is the whole surface.
     region: RefCell<Option<Option<Vec<[i32; 4]>>>>,
+    region_dirty: Cell<bool>,
+    battery_refresh: RefCell<Option<Box<dyn Fn()>>>,
     drag: RefCell<Option<Drag>>,
-    history: Option<Rc<History>>,
     closed: Subscribers<()>,
 }
 
 pub fn init(shell: &Shell) {
-    let overlay = Overlay::new(shell);
-    let o = overlay.clone();
+    let slot: Rc<OnceCell<Rc<Overlay>>> = Rc::new(OnceCell::new());
+    let get = {
+        let (shell, slot) = (shell.clone(), slot.clone());
+        Rc::new(move || slot.get_or_init(|| Overlay::new(&shell)).clone())
+    };
+    let get_overlay = get.clone();
     shell.register_command("overlay", "[toggle|open|close]  the game overlay (Super+G)", move |_, args| {
         let open = match args.first().map(String::as_str) {
-            None | Some("toggle") => !o.open.get(),
+            None | Some("toggle") => !slot.get().is_some_and(|o| o.open.get()),
             Some("open") => true,
             Some("close") => false,
             Some(other) => return Err(format!("unknown argument `{other}`, try toggle, open or close")),
         };
-        o.set_open(open);
+        if !open && slot.get().is_none() {
+            return Ok(String::new());
+        }
+        get_overlay().set_open(open);
         Ok(String::new())
     });
-    let o = overlay.clone();
+    let get_crosshair = get.clone();
     shell.register_command("crosshair", "[on|off]  the overlay crosshair, pinned on screen", move |_, args| {
+        let o = get_crosshair();
         let now = {
             let state = o.state.borrow();
             state.is_open("crosshair") && state.place("crosshair").pinned
@@ -144,12 +153,40 @@ pub fn init(shell: &Shell) {
         o.sync();
         Ok(if on { "on" } else { "off" }.into())
     });
-    // Pinned widgets come back with the shell.
-    glib::idle_add_local_once(move || overlay.sync());
+    // Only instantiate the full-screen overlay at startup if a pinned widget needs restoring.
+    let (saved, _) = State::load();
+    if saved.open.iter().any(|id| saved.place(id).pinned) {
+        glib::idle_add_local_once(move || get().sync());
+    }
 }
 
 fn kind(id: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.id == id)
+}
+
+/// Keep the strip near the top centre without covering a card's title or
+/// close button. The saved positions of the cards stay independent of it.
+fn toolbar(width: i32, height: i32, w: i32, h: i32, cards: &[gdk::Rectangle]) -> gdk::Rectangle {
+    let mid = ((width - w) / 2).max(0);
+    let top = 64.min((height - h).max(0));
+    let mut best = gdk::Rectangle::new(mid, top, w, h);
+    let mut score = (i64::MAX, i32::MAX, i32::MAX);
+    for y in std::iter::once(top).chain(cards.iter().map(|c| c.y() + c.height() + 6)) {
+        if y < top || y + h > height { continue; }
+        let edges = cards.iter().flat_map(|c| [c.x() - w - 6, c.x() + c.width() + 6]);
+        for x in std::iter::once(mid).chain(edges) {
+            if x < 0 || x + w > width { continue; }
+            let rect = gdk::Rectangle::new(x, y, w, h);
+            let area = cards.iter().filter_map(|c| rect.intersect(c))
+                .map(|r| i64::from(r.width()) * i64::from(r.height())).sum::<i64>();
+            let cost = (area, y, (x - mid).abs());
+            if cost < score {
+                best = rect;
+                score = cost;
+            }
+        }
+    }
+    best
 }
 
 impl Overlay {
@@ -160,7 +197,6 @@ impl Overlay {
         let taskbar = gtk::Box::builder()
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Start)
-            .margin_top(50)
             .css_classes(["overlay-taskbar"])
             .build();
         let root = gtk::Overlay::builder().child(&scrim).css_classes(["overlay-root"]).build();
@@ -183,7 +219,6 @@ impl Overlay {
             window.set_anchor(edge, true);
         }
         let (state, fresh) = State::load();
-        let history = shell.get::<Stats>().map(History::start);
         let overlay = Rc::new_cyclic(|me| Overlay {
             me: me.clone(),
             shell: shell.clone(),
@@ -202,9 +237,11 @@ impl Overlay {
             open: Cell::new(false),
             fading: Cell::new(false),
             fade_timer: RefCell::default(),
+            release: RefCell::default(),
             region: RefCell::default(),
+            region_dirty: Cell::new(true),
+            battery_refresh: RefCell::default(),
             drag: RefCell::default(),
-            history,
             closed: Subscribers::default(),
         });
         overlay.build_taskbar();
@@ -248,6 +285,20 @@ impl Overlay {
     }
 
     fn build_taskbar(self: &Rc<Self>) {
+        let weak = self.me.clone();
+        self.root.connect_get_child_position(move |root, child| {
+            if !child.has_css_class("overlay-taskbar") { return None; }
+            let overlay = weak.upgrade()?;
+            let w = child.measure(gtk::Orientation::Horizontal, -1).1;
+            let h = child.measure(gtk::Orientation::Vertical, w).1;
+            let cards = overlay.frames.borrow().values().filter(|f| f.outer.is_visible()).map(|f| {
+                let (x, y) = overlay.canvas.child_position(&f.outer);
+                let width = f.outer.measure(gtk::Orientation::Horizontal, -1).1;
+                let height = f.outer.measure(gtk::Orientation::Vertical, width).1;
+                gdk::Rectangle::new(x.round() as i32, y.round() as i32, width, height)
+            }).collect::<Vec<_>>();
+            Some(toolbar(root.width(), root.height(), w, h, &cards))
+        });
         let mut toggles = Vec::new();
         for kind in &KINDS {
             let button = gtk::Button::builder()
@@ -273,26 +324,32 @@ impl Overlay {
         let Some(power) = self.shell.get::<Power>() else { return };
         let battery = gtk::Box::builder().css_classes(["overlay-battery"]).build();
         let separator = gtk::Box::builder().css_classes(["separator", "overlay-taskbar-separator"]).build();
-        let glyph = util::icon("battery_android_full");
+        let glyph = util::icon("battery_full");
         let percent = gtk::Label::new(None);
         battery.append(&glyph);
         battery.append(&percent);
         self.taskbar.append(&separator);
         self.taskbar.append(&battery);
-        let show = move |b: &crate::features::power::BatState| {
+        let show = Rc::new(move |b: &crate::features::power::BatState| {
             separator.set_visible(b.present);
             battery.set_visible(b.present);
-            glyph.set_label(if b.charging() { "bolt" } else { "battery_android_full" });
+            glyph.set_label(if b.charging() { "bolt" } else { "battery_full" });
             percent.set_label(&format!("{}%", b.percent.round() as i32));
             set_class(&battery, "low", b.percent <= LOW_BATTERY && !b.charging());
-        };
+        });
         show(&power.battery());
+        {
+            let (power_ref, show_ref) = (power.clone(), show.clone());
+            *self.battery_refresh.borrow_mut() = Some(Box::new(move || show_ref(&power_ref.battery())));
+        }
         let weak = self.me.clone();
         power.connect_battery(move |b| {
-            if weak.upgrade().is_none() {
+            let Some(o) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
+            };
+            if o.open.get() {
+                show(b);
             }
-            show(b);
             glib::ControlFlow::Continue
         });
     }
@@ -354,7 +411,9 @@ impl Overlay {
             let Some(clock) = window.frame_clock() else { return };
             let weak = weak.clone();
             clock.connect_after_paint(move |_| {
-                if let Some(o) = weak.upgrade() {
+                if let Some(o) = weak.upgrade()
+                    && o.region_dirty.replace(false)
+                {
                     o.update_region();
                 }
             });
@@ -363,6 +422,7 @@ impl Overlay {
         self.window.connect_map(move |_| {
             if let Some(o) = weak.upgrade() {
                 o.region.replace(None);
+                o.region_dirty.set(true);
             }
         });
     }
@@ -385,16 +445,23 @@ impl Overlay {
                 self.window.set_monitor(Some(&monitor));
             }
             self.tick_clock();
+            if let Some(refresh) = self.battery_refresh.borrow().as_ref() {
+                refresh();
+            }
             // Schedule aligned to the next minute boundary (0 wakeups in between).
             self.schedule_clock();
             let was_visible = self.window.is_visible();
             self.sync();
-            if was_visible {
+            if was_visible || !crate::anim::motion().enabled {
                 self.root.add_css_class("open");
             } else {
                 // A class set before the first frame would not animate.
                 let first = Cell::new(true);
+                let weak = self.me.clone();
                 self.root.add_tick_callback(move |root, _| {
+                    if !weak.upgrade().is_some_and(|o| o.open.get()) {
+                        return glib::ControlFlow::Break;
+                    }
                     if first.replace(false) {
                         return glib::ControlFlow::Continue;
                     }
@@ -411,6 +478,10 @@ impl Overlay {
             self.closed.emit(&());
             gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
             self.root.remove_css_class("open");
+            if !crate::anim::motion().enabled {
+                self.sync();
+                return;
+            }
             self.fading.set(true);
             let weak = self.me.clone();
             self.fade_timer.replace(Some(glib::timeout_add_local_once(FADE, move || {
@@ -470,12 +541,19 @@ impl Overlay {
             };
             let shown = on && (open || place.pinned);
             let visible = on && (open || self.fading.get() || place.pinned);
-            let frame = if visible { Some(self.frame(kind.id)) } else { self.frames.borrow().get(kind.id).cloned() };
+            let frame = if visible {
+                Some(self.frame(kind.id))
+            } else {
+                // Free closed/unpinned widget trees once the fade completes.
+                if let Some(old) = self.frames.borrow_mut().remove(kind.id) {
+                    self.canvas.remove(&old.outer);
+                }
+                None
+            };
             let Some(frame) = frame else { continue };
-            if visible && !frame.outer.is_visible() {
-                self.fit(&frame);
-            }
+            let restore = visible && !frame.outer.is_visible();
             frame.outer.set_visible(visible);
+            if restore { self.fit(&frame); }
             set_class(&frame.outer, "pinned", place.pinned);
             set_class(&frame.pin, "on", place.pinned);
             frame.click.set_visible(place.pinned && kind.clickable);
@@ -497,14 +575,31 @@ impl Overlay {
         } else {
             KeyboardMode::None
         });
+        self.region_dirty.set(true);
         if open || any || self.fading.get() {
+            if let Some(id) = self.release.take() {
+                id.remove();
+            }
             if !self.window.is_visible() {
                 self.window.present();
             }
+            self.window.queue_draw();
         } else {
             self.window.set_visible(false);
+            if self.release.borrow().is_none() {
+                let weak = self.me.clone();
+                let id = glib::timeout_add_local_once(Duration::from_millis(550), move || {
+                    if let Some(o) = weak.upgrade() {
+                        o.release.take();
+                        if !o.window.is_visible() {
+                            WidgetExt::unrealize(&o.window);
+                            util::trim_heap();
+                        }
+                    }
+                });
+                self.release.replace(Some(id));
+            }
         }
-        self.window.queue_draw();
     }
 
     /// While closed only the content of clickable pinned widgets takes input.
@@ -582,14 +677,9 @@ impl Overlay {
         let kind = kind(id).expect("overlay widget kind");
         let frame = Rc::new(Frame::new(kind, self.content(id)));
         let place = self.state.borrow().place(id);
-        let (w, h) = frame.set_size(place.width, place.height);
-        if (w, h) != (place.width, place.height) && kind.resizable {
-            let mut state = self.state.borrow_mut();
-            let p = state.place_mut(id);
-            (p.width, p.height) = (w, h);
-        }
+        // Icon ligatures have the wrong width until the window's font
+        // variables apply. Attach before measuring the minimum size.
         self.canvas.put(&frame.outer, place.x - MARGIN, place.y - MARGIN);
-
         let weak = self.me.clone();
         frame.center.connect_clicked(move |_| {
             if let Some(o) = weak.upgrade() {
@@ -673,20 +763,20 @@ impl Overlay {
                     }
                 }))
             }
-            "resources" => match &self.history {
-                Some(history) => {
-                    let pages = (0..resources::TABS.len()).map(|tab| resources::page(history, tab)).collect();
+            "resources" => match self.shell.get::<Stats>() {
+                Some(stats) => {
+                    let pages = (0..resources::TABS.len()).map(|tab| resources::page(&stats, tab)).collect();
                     self.tabbed(&resources::TABS, pages, |s| &mut s.resources_tab)
                 }
-                None => hint("System statistics are unavailable"),
+                None => hint("Нет данных о нагрузке"),
             },
             "notes" => notes::build(&self.closed),
             "volumeMixer" => match self.shell.get::<Audio>() {
                 Some(audio) => {
                     let pages = vec![audio::overlay_page(&audio, false), audio::overlay_page(&audio, true)];
-                    self.tabbed(&[("media_output", "Output"), ("mic", "Input")], pages, |s| &mut s.mixer_tab)
+                    self.tabbed(&[("media_output", "Вывод"), ("mic", "Ввод")], pages, |s| &mut s.mixer_tab)
                 }
-                None => hint("Sound server unavailable"),
+                None => hint("Нет связи с аудиосервером"),
             },
             _ => hint(id),
         }
@@ -696,15 +786,17 @@ impl Overlay {
     fn tabbed(&self, tabs: &[(&str, &str)], pages: Vec<gtk::Widget>, slot: fn(&mut State) -> &mut u32) -> gtk::Widget {
         let stack = gtk::Stack::builder()
             .vexpand(true)
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .transition_duration(120)
+            .transition_type(gtk::StackTransitionType::SlideLeftRight)
+            .transition_duration(185)
             .build();
         let bar = gtk::Box::builder().homogeneous(true).css_classes(["overlay-tabs"]).build();
         let buttons: Rc<RefCell<Vec<gtk::Button>>> = Rc::default();
         for (i, ((icon, label), page)) in tabs.iter().zip(pages).enumerate() {
             stack.add_named(&page, Some(&i.to_string()));
             let content = gtk::Box::builder().halign(gtk::Align::Center).build();
-            content.append(&util::icon(icon));
+            if !icon.is_empty() {
+                content.append(&util::icon(icon));
+            }
             content.append(&gtk::Label::new(Some(label)));
             let button = gtk::Button::builder().child(&content).focus_on_click(false).css_classes(["overlay-tab"]).build();
             let (stack, buttons_, weak) = (stack.clone(), buttons.clone(), self.me.clone());
@@ -746,17 +838,14 @@ impl Overlay {
         if sw <= 0.0 || sh <= 0.0 {
             return;
         }
+        let p = self.state.borrow().on_screen(frame.kind.id, sw, sh);
+        frame.set_size(p.width.min((sw - 62.).max(1.)), p.height.min((sh - 92.).max(1.)));
         let (_, w, _, _) = frame.outer.measure(gtk::Orientation::Horizontal, -1);
         let (_, h, _, _) = frame.outer.measure(gtk::Orientation::Vertical, w);
         let (cw, ch) = (w as f64 - 2.0 * MARGIN, h as f64 - 2.0 * MARGIN);
-        let mut state = self.state.borrow_mut();
-        let p = state.place_mut(frame.kind.id);
         let x = p.x.min(sw - cw).max(0.0).round();
         let y = p.y.min(sh - ch).max(0.0).round();
-        if (x, y) != (p.x, p.y) {
-            (p.x, p.y) = (x, y);
-            self.canvas.move_(&frame.outer, x - MARGIN, y - MARGIN);
-        }
+        self.canvas.move_(&frame.outer, x - MARGIN, y - MARGIN);
     }
 
     /// Puts the middle of a widget's content in the middle of the screen.
@@ -769,13 +858,15 @@ impl Overlay {
         let place = {
             let mut state = self.state.borrow_mut();
             let p = state.place_mut(id);
-            p.x = (p.x + dx).round();
-            p.y = (p.y + dy).round();
+            let (x, y) = self.canvas.child_position(&frame.outer);
+            p.x = (x + MARGIN + dx).round();
+            p.y = (y + MARGIN + dy).round();
             let p = *p;
             state.save();
             p
         };
         self.canvas.move_(&frame.outer, place.x - MARGIN, place.y - MARGIN);
+        self.region_dirty.set(true);
     }
 
     // ---- dragging -----------------------------------------------------------------
@@ -815,10 +906,12 @@ impl Overlay {
             _ => return false,
         };
         let mut start = self.state.borrow().place(id);
-        if let Some(frame) = self.frames.borrow().get(id)
-            && frame.kind.resizable
-        {
-            (start.width, start.height) = frame.content_size();
+        if let Some(frame) = self.frames.borrow().get(id) {
+            let (x, y) = self.canvas.child_position(&frame.outer);
+            (start.x, start.y) = (x + MARGIN, y + MARGIN);
+            if frame.kind.resizable {
+                (start.width, start.height) = frame.content_size();
+            }
         }
         self.drag.replace(Some(Drag { mode, id, start, moved: false }));
         true
@@ -849,10 +942,11 @@ impl Overlay {
             }
         };
         self.canvas.move_(&frame.outer, x - MARGIN, y - MARGIN);
+        self.region_dirty.set(true);
         let mut state = self.state.borrow_mut();
         let p = state.place_mut(drag.id);
         (p.x, p.y) = (x.round(), y.round());
-        if frame.kind.resizable {
+        if matches!(drag.mode, DragMode::Resize { .. }) {
             (p.width, p.height) = (w, h);
         }
     }
@@ -876,4 +970,17 @@ fn select(stack: &gtk::Stack, buttons: &[gtk::Button], i: usize) {
 
 fn hint(text: &str) -> gtk::Widget {
     gtk::Label::builder().label(text).css_classes(["dim"]).build().upcast()
+}
+
+#[test]
+fn toolbar_avoids_saved_cards_without_moving_them() {
+    let centered = toolbar(2560, 1080, 430, 56, &[]);
+    assert_eq!((centered.x(), centered.y()), (1065, 64));
+    let recorder = gdk::Rectangle::new(110, 49, 1090, 205);
+    let shifted = toolbar(2560, 1080, 430, 56, &[recorder]);
+    assert!(shifted.intersect(&recorder).is_none());
+    assert_eq!(shifted.y(), 64);
+    let below = toolbar(1280, 720, 430, 56, &[recorder]);
+    assert!(below.intersect(&recorder).is_none());
+    assert!(below.y() > recorder.y() + recorder.height());
 }

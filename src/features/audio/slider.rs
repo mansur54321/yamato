@@ -76,6 +76,26 @@ mod imp {
             let max = self.max.get().max(f64::EPSILON);
             let f = (self.shown.get() / max).clamp(0.0, 1.0) as f32;
             let cy = h / 2.0;
+            if obj.has_css_class("control-scale") {
+                let height = (12. + 6. * self.grow.get() as f32).min(h);
+                let rect = graphene::Rect::new(INSET, cy - height / 2., span, height);
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(rect, height * 0.5));
+                snapshot.append_color(&faded(0.17), &rect);
+                let fill = graphene::Rect::new(rect.x(), rect.y(), span * f, height);
+                if f > 0. {
+                    snapshot.append_linear_gradient(&fill, &graphene::Point::new(0., rect.y()),
+                        &graphene::Point::new(0., rect.y() + height),
+                        &[gsk::ColorStop::new(0., color), gsk::ColorStop::new(1., faded(0.78))]);
+                    snapshot.append_color(&gdk::RGBA::new(1., 1., 1., 0.38),
+                        &graphene::Rect::new(rect.x(), rect.y(), span * f, 1.));
+                }
+                if max > 1. {
+                    snapshot.append_color(&gdk::RGBA::new(0.02, 0.07, 0.11, 0.72),
+                        &graphene::Rect::new(INSET + span / max as f32 - 1., rect.y(), 2., height));
+                }
+                snapshot.pop();
+                return;
+            }
             let line = graphene::Rect::new(INSET, cy - LINE / 2.0, span, LINE);
             let square = crate::widgets::square_corners();
             if !square {

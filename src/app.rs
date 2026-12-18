@@ -40,8 +40,13 @@ pub struct ShellInner {
     panels: RefCell<HashMap<String, Panel>>,
     dnd: Cell<bool>,
     dnd_changed: Subscribers<bool>,
+    locked: Cell<bool>,
+    locked_changed: Subscribers<bool>,
     bars: RefCell<Vec<bar::Bar>>,
     osd: OnceCell<Osd>,
+    /// Windows hidden for live-wallpaper lockscreen (`yamato-msg lock on`), restored on `lock off`.
+    lock_hidden: RefCell<Vec<glib::WeakRef<gtk::Window>>>,
+    lock_bars_shown: Cell<Option<bool>>,
 }
 
 /// Cheap handle to the shell; clone it into callbacks freely (it lives for the whole
@@ -53,9 +58,31 @@ thread_local! {
     static SHELL: OnceCell<Shell> = const { OnceCell::new() };
 }
 
+/// True when every DRM GPU in `/sys/class/drm` is NVIDIA (`0x10de`).
+/// On pure NVIDIA desktops (never hybrid iGPU+dGPU laptops), skipping Mesa's EGL
+/// ICD avoids mapping `libEGL_mesa` + `libgallium` + `libLLVM` (~30–40 MB RSS).
+fn nvidia_only_gpu() -> bool {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else { return false };
+    let mut found = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with("card") || !name[4..].bytes().all(|b| b.is_ascii_digit()) || name.len() <= 4 {
+            continue;
+        }
+        let Ok(vendor) = std::fs::read_to_string(entry.path().join("device/vendor")) else { continue };
+        found = true;
+        if vendor.trim() != "0x10de" {
+            return false;
+        }
+    }
+    found
+}
+
 /// Sets what GTK reads from the environment, where the user has not; `more` on
 /// top of what every yamato process wants.
 fn prepare(more: &[(&str, &str)]) {
+    util::tune_allocator();
     let wanted = [
         // The accessibility bus costs memory and wakeups and nothing here needs it.
         ("GTK_A11Y", "none"),
@@ -74,6 +101,24 @@ fn prepare(more: &[(&str, &str)]) {
             unsafe { std::env::set_var(k, v) };
         }
     }
+    // When running on GL/Cairo, disable GDK's eager Vulkan probe so it does not
+    // spin up Vulkan shader/analysis threads or allocate unused Vulkan device memory.
+    if std::env::var_os("GDK_DISABLE").is_none()
+        && std::env::var("GSK_RENDERER").is_ok_and(|r| matches!(r.as_str(), "gl" | "ngl" | "cairo"))
+    {
+        // SAFETY: still single-threaded, before GTK initializes.
+        unsafe { std::env::set_var("GDK_DISABLE", "vulkan") };
+    }
+    // On pure NVIDIA desktops, point GLVND directly at NVIDIA's EGL vendor file so
+    // EGL enumeration does not dlopen Mesa/Gallium/LLVM (~30–40 MB RSS).
+    const NV_EGL: &str = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
+    if std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_none()
+        && std::path::Path::new(NV_EGL).is_file()
+        && nvidia_only_gpu()
+    {
+        // SAFETY: still single-threaded, before EGL/GTK initializes.
+        unsafe { std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", NV_EGL) };
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("yamato=info"))
         .init();
 }
@@ -81,17 +126,19 @@ fn prepare(more: &[(&str, &str)]) {
 /// `yamato scene-host <style>`: the style's scene (features/scene) in a process
 /// of its own, started and kept by the shell.
 pub fn run_scene(style: &str) -> ExitCode {
-    prepare(&[
-        // NVIDIA's hardware decoders cannot open at all while a game fills the
-        // card's memory; the clips are light enough for the CPU.
-        (
+    // On a full card the Vulkan driver refuses memory and GTK's Vulkan
+    // renderer dies of it; the GL driver makes room instead.
+    let mut env = vec![("GSK_RENDERER", "gl")];
+    // The clips are decoded by the card, a third of a CPU core less. NVIDIA's
+    // decoders cannot open while a game fills the card's memory: the scene then
+    // leaves and the shell starts it again on the CPU (features::scene).
+    if features::scene::software_decoding() {
+        env.push((
             "GST_PLUGIN_FEATURE_RANK",
             "nvh264dec:NONE,nvh264sldec:NONE,nvh265dec:NONE,nvh265sldec:NONE,nvvp9dec:NONE,nvav1dec:NONE",
-        ),
-        // On a full card the Vulkan driver refuses memory and GTK's Vulkan
-        // renderer dies of it; the GL driver makes room instead.
-        ("GSK_RENDERER", "gl"),
-    ]);
+        ));
+    }
+    prepare(&env);
     let app = gtk::Application::builder()
         .application_id(format!("{APP_ID}.scene"))
         .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -193,14 +240,42 @@ impl Shell {
             panels: Default::default(),
             dnd: Cell::new(saved_dnd),
             dnd_changed: Default::default(),
+            locked: Cell::new(false),
+            locked_changed: Default::default(),
             bars: Default::default(),
             osd: OnceCell::new(),
+            lock_hidden: Default::default(),
+            lock_bars_shown: Cell::new(None),
         }));
         ipc::serve(&shell)?;
         shell.register_builtin_commands();
         shell.style().apply_startup();
         features::init(&shell);
         shell.rebuild_bars();
+        let meta = shell.style().meta();
+        let previous = Cell::new((meta.layout(), meta.show_desktop()));
+        let weak = Rc::downgrade(&shell.0);
+        shell.style().connect_changed(move |_| {
+            let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let shell = Shell(inner);
+            let meta = shell.style().meta();
+            let layout = meta.layout();
+            let (old, had_desk) = previous.replace((layout, meta.show_desktop()));
+            if (old == crate::style::Layout::Ii) != (layout == crate::style::Layout::Ii) {
+                // ii has a grouped history and its own media layout.
+                for name in ["media", "notifications"] {
+                    let stale = shell.0.panels.borrow_mut().remove(name);
+                    if let Some(panel) = stale {
+                        panel.close();
+                        panel.window().destroy();
+                    }
+                }
+            }
+            if old != layout || had_desk != meta.show_desktop() {
+                shell.rebuild_bars();
+            }
+            glib::ControlFlow::Continue
+        });
         let weak = Rc::downgrade(&shell.0);
         shell.0.display.monitors().connect_items_changed(move |_, _, _, _| {
             if let Some(inner) = weak.upgrade() {
@@ -208,6 +283,11 @@ impl Shell {
             }
         });
         log::info!("yamato {} started", env!("CARGO_PKG_VERSION"));
+        glib::timeout_add_local_once(std::time::Duration::from_secs(3), util::trim_heap);
+        glib::timeout_add_seconds_local(300, || {
+            util::trim_heap();
+            glib::ControlFlow::Continue
+        });
         Ok(shell)
     }
 
@@ -276,6 +356,15 @@ impl Shell {
 
     // ---- panels -------------------------------------------------------------------
 
+    /// An SNI item may live on the bar or inside a keyboard-interactive panel.
+    /// Resolve the host at popup time, after the lazy builder has returned.
+    pub(crate) fn panel_for_window(window: &gtk::Window) -> Option<Panel> {
+        SHELL.with(|slot| {
+            let shell = slot.get()?;
+            shell.0.panels.borrow().values().find(|p| p.window() == window).cloned()
+        })
+    }
+
     /// Registers a panel; `build` runs on first open, the panel is kept afterwards.
     pub fn register_panel(&self, name: &str, build: impl Fn(&Shell) -> Panel + 'static) {
         self.0.panel_builders.borrow_mut().insert(name.to_owned(), Rc::new(build));
@@ -292,10 +381,8 @@ impl Shell {
         // the panel.
         for (open, shell, name) in [(true, self.clone(), name.to_owned()), (false, self.clone(), name.to_owned())] {
             let tooltips = move || {
-                let anchors = shell.0.panel_anchors.borrow();
-                for module in anchors.get(&name).into_iter().flatten().filter_map(|w| w.upgrade()) {
-                    module.set_has_tooltip(!open && module.tooltip_text().is_some());
-                }
+                // The overview changes its source button when switching modes.
+                if name != "overview" { shell.mark_anchor(&name, open); }
             };
             if open { panel.connect_opened(tooltips) } else { panel.connect_closed(tooltips) }
         }
@@ -303,9 +390,21 @@ impl Shell {
         Ok(panel)
     }
 
+    pub(crate) fn mark_anchor(&self, name: &str, open: bool) {
+        let anchors = self.0.panel_anchors.borrow();
+        for module in anchors.get(name).into_iter().flatten().filter_map(|w| w.upgrade()) {
+            if open { module.add_css_class("panel-open") } else { module.remove_css_class("panel-open") }
+            module.set_has_tooltip(!open && module.tooltip_text().is_some());
+        }
+    }
+
     /// Opens a panel on the focused output; only one panel is open at a time.
     pub fn open_panel(&self, name: &str) -> Result<(), String> {
+        if self.locked() {
+            return Ok(());
+        }
         let panel = self.panel(name)?;
+        features::tray::close_menu();
         let others: Vec<Panel> = self
             .0
             .panels
@@ -317,10 +416,16 @@ impl Shell {
         // Still closing counts too: a button in a panel may close it first.
         for other in others {
             other.close();
+            // The compositor can transfer focus on unmap even if we skip
+            // the outgoing animation. Arm the handoff before hiding it.
             panel.hold_while_closing(&other);
+            if crate::anim::motion().glass { other.finish_exit(); }
         }
         let monitor = self.focused_monitor();
-        panel.set_under(self.anchor_x(name, monitor.as_ref()));
+        let rail = self.style().meta().rail;
+        let centered = name == "overview" && features::overview::workspace_request(self);
+        let at = if centered { None } else { self.anchor_position(name, monitor.as_ref(), rail) };
+        panel.set_under(at, rail);
         panel.open(monitor.as_ref());
         Ok(())
     }
@@ -334,16 +439,27 @@ impl Shell {
         list.push(module.upcast_ref::<gtk::Widget>().downgrade());
     }
 
-    /// Centre of the panel's module on the bar of `monitor` (else on any bar), px
-    /// from that monitor's left edge: a bar spans its monitor.
-    fn anchor_x(&self, name: &str, monitor: Option<&gdk::Monitor>) -> Option<f64> {
+    /// Controls use this to supply actions missing from the current bar.
+    pub(crate) fn on_bar(&self, name: &str) -> bool {
+        self.anchor_position(name, self.focused_monitor().as_ref(), self.style().meta().rail).is_some()
+    }
+
+    /// Centre of the module along the long axis of this output's bar.
+    fn anchor_position(&self, name: &str, monitor: Option<&gdk::Monitor>, rail: bool) -> Option<f64> {
         let anchors = self.0.panel_anchors.borrow();
         let modules: Vec<gtk::Widget> =
             anchors.get(name)?.iter().filter_map(|w| w.upgrade()).filter(|w| w.is_mapped()).collect();
         let on = |w: &gtk::Widget| w.native().and_then(|n| n.surface()).and_then(|s| w.display().monitor_at_surface(&s));
-        let module = modules.iter().find(|w| monitor.is_some() && on(w).as_ref() == monitor).or(modules.first())?;
+        let module = match monitor {
+            Some(monitor) => modules.iter().find(|w| on(w).as_ref() == Some(monitor))?,
+            None => modules.first()?,
+        };
         let bounds = module.compute_bounds(&module.root()?)?;
-        Some(f64::from(bounds.x() + bounds.width() / 2.0))
+        Some(f64::from(if rail {
+            bounds.y() + bounds.height() / 2.0
+        } else {
+            bounds.x() + bounds.width() / 2.0
+        }))
     }
 
     pub fn close_panel(&self, name: &str) -> Result<(), String> {
@@ -374,6 +490,19 @@ impl Shell {
     /// `toggle|open|close <name>` for a panel-like feature that is a command of its
     /// own (the overlay): `<name> <verb>`. `None` when `name` is a real panel.
     fn panel_verb(&self, name: &str, verb: &str) -> Option<Result<String, String>> {
+        let alias = match name {
+            "quick" => Some("instruments"),
+            "system" if self.style().meta().layout() == crate::style::Layout::Ii => Some("sidebar_left"),
+            features::sidebar_right::NAME => Some(features::sidebar_right::shortcut(self)),
+            _ => None,
+        };
+        if let Some(target) = alias {
+            return Some(match verb {
+                "open" => self.open_panel(target),
+                "close" => self.close_panel(target),
+                _ => self.toggle_panel(target),
+            }.map(|()| String::new()));
+        }
         if self.0.panel_builders.borrow().contains_key(name) || !self.0.commands.borrow().contains_key(name) {
             return None;
         }
@@ -401,6 +530,16 @@ impl Shell {
 
     pub fn connect_dnd(&self, f: impl Fn(&bool) -> glib::ControlFlow + 'static) {
         self.0.dnd_changed.add(f);
+    }
+
+    /// True while the session is locked via `yamato-msg lock on`.
+    /// Suppresses notification popups, agenda flashes and panel opens over/behind the lockscreen.
+    pub fn locked(&self) -> bool {
+        self.0.locked.get()
+    }
+
+    pub fn connect_locked(&self, f: impl Fn(&bool) -> glib::ControlFlow + 'static) {
+        self.0.locked_changed.add(f);
     }
 
     // ---- helpers ------------------------------------------------------------------
@@ -486,12 +625,60 @@ impl Shell {
     }
 
     pub fn rebuild_bars(&self) {
+        let shown = self.0.bars.borrow().first().is_none_or(bar::Bar::is_shown);
         for old in self.0.bars.take() {
             old.destroy();
         }
         self.0.panel_anchors.borrow_mut().clear();
-        let bars = self.monitors().iter().map(|m| bar::Bar::new(self, m)).collect();
+        let bars = self.monitors().iter().map(|m| bar::Bar::new(self, m, shown)).collect();
         *self.0.bars.borrow_mut() = bars;
+    }
+
+    /// Hides non-wallpaper shell windows (bar, desktop clock, popups, panels)
+    /// while a transparent lockscreen displays the live wallpaper behind it.
+    fn set_lock_chrome_hidden(&self, hide: bool) {
+        if self.0.locked.replace(hide) != hide {
+            self.0.locked_changed.emit(&hide);
+        }
+        if hide {
+            self.close_all_panels();
+            if self.0.lock_bars_shown.get().is_none() {
+                let bars = self.bars();
+                let was_shown = bars.first().is_none_or(bar::Bar::is_shown);
+                self.0.lock_bars_shown.set(Some(was_shown));
+                for bar in bars {
+                    bar.set_shown(false);
+                }
+            }
+            let mut hidden = self.0.lock_hidden.borrow_mut();
+            for win in self.0.app.windows() {
+                if !win.is_visible() {
+                    continue;
+                }
+                let ns = gtk4_layer_shell::LayerShell::namespace(&win);
+                let is_chrome = matches!(
+                    ns.as_deref(),
+                    Some("yamato-desktop" | "yamato-overlay")
+                ) || win.has_css_class("yamato-desktop");
+                if is_chrome {
+                    win.set_visible(false);
+                    if !hidden.iter().any(|w| w.upgrade().as_ref() == Some(&win)) {
+                        hidden.push(win.downgrade());
+                    }
+                }
+            }
+        } else {
+            if let Some(was_shown) = self.0.lock_bars_shown.take() {
+                for bar in self.bars() {
+                    bar.set_shown(was_shown);
+                }
+            }
+            for w in self.0.lock_hidden.borrow_mut().drain(..) {
+                if let Some(win) = w.upgrade() {
+                    win.set_visible(true);
+                }
+            }
+        }
     }
 
     fn register_builtin_commands(&self) {
@@ -537,6 +724,15 @@ impl Shell {
             for bar in bars {
                 bar.set_shown(show);
             }
+            Ok(String::new())
+        });
+        self.register_command("lock", "<on|off>  hide shell chrome while keeping live wallpaper surfaces", |shell, args| {
+            let on = match args.first().map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Err("usage: lock <on|off>".into()),
+            };
+            shell.set_lock_chrome_hidden(on);
             Ok(String::new())
         });
         self.register_command("style", "[list|next|prev|<name>]  show or switch the style", |shell, args| {

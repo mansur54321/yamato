@@ -175,13 +175,22 @@ impl Agenda {
             }
             todoist::Reply::Fetched(Ok(snapshot)) => {
                 source.warned.ok("agenda: todoist");
+                let mut changed = false;
                 if !self.fake.get() {
+                    let before_closed = self.closed_here.borrow().len();
                     self.closed_here.borrow_mut().retain(|id| !snapshot.done.contains(id));
-                    *source.data.borrow_mut() = Some(snapshot);
-                    source.status.set(Status::Fresh);
+                    changed |= self.closed_here.borrow().len() != before_closed;
+                    let mut slot = source.data.borrow_mut();
+                    if slot.as_ref() != Some(&snapshot) {
+                        *slot = Some(snapshot);
+                        changed = true;
+                    }
+                    changed |= source.status.replace(Status::Fresh) != Status::Fresh;
                 }
                 source.poller.done(true);
-                self.update();
+                if changed || self.baseline.get().is_none() {
+                    self.update();
+                }
             }
             todoist::Reply::Fetched(Err(failure)) => {
                 source.failed("agenda: todoist", &failure);
@@ -220,14 +229,15 @@ impl Agenda {
                 }
             }
             google::Reply::NoCredentials => {
-                if source.status.replace(Status::Off) != Status::Off {
+                let changed = source.status.replace(Status::Off) != Status::Off;
+                if changed {
                     log::warn!("agenda: not signed in to Google (`yamato google-login`); calendar hidden");
                 }
-                if !self.fake.get() {
-                    source.data.replace(None);
+                let had_data = !self.fake.get() && source.data.replace(None).is_some();
+                source.poller.stop();
+                if changed || had_data {
+                    self.update();
                 }
-                source.poller.done(false);
-                self.update();
             }
             google::Reply::Fetched(Ok(snapshot)) => {
                 source.warned.ok("agenda: google");
@@ -389,12 +399,20 @@ impl Agenda {
             }
         });
         let todoist_stale = self.todoist_status() == Status::Stale;
-        for task in self.tasks() {
-            if let Some(When::At(at)) = task.when()
-                && at.date_naive() == now.date_naive()
-                && at >= floor
-            {
-                consider(Next { glyph: "務", title: task.content, at, stale: todoist_stale });
+        let today = self.today();
+        let closed = self.closed_here.borrow();
+        if let Some(snap) = self.todoist.data.borrow().as_ref() {
+            for task in &snap.tasks {
+                if closed.contains(&task.id) {
+                    continue;
+                }
+                if let Some(When::At(at)) = task.when()
+                    && (snap.local || at.date_naive() <= today)
+                    && at.date_naive() == now.date_naive()
+                    && at >= floor
+                {
+                    consider(Next { glyph: "務", title: task.content.clone(), at, stale: todoist_stale });
+                }
             }
         }
         best
@@ -406,7 +424,9 @@ impl Agenda {
             return;
         }
         self.todoist.poller.refresh_if_older(age);
-        self.google.poller.refresh_if_older(age);
+        if self.google.status.get() != Status::Off {
+            self.google.poller.refresh_if_older(age);
+        }
     }
 
     pub fn refresh(&self) {

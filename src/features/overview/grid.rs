@@ -6,7 +6,7 @@
 //! workspace moves it there; a border slides to the active workspace.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use gtk::{gdk, gio, glib, graphene, prelude::*, subclass::prelude::*};
@@ -117,7 +117,9 @@ impl IndLayer {
 
     fn set_ind_size(&self, w: i32, h: i32) {
         let imp = self.imp();
-        if imp.w.replace(w) != w || imp.h.replace(h) != h {
+        if (imp.w.get(), imp.h.get()) != (w, h) {
+            imp.w.set(w);
+            imp.h.set(h);
             self.queue_allocate();
         }
     }
@@ -266,8 +268,8 @@ pub struct Grid {
     shots: RefCell<HashMap<String, gdk::Texture>>,
     /// Windows still to be captured, front first; replaced by every build.
     queue: RefCell<VecDeque<Capture>>,
-    /// Addresses being captured now, so a rebuild does not start them twice.
-    running: RefCell<HashSet<String>>,
+    /// Active captures by window address, cancelled on close and preventing duplicates.
+    running: RefCell<HashMap<String, gio::Subprocess>>,
     /// The picture of each window in the current build, which a finished capture fills.
     pictures: RefCell<HashMap<String, gtk::Picture>>,
     /// Workspace numbers of the tiles in the current build, and the active one's tile.
@@ -344,7 +346,7 @@ impl Grid {
     }
 
     pub fn set_open(self: &Rc<Self>, open: bool) {
-        self.open.set(open);
+        if self.open.replace(open) == open { return; }
         self.build_gen.set(self.build_gen.get().wrapping_add(1));
         self.shots.borrow_mut().clear();
         self.queue.borrow_mut().clear();
@@ -352,6 +354,9 @@ impl Grid {
         if open {
             self.rebuild(true);
         } else {
+            for (_, proc) in self.running.borrow_mut().drain() {
+                proc.force_exit();
+            }
             // Release tile widgets and captured window textures immediately on close.
             while let Some(child) = self.grid.first_child() {
                 self.grid.remove(&child);
@@ -387,9 +392,10 @@ impl Grid {
         let cursor = self.cursor.get().map(|i| i as i64);
         for i in 0..self.numbers.borrow().len() as i64 {
             if let Some(tile) = self.grid.child_at((i % COLUMNS) as i32, (i / COLUMNS) as i32) {
-                tile.set_css_classes(&tile.css_classes().iter().map(|c| c.as_str()).filter(|c| *c != "selected").collect::<Vec<_>>());
                 if cursor == Some(i) {
                     tile.add_css_class("selected");
+                } else {
+                    tile.remove_css_class("selected");
                 }
             }
         }
@@ -459,7 +465,7 @@ impl Grid {
         queue.clear();
         pictures.clear();
         for (address, stable_id, factor, picture) in to_capture {
-            if !self.shots.borrow().contains_key(&address) && !self.running.borrow().contains(&address) {
+            if !self.shots.borrow().contains_key(&address) && !self.running.borrow().contains_key(&address) {
                 queue.push_back(Capture { address: address.clone(), stable_id, factor });
             }
             pictures.insert(address, picture);
@@ -490,10 +496,17 @@ impl Grid {
                 widget.add_css_class(class);
             }
         }
-        // The number first, so windows cover it.
-        let number = gtk::Label::builder().label(tile.number.to_string()).css_classes(["ov-num"]).build();
-        number.set_size_request(tw, th);
-        widget.put(&number, 0.0, 0.0);
+        let voice = if self.shell.style().meta().split {
+            crate::features::rail::stations::voice(tile.number as i32)
+        } else {
+            None
+        };
+        if tile.windows.is_empty() || voice.is_none() {
+            let text = if voice.is_some() { format!("{:02}", tile.number) } else { tile.number.to_string() };
+            let number = gtk::Label::builder().label(text).css_classes(["ov-num"]).can_target(false).build();
+            number.set_size_request(tw, th);
+            widget.put(&number, 0.0, 0.0);
+        }
         for win in &tile.windows {
             let (w, h) = (win.w.max(8.0).round() as i32, win.h.max(8.0).round() as i32);
             let (overlay, picture) = self.window_widget(win, w, h);
@@ -506,6 +519,20 @@ impl Grid {
             {
                 to_capture.push((address.clone(), win.stable_id.clone(), SCALE * pixel_scale, picture));
             }
+        }
+        if let Some((name, _, full)) = voice {
+            let label = gtk::Label::builder().can_target(false)
+                .css_classes(["ov-voice", name]).build();
+            if tile.windows.is_empty() {
+                label.set_label(name);
+                label.set_width_request(tw);
+                widget.put(&label, 0., f64::from(th) * 0.5 + 21.);
+            } else {
+                label.set_label(&format!("{:02}   {name}", tile.number));
+                label.add_css_class("occupied");
+                widget.put(&label, 9., 9.);
+            }
+            widget.set_tooltip_text(Some(&format!("{:02} · {full}", tile.number)));
         }
         self.wire_tile(&widget, tile.number);
         widget
@@ -526,14 +553,17 @@ impl Grid {
             picture.set_paintable(Some(texture));
         }
         overlay.set_child(Some(&picture));
-        let size = ((w.min(h) as f64) * 0.35).round().max(8.0) as i32;
+        let badge = self.shell.style().meta().split && w.min(h) >= 70 && !win.stable_id.is_empty();
+        let size = if badge { (w.min(h) / 5).clamp(19, 30) } else { (w.min(h) as f64 * 0.35).round().clamp(8., 48.) as i32 };
         let icon = gtk::Image::builder()
-            .gicon(&app_icon(&win.class))
+            .gicon(&crate::features::ii_bar::app_icon(&win.class))
             .pixel_size(size)
             .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
+            .valign(if badge { gtk::Align::End } else { gtk::Align::Center })
+            .can_target(false)
             .css_classes(["ov-win-icon"])
             .build();
+        if badge { icon.add_css_class("floating"); }
         overlay.add_overlay(&icon);
 
         let drag = gtk::DragSource::new();
@@ -726,7 +756,8 @@ impl Grid {
         while self.open.get() && self.running.borrow().len() < MAX_CAPTURES {
             let Some(Capture { address, stable_id, factor }) = self.queue.borrow_mut().pop_front() else { return };
             let factor = format!("{:.3}", factor.min(1.0));
-            let argv = ["timeout", CAPTURE_TIMEOUT, "grim", "-s", &factor, "-l", "0", "-T", &stable_id, "-"];
+            // Raw P6 PPM avoids PNG compression in grim and glycin/bwrap decoding in GTK.
+            let argv = ["timeout", CAPTURE_TIMEOUT, "grim", "-t", "ppm", "-s", &factor, "-T", &stable_id, "-"];
             let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
             let proc = match gio::Subprocess::newv(
                 &argv,
@@ -738,13 +769,13 @@ impl Grid {
                     continue;
                 }
             };
-            self.running.borrow_mut().insert(address.clone());
+            self.running.borrow_mut().insert(address.clone(), proc.clone());
             let weak = Rc::downgrade(self);
             glib::spawn_future_local(async move {
                 let bytes = proc.communicate_future(None).await.ok().and_then(|(bytes, _)| bytes);
                 let Some(grid) = weak.upgrade() else { return };
                 grid.running.borrow_mut().remove(&address);
-                if let Some(texture) = bytes.filter(|_| grid.open.get()).and_then(|b| gdk::Texture::from_bytes(&b).ok()) {
+                if let Some(texture) = bytes.filter(|_| grid.open.get()).and_then(|b| ppm_to_texture(&b)) {
                     if let Some(picture) = grid.pictures.borrow().get(&address) {
                         picture.set_paintable(Some(&texture));
                     }
@@ -754,6 +785,60 @@ impl Grid {
             });
         }
     }
+}
+
+/// Parses a binary P6 PPM buffer produced by `grim -t ppm` into a zero-copy
+/// RGB888 `gdk::MemoryTexture` without invoking external image loaders.
+fn parse_ppm_header(data: &[u8]) -> Option<(i32, i32, usize)> {
+    let mut tokens = [0usize; 3];
+    let mut found = 0;
+    if !data.starts_with(b"P6") || !data.get(2).is_some_and(u8::is_ascii_whitespace) {
+        return None;
+    }
+    let mut i = 3;
+    while found < 3 {
+        while i < data.len() {
+            if data[i] == b'#' {
+                while i < data.len() && data[i] != b'\n' {
+                    i += 1;
+                }
+            } else if data[i].is_ascii_whitespace() {
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        let start = i;
+        while i < data.len() && data[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        let val = std::str::from_utf8(&data[start..i]).ok()?.parse::<usize>().ok()?;
+        tokens[found] = val;
+        found += 1;
+    }
+    if !data.get(i).is_some_and(u8::is_ascii_whitespace) {
+        return None;
+    }
+    let offset = i + 1;
+    let (w, h, maxval) = (tokens[0], tokens[1], tokens[2]);
+    if w == 0 || h == 0 || maxval != 255 {
+        return None;
+    }
+    let needed = w.checked_mul(h)?.checked_mul(3)?;
+    if offset.checked_add(needed)? > data.len() {
+        return None;
+    }
+    Some((i32::try_from(w).ok()?, i32::try_from(h).ok()?, offset))
+}
+
+fn ppm_to_texture(bytes: &glib::Bytes) -> Option<gdk::Texture> {
+    let (w, h, offset) = parse_ppm_header(bytes.as_ref())?;
+    let stride = (w as usize) * 3;
+    let pixels = glib::Bytes::from_bytes(bytes, offset..offset + stride * (h as usize));
+    Some(gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8, &pixels, stride).upcast())
 }
 
 fn index(number: i64) -> WorkspaceReferenceArg {
@@ -817,29 +902,6 @@ fn hypr_layout() -> Option<Layout> {
     Some(Layout { tiles, active })
 }
 
-thread_local! {
-    /// Desktop entry id stem (lowercased) → its icon, read on first use.
-    static APPS: HashMap<String, gio::Icon> = gio::AppInfo::all()
-        .into_iter()
-        .filter_map(|a| {
-            let id = a.id()?.trim_end_matches(".desktop").to_lowercase();
-            Some((id, a.icon()?))
-        })
-        .collect();
-}
-
-/// The icon of the app a window class belongs to: `kitty`, `org.telegram.desktop`,
-/// `firefox` from `org.mozilla.firefox`; otherwise the class as an icon name.
-fn app_icon(class: &str) -> gio::Icon {
-    let class = class.to_lowercase();
-    let found = APPS.with(|apps| {
-        apps.get(&class)
-            .or_else(|| apps.iter().find(|(id, _)| id.rsplit('.').next() == Some(class.as_str())).map(|(_, i)| i))
-            .cloned()
-    });
-    found.unwrap_or_else(|| gio::ThemedIcon::from_names(&[class.as_str(), "application-x-executable"]).upcast())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{HRef, HWorkspace, Key};
@@ -864,5 +926,15 @@ mod tests {
             assert!(Key::decode(&k.encode()) == Some(k));
         }
         assert!(Key::decode("x1").is_none());
+    }
+
+    #[test]
+    fn ppm_header_parses_with_comments_and_rejects_truncated() {
+        let header = b"P6\n# grim capture\n2 2\n255\n";
+        let mut buf = header.to_vec();
+        buf.extend_from_slice(&[0u8; 12]);
+        assert_eq!(super::parse_ppm_header(&buf), Some((2, 2, header.len())));
+        assert_eq!(super::parse_ppm_header(&buf[..buf.len() - 1]), None);
+        assert_eq!(super::parse_ppm_header(b"P5\n2 2\n255\n000000000000"), None);
     }
 }
