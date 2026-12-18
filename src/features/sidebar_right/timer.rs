@@ -125,13 +125,13 @@ impl Timers {
             self.pomo_start.set(Instant::now());
             let minutes = |s: u64| s / 60;
             let message = if self.long_break() {
-                format!("Длинный перерыв на {} мин", minutes(self.config.get().long))
+                t!("Long break for {} min", minutes(self.config.get().long))
             } else if self.is_break.get() {
-                format!("Перерыв на {} мин", minutes(self.config.get().brk))
+                t!("Break for {} min", minutes(self.config.get().brk))
             } else {
-                format!("Время работы · {} мин", minutes(self.config.get().focus))
+                t!("Time to work · {} min", minutes(self.config.get().focus))
             };
-            self.shell.notify_critical("Фокус", &message);
+            self.shell.notify_critical(t!("Focus"), &message);
             if !self.is_break.get() {
                 self.cycle.set(if was_long { 0 } else { (self.cycle.get() + 1) % self.config.get().cycles.max(1) });
             }
@@ -227,7 +227,7 @@ pub fn view(timers: &Rc<Timers>) -> gtk::Box {
     let (stopwatch, update_sw) = stopwatch(timers);
     stack.add_named(&pomodoro, Some("pomodoro"));
     stack.add_named(&stopwatch, Some("stopwatch"));
-    let tabs = super::subtabs(&stack, &[("pomodoro", "search_activity", "Фокус"), ("stopwatch", "timer", "Секундомер")]);
+    let tabs = super::subtabs(&stack, &[("pomodoro", "search_activity", t!("Focus")), ("stopwatch", "timer", t!("Stopwatch"))]);
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["sbr-timer"]).spacing(5).build();
     root.append(&tabs);
     root.append(&stack);
@@ -338,8 +338,8 @@ fn pomodoro(timers: &Rc<Timers>) -> (gtk::Box, Rc<dyn Fn()>) {
     overlay.add_overlay(&center);
     overlay.add_overlay(&cycle);
 
-    let start = button("Старт");
-    let reset = button("Сбросить");
+    let start = button(t!("Start"));
+    let reset = button(t!("Reset"));
     reset.add_css_class("reset");
     let t = timers.clone();
     start.connect_clicked(move |_| t.toggle_pomodoro());
@@ -355,9 +355,9 @@ fn pomodoro(timers: &Rc<Timers>) -> (gtk::Box, Rc<dyn Fn()>) {
         let (left, lap) = (t.pomo_left.get(), t.lap_duration());
         let running = t.pomo_running.get();
         time.set_label(&format!("{:02}:{:02}", left / 60, left % 60));
-        phase.set_label(if t.long_break() { "Длинный перерыв" } else if t.is_break.get() { "Перерыв" } else { "Работа" });
+        phase.set_label(if t.long_break() { t!("Long break") } else if t.is_break.get() { t!("Break") } else { t!("Work") });
         cycle.set_label(&(t.cycle.get() + 1).to_string());
-        start.set_label(if running { "Пауза" } else if left == lap && !t.is_break.get() { "Старт" } else { "Продолжить" });
+        start.set_label(if running { t!("Pause") } else if left == lap && !t.is_break.get() { t!("Start") } else { t!("Resume") });
         set_class(&start, "running", running);
         reset.set_sensitive(left < lap || t.cycle.get() > 0 || t.is_break.get());
         let value = left as f64 / lap.max(1) as f64;
@@ -381,8 +381,8 @@ fn stopwatch(timers: &Rc<Timers>) -> (gtk::Box, Rc<dyn Fn()>) {
         .vexpand(true)
         .build();
 
-    let start = button("Старт");
-    let lap = button("Сбросить");
+    let start = button(t!("Start"));
+    let lap = button(t!("Reset"));
     let t = timers.clone();
     start.connect_clicked(move |_| t.toggle_stopwatch());
     let t = timers.clone();
@@ -401,9 +401,9 @@ fn stopwatch(timers: &Rc<Timers>) -> (gtk::Box, Rc<dyn Fn()>) {
         let cs = elapsed.as_millis() / 10;
         main.set_label(&format!("{:02}:{:02}", cs / 6000, cs / 100 % 60));
         cents.set_label(&format!(".{:02}", cs % 100));
-        start.set_label(if running { "Пауза" } else if elapsed.is_zero() { "Старт" } else { "Продолжить" });
+        start.set_label(if running { t!("Pause") } else if elapsed.is_zero() { t!("Start") } else { t!("Resume") });
         set_class(&start, "running", running);
-        lap.set_label(if running { "Круг" } else { "Сбросить" });
+        lap.set_label(if running { t!("Lap") } else { t!("Reset") });
         set_class(&lap, "reset", !running);
         lap.set_sensitive(running || !elapsed.is_zero());
         let list = t.laps.borrow();

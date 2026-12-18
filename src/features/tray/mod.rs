@@ -81,7 +81,7 @@ struct Overflow {
 pub(super) fn compact(shell: &Shell, monitor: &gdk::Monitor, slots: usize) -> gtk::Widget {
     let group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let more = gtk::Button::builder().css_classes(["mi-more"]).visible(false)
-        .tooltip_text("Скрытые значки").build();
+        .tooltip_text(t!("Hidden icons")).build();
     util::set_pointer(&more);
     let row = tray_row(shell, monitor, Some(Overflow { slots, more: Some(more.downgrade()) }));
     let body = gtk::Box::builder().css_classes(["tray-extra"]).build();

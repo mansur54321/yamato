@@ -1,6 +1,9 @@
 //! yamato — a native shell for niri: a thin bar, spring-animated panels, OSD and
 //! instantly switchable styles. GTK4 + layer-shell, everything event-driven.
 
+#[macro_use]
+mod i18n;
+
 mod anim;
 mod app;
 mod bar;

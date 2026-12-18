@@ -173,8 +173,12 @@ struct LocalItem {
     done_day: Option<NaiveDate>,
 }
 
+/// The task list kept on this machine when there is no Todoist token. A list
+/// that illogical-impulse (quickshell ii) already keeps is shared with it.
 fn local_path() -> PathBuf {
-    crate::util::state_dir().with_file_name("quickshell/user/todo.json")
+    let own = crate::util::state_dir().join("todo.json");
+    let shared = crate::util::state_dir().with_file_name("quickshell/user/todo.json");
+    if !own.exists() && shared.exists() { shared } else { own }
 }
 
 fn local_items(path: &Path) -> Vec<LocalItem> {

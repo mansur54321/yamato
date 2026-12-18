@@ -511,8 +511,7 @@ fn forecast_block(shell: &Shell, preview: bool) -> gtk::Widget {
         while let Some(child) = readings.first_child() { readings.remove(&child); }
         let suffix = if service.is_stale() { " · из кэша" } else { "" };
         let name = service.name.borrow();
-        let place = if name.as_str() == "Tokyo" { "Токио" } else { name.as_str() };
-        city.set_label(&format!("{place}{suffix}"));
+        city.set_label(&format!("{name}{suffix}"));
         let Some(f) = service.forecast() else {
             sky.set_visible(false);
             temp.set_label("—");

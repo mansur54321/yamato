@@ -251,7 +251,7 @@ pub fn init(shell: &Shell) {
             _ => return Err("usage: brightness [+N|-N|N|up|down]".into()),
         };
         let now = screen.set_percent(pct);
-        shell.osd().show("光", &format!("Яркость  {now}%"), Some(now as f64 / 100.0));
+        shell.osd().show("光", &t!("Brightness  {}%", now), Some(now as f64 / 100.0));
         Ok(format!("{now}%"))
     });
 }
@@ -298,7 +298,7 @@ pub(super) fn battery_module(shell: &Shell, symbolic: bool) -> gtk::Widget {
             let step = (-dy).round() as i32 * backlight::STEP;
             if step != 0 {
                 let now = backlight.set_percent(backlight.percent() + step);
-                s.osd().show("光", &format!("Яркость  {now}%"), Some(now as f64 / 100.0));
+                s.osd().show("光", &t!("Brightness  {}%", now), Some(now as f64 / 100.0));
             }
             glib::Propagation::Stop
         });
@@ -329,7 +329,7 @@ pub(super) fn battery_module(shell: &Shell, symbolic: bool) -> gtk::Widget {
             }
             set_class(&root, "urgent", b.discharging() && b.percent <= LOW);
             set_class(&root, "charging", b.charging());
-            let tip = format!("Батарея {:.0}% · {}\n{:.1} Вт", b.percent, b.eta(), b.rate);
+            let tip = t!("Battery {}% · {}\n{} W", format!("{:.0}", b.percent), b.eta(), format!("{:.1}", b.rate));
             if root.tooltip_text().as_deref() != Some(tip.as_str()) {
                 root.set_tooltip_text(Some(&tip));
             }

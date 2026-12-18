@@ -1,0 +1,75 @@
+# Russian translation of the yamato interface.
+#
+# msgid is the English text from the source, msgstr its translation. `{}` and
+# `{0}`, `{1}` stand for values and must stay in the translation. Entries are
+# grouped by the module that shows them. `cargo test i18n` checks that every
+# text in the source has an entry here and that nothing here is left over.
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
+
+# style.rs
+msgid "The style has already changed"
+msgstr "Тема уже сменилась"
+
+msgid "Invalid file name"
+msgstr "Неверное имя файла"
+
+msgid "Image not found"
+msgstr "Изображение не найдено"
+
+msgid "This style has no live scene"
+msgstr "В этой теме нет живой сцены"
+
+# features/tray
+msgid "Hidden icons"
+msgstr "Скрытые значки"
+
+# features/power
+msgid "Brightness  {}%"
+msgstr "Яркость  {}%"
+
+msgid "Battery {}% · {}\n{} W"
+msgstr "Батарея {}% · {}\n{} Вт"
+
+# features/sidebar_right/timer.rs
+msgid "Long break for {} min"
+msgstr "Длинный перерыв на {} мин"
+
+msgid "Break for {} min"
+msgstr "Перерыв на {} мин"
+
+msgid "Time to work · {} min"
+msgstr "Время работы · {} мин"
+
+msgid "Focus"
+msgstr "Фокус"
+
+msgid "Stopwatch"
+msgstr "Секундомер"
+
+msgid "Start"
+msgstr "Старт"
+
+msgid "Reset"
+msgstr "Сбросить"
+
+msgid "Long break"
+msgstr "Длинный перерыв"
+
+msgid "Break"
+msgstr "Перерыв"
+
+msgid "Work"
+msgstr "Работа"
+
+msgid "Pause"
+msgstr "Пауза"
+
+msgid "Resume"
+msgstr "Продолжить"
+
+msgid "Lap"
+msgstr "Круг"

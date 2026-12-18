@@ -368,15 +368,15 @@ impl StyleManager {
     /// be recorded against whichever style happens to be active now.
     pub fn remember(&self, name: &str, image: Option<&Path>) -> Result<(), String> {
         if self.current() != name || name.is_empty() || name.contains('/') || name.starts_with('.') {
-            return Err("Тема уже сменилась".into());
+            return Err(t!("The style has already changed").into());
         }
         let mut meta = self.meta();
         let was_live = meta.live();
         let value = match image {
-            Some(p) if p.is_absolute() && p.is_file() => p.to_str().ok_or("Неверное имя файла")?,
-            Some(_) => return Err("Изображение не найдено".into()),
+            Some(p) if p.is_absolute() && p.is_file() => p.to_str().ok_or(t!("Invalid file name"))?,
+            Some(_) => return Err(t!("Image not found").into()),
             None if meta.has_live() => "@live",
-            None => return Err("В этой теме нет живой сцены".into()),
+            None => return Err(t!("This style has no live scene").into()),
         };
         if !util::is_test() || util::may_own_bus_names() {
             util::write_atomic(&background_file(name), value.as_bytes()).map_err(|e| e.to_string())?;

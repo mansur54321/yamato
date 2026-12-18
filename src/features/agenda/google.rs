@@ -2,9 +2,8 @@
 //! events in the primary calendar. Credentials come from a service account's key
 //! (for accounts under Advanced Protection, which refuses unverified sign-ins): it
 //! sees the calendars shared with it, `[agenda] google_calendars`, and creates
-//! events in the first. Else from yamato's own sign-in (`yamato google-login`), else
-//! from other-google's token.json (read-only scope). The files are only ever read;
-//! access tokens live in memory.
+//! events in the first. Else from yamato's own sign-in (`yamato google-login`).
+//! The files are only ever read; access tokens live in memory.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -254,9 +253,7 @@ pub(super) fn token_path() -> PathBuf {
 }
 
 fn read_credentials() -> Option<Credentials> {
-    [token_path(), glib::home_dir().join(".config/other-google/token.json")]
-        .iter()
-        .find_map(|path| serde_json::from_slice(&std::fs::read(path).ok()?).ok())
+    serde_json::from_slice(&std::fs::read(token_path()).ok()?).ok()
 }
 
 /// A service account's key as Google Cloud Console downloads it. Never logged or printed.
