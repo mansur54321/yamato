@@ -3,6 +3,8 @@
 #   yamato-wg-profile add <name> <conf_file> [--autostart]
 #   yamato-wg-profile delete <name>
 set -euo pipefail
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 
 SELF=$(readlink -f -- "$0")
 META_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/yamato/wg-meta"
@@ -17,21 +19,24 @@ valid_name() {
 }
 
 if [[ "${1:-}" == "--root-add" ]]; then
-    [[ $EUID -eq 0 ]] || die "Требуются права root"
+    [[ $EUID -eq 0 ]] || die "$(L "Root privileges are required" "Требуются права root")"
     name=${2:-}
     src=${3:-}
     autostart=${4:-0}
-    valid_name "$name" || die "Имя профиля: 1–15 символов (латиница, цифры, . _ -)"
-    [[ -f "$src" && ! -L "$src" ]] || die "Файл конфига не найден"
+    # pkexec drops HOME, so the caller hands its interface language over.
+    [[ ${5:-} =~ ^[a-z]{2,3}$ ]] && YAMATO_LANG=$5
+    valid_name "$name" || die "$(L "Profile name: 1–15 characters (Latin letters, digits, . _ -)" "Имя профиля: 1–15 символов (латиница, цифры, . _ -)")"
+    [[ -f "$src" && ! -L "$src" ]] || die "$(L "Config file not found" "Файл конфига не найден")"
     dst="/etc/wireguard/${name}.conf"
-    [[ ! -e "$dst" && ! -L "$dst" ]] || die "Профиль «${name}» уже существует"
+    # shellcheck disable=SC1111
+    [[ ! -e "$dst" && ! -L "$dst" ]] || die "$(L "Profile “${name}” already exists" "Профиль «${name}» уже существует")"
 
     install -d -m 0700 -o root -g root /etc/wireguard
     install -m 0600 -o root -g root -- "$src" "$dst"
 
     if ! wg-quick strip "$dst" >/dev/null 2>&1; then
         rm -f -- "$dst"
-        die "Ошибка синтаксиса WireGuard-конфига"
+        die "$(L "WireGuard config syntax error" "Ошибка синтаксиса WireGuard-конфига")"
     fi
 
     if [[ "$autostart" == "1" ]]; then
@@ -46,9 +51,10 @@ if [[ "${1:-}" == "--root-add" ]]; then
 fi
 
 if [[ "${1:-}" == "--root-delete" ]]; then
-    [[ $EUID -eq 0 ]] || die "Требуются права root"
+    [[ $EUID -eq 0 ]] || die "$(L "Root privileges are required" "Требуются права root")"
     name=${2:-}
-    valid_name "$name" || die "Недопустимое имя профиля"
+    [[ ${3:-} =~ ^[a-z]{2,3}$ ]] && YAMATO_LANG=$3
+    valid_name "$name" || die "$(L "Invalid profile name" "Недопустимое имя профиля")"
     unit="wg-quick@${name}.service"
     systemctl disable --now "$unit" >/dev/null 2>&1 || true
     rm -f -- \
@@ -70,10 +76,10 @@ case "$cmd" in
         src=${3:-}
         autostart=0
         [[ "${4:-}" == "--autostart" ]] && autostart=1
-        valid_name "$name" || die "Имя профиля: 1–15 символов (латиница, цифры, . _ -)"
-        [[ -f "$src" && ! -L "$src" ]] || die "Файл конфига не найден"
-        grep -qi '^\[Interface\]' "$src" || die "В конфиге нет секции [Interface]"
-        grep -qi '^\[Peer\]' "$src" || die "В конфиге нет секции [Peer]"
+        valid_name "$name" || die "$(L "Profile name: 1–15 characters (Latin letters, digits, . _ -)" "Имя профиля: 1–15 символов (латиница, цифры, . _ -)")"
+        [[ -f "$src" && ! -L "$src" ]] || die "$(L "Config file not found" "Файл конфига не найден")"
+        grep -qi '^\[Interface\]' "$src" || die "$(L "The config has no [Interface] section" "В конфиге нет секции [Interface]")"
+        grep -qi '^\[Peer\]' "$src" || die "$(L "The config has no [Peer] section" "В конфиге нет секции [Peer]")"
 
         # Parse non-secret metadata before root consumes the temp file.
         meta=$(python3 - "$src" <<'PY'
@@ -101,18 +107,18 @@ print(json.dumps({
 }, ensure_ascii=False))
 PY
 )
-        pkexec "$SELF" --root-add "$name" "$src" "$autostart"
+        pkexec "$SELF" --root-add "$name" "$src" "$autostart" "${YAMATO_LANG:-}"
         mkdir -p -m 0700 "$META_DIR"
         printf '%s\n' "$meta" > "${META_DIR}/${name}.json"
         chmod 0600 "${META_DIR}/${name}.json"
         ;;
     delete)
         name=${2:-}
-        valid_name "$name" || die "Недопустимое имя профиля"
-        pkexec "$SELF" --root-delete "$name"
+        valid_name "$name" || die "$(L "Invalid profile name" "Недопустимое имя профиля")"
+        pkexec "$SELF" --root-delete "$name" "${YAMATO_LANG:-}"
         rm -f -- "${META_DIR}/${name}.json"
         ;;
     *)
-        die "Использование: yamato-wg-profile <add NAME FILE [--autostart]|delete NAME>"
+        die "$(L "Usage: yamato-wg-profile <add NAME FILE [--autostart]|delete NAME>" "Использование: yamato-wg-profile <add NAME FILE [--autostart]|delete NAME>")"
         ;;
 esac

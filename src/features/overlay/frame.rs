@@ -50,17 +50,17 @@ impl Frame {
         title.append(&util::icon(kind.icon));
         title.append(
             &gtk::Label::builder()
-                .label(kind.title)
+                .label(crate::i18n::tr(kind.title))
                 .xalign(0.0)
                 .hexpand(true)
                 .css_classes(["overlay-title"])
                 .build(),
         );
-        let center = title_button("center_focus_strong", "По центру");
+        let center = title_button("center_focus_strong", t!("Center"));
         center.set_visible(kind.center_button);
-        let click = title_button("mouse", "Принимать нажатия после закрепления");
-        let pin = title_button("keep", "Закрепить");
-        let close = title_button("close", "Закрыть");
+        let click = title_button("mouse", t!("Accept clicks when pinned"));
+        let pin = title_button("keep", t!("Pin"));
+        let close = title_button("close", t!("Close"));
         for b in [&center, &click, &pin, &close] {
             title.append(b);
         }

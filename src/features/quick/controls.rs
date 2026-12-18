@@ -42,7 +42,7 @@ fn status_link(shell: &Shell, icon: &str, title: &str, name: &'static str) -> (g
         .max_width_chars(1)
         .ellipsize(pango::EllipsizeMode::End)
         .single_line_mode(true)
-        .label("Нет связи")
+        .label(t!("No connection"))
         .build();
     text.append(&gtk::Label::builder().label(title).xalign(0.).build());
     text.append(&caption);
@@ -56,7 +56,7 @@ fn status_link(shell: &Shell, icon: &str, title: &str, name: &'static str) -> (g
 
 fn connections(shell: &Shell) -> (gtk::Box, gtk::Button, gtk::Button, gtk::Button) {
     let links = gtk::Box::builder().homogeneous(true).css_classes(["control-links"]).build();
-    let (net, detail, link) = status_link(shell, "language", "Сеть", "network");
+    let (net, detail, link) = status_link(shell, "language", t!("Network"), "network");
     let (bt, state, _) = status_link(shell, "bluetooth", "Bluetooth", "bluetooth");
     let (vpn, tunnels, shield) = status_link(shell, "shield", "VPN", "vpn");
     for b in [&net, &bt, &vpn] {
@@ -68,27 +68,27 @@ fn connections(shell: &Shell) -> (gtk::Box, gtk::Button, gtk::Button, gtk::Butto
         let render = move |s: &crate::features::network::NetState| {
             let (Some(net), Some(vpn)) = (net_w.upgrade(), vpn_w.upgrade()) else { return glib::ControlFlow::Break };
             let text = match s.status() {
-                Status::Offline => "Офлайн",
-                Status::Connecting => "Подключение",
-                Status::Limited => "Локальная",
+                Status::Offline => t!("Offline"),
+                Status::Connecting => t!("Connecting"),
+                Status::Limited => t!("Local only"),
                 Status::Online => match s.primary.as_ref().map(|p| &p.link) {
                     Some(Link::Wifi { ssid, .. }) => ssid,
                     Some(Link::Wired { .. }) => "Ethernet",
-                    _ => "Онлайн",
+                    _ => tc!("controls", "Online"),
                 },
             };
             detail.set_label(text);
             link.set_label(crate::features::network::link_icon(s));
-            net.set_tooltip_text(Some(&format!("Сеть · {text}")));
+            net.set_tooltip_text(Some(&t!("Network · {}", text)));
             power::set_class(&net, "online", s.status() == Status::Online);
             let count = s.tunnels().count();
             shield.set_label(if count > 0 { "shield_lock" } else { "shield" });
             let info = if !s.available {
-                "Нет связи".into()
+                t!("No connection").into()
             } else if count == 0 {
-                "Отключён".into()
+                tc!("vpn", "Disconnected").into()
             } else {
-                format!("Туннели · {count}")
+                t!("Tunnels · {}", count)
             };
             tunnels.set_label(&info);
             power::set_class(&vpn, "online", count > 0);
@@ -114,9 +114,9 @@ fn connections(shell: &Shell) -> (gtk::Box, gtk::Button, gtk::Button, gtk::Butto
             let Some(button) = weak.upgrade() else { return glib::ControlFlow::Break };
             let n = s.devices.iter().filter(|d| d.connected).count();
             let detail = if !s.available {
-                "Нет адаптера".into()
+                t!("No adapter").into()
             } else if n > 0 {
-                format!("Устройств · {n}")
+                t!("Devices · {}", n)
             } else {
                 on_off(s.powered).to_string()
             };
@@ -164,10 +164,10 @@ fn levels(shell: &Shell, main: &gtk::Box) {
     if let Some(audio) = shell.get::<Audio>() {
         let vol = crate::features::audio::output_slider();
         let readout = gtk::Label::new(None);
-        let mute = button("volume_up", "Выключить звук");
+        let mute = button("volume_up", t!("Mute"));
         let icon = mute.child().and_downcast::<gtk::Label>().unwrap();
-        let mixer = link(shell, "tune", "Микшер", "audio");
-        add(mute.upcast_ref(), "Громкость", &vol, &readout, mixer);
+        let mixer = link(shell, "tune", t!("Mixer"), "audio");
+        add(mute.upcast_ref(), t!("Volume"), &vol, &readout, mixer);
         let a = audio.clone();
         mute.connect_clicked(move |_| {
             if let Some(d) = a.state().sink() {
@@ -197,9 +197,9 @@ fn levels(shell: &Shell, main: &gtk::Box) {
                 });
                 power::set_class(&vol, "muted", d.mute);
                 mute.set_tooltip_text(Some(if d.mute {
-                    "Включить звук"
+                    t!("Unmute")
                 } else {
-                    "Выключить звук"
+                    t!("Mute")
                 }));
                 vol.set_value(d.volume);
                 vol.set_tooltip_text(Some(&d.description));
@@ -207,7 +207,7 @@ fn levels(shell: &Shell, main: &gtk::Box) {
             } else {
                 readout.set_label("—");
                 vol.set_value(0.);
-                vol.set_tooltip_text(Some("Нет устройства вывода"));
+                vol.set_tooltip_text(Some(t!("No output device")));
             }
             glib::ControlFlow::Continue
         };
@@ -231,10 +231,10 @@ fn levels(shell: &Shell, main: &gtk::Box) {
         let pct = gtk::Label::new(None);
         let sun = util::icon("light_mode");
         sun.add_css_class("control-sun");
-        let light = button("contrast", "Свет и фокус");
+        let light = button("contrast", t!("Light and focus"));
         let open = shell.clone();
-        light.connect_clicked(move |_| crate::features::settings::topic(&open, "Свет и фокус"));
-        let row = add(sun.upcast_ref(), "Яркость", &slider, &pct, light);
+        light.connect_clicked(move |_| crate::features::settings::topic(&open, t!("Light and focus")));
+        let row = add(sun.upcast_ref(), t!("Brightness"), &slider, &pct, light);
         let (s, d, text) = (shell.clone(), screens.clone(), pct.clone());
         slider.connect_value(move |value, user| {
             if user && let Some(screen) = d.focused(&s) {
@@ -258,12 +258,12 @@ fn levels(shell: &Shell, main: &gtk::Box) {
 
 fn shortcuts(shell: &Shell) -> gtk::Box {
     let line = gtk::Box::builder().homogeneous(true).spacing(6).build();
-    let (focus, left, _) = status_link(shell, "timer", "Фокус", "timer");
+    let (focus, left, _) = status_link(shell, "timer", t!("Focus"), "timer");
     let holder = gtk::Box::builder().css_classes(["control-focus"]).build();
     focus.set_hexpand(true);
     holder.append(&focus);
     if let Some(timer) = shell.get::<Timers>() {
-        let play = button("play_arrow", "Начать или приостановить фокус");
+        let play = button("play_arrow", t!("Start or pause focus"));
         let icon = play.child().and_downcast::<gtk::Label>().unwrap();
         let t = timer.clone();
         play.connect_clicked(move |_| t.toggle_pomodoro());
@@ -274,7 +274,7 @@ fn shortcuts(shell: &Shell) -> gtk::Box {
             let (time, running, pause) = t.focus_state();
             power::set_class(&holder, "active", running);
             left.set_label(&format!("{:02}:{:02}", time / 60, time % 60));
-            left.set_tooltip_text(Some(if pause { "Перерыв" } else { "Фокус" }));
+            left.set_tooltip_text(Some(if pause { t!("Break") } else { t!("Focus") }));
             icon.set_label(if running { "pause" } else { "play_arrow" });
             glib::ControlFlow::Continue
         };
@@ -292,7 +292,7 @@ fn shortcuts(shell: &Shell) -> gtk::Box {
         });
     }
     line.append(&holder);
-    let (system, load, _) = status_link(shell, "monitoring", "Система", "system");
+    let (system, load, _) = status_link(shell, "monitoring", t!("System"), "system");
     load.set_max_width_chars(23);
     if let Some(stats) = shell.get::<Stats>() {
         let weak = system.downgrade();
@@ -325,7 +325,7 @@ fn tools(shell: &Shell, name: &'static str, radio: &[Rc<Toggle>]) -> gtk::Box {
     hero.set_vexpand(true);
     hero.add_overlay(&wallpaper::cover(shell));
     let buttons = gtk::Box::builder().css_classes(["control-shade"]).spacing(7).build();
-    for (icon, title, target) in [("palette", "Темы", "styles"), ("wallpaper", "Обои", "wallpaper")] {
+    for (icon, title, target) in [("palette", t!("Styles"), "styles"), ("wallpaper", t!("Wallpaper"), "wallpaper")] {
         let b = link(shell, icon, title, target);
         b.set_label(title);
         b.set_valign(gtk::Align::End);
@@ -335,12 +335,12 @@ fn tools(shell: &Shell, name: &'static str, radio: &[Rc<Toggle>]) -> gtk::Box {
     page.append(&hero);
     let actions = gtk::Grid::builder().column_homogeneous(true).column_spacing(6).row_spacing(6).build();
     for (i, (glyph, title, panel, cmd)) in [
-        ("screenshot_region", "Снимок области", "", "yamato-shot region"),
-        ("videocam", "Запись экрана", "recorder", ""),
-        ("colorize", "Пипетка", "", "hyprpicker -a"),
-        ("keyboard", "Клавиши", "keys", ""),
-        ("lock", "Заблокировать", "", "sh -c 'loginctl lock-session; sleep 1; pidof -q hyprlock || exec yamato-lock'"),
-        ("text_snippet", "Распознать текст", "", "yamato-ocr"),
+        ("screenshot_region", t!("Area screenshot"), "", "yamato-shot region"),
+        ("videocam", t!("Screen recording"), "recorder", ""),
+        ("colorize", t!("Color picker"), "", "hyprpicker -a"),
+        ("keyboard", t!("Keys"), "keys", ""),
+        ("lock", tc!("action", "Lock"), "", "sh -c 'loginctl lock-session; sleep 1; pidof -q hyprlock || exec yamato-lock'"),
+        ("text_snippet", t!("Recognize text"), "", "yamato-ocr"),
     ]
     .into_iter()
     .enumerate()
@@ -380,7 +380,7 @@ fn tools(shell: &Shell, name: &'static str, radio: &[Rc<Toggle>]) -> gtk::Box {
 
 fn profile_buttons(power: &Rc<Power>) -> gtk::Box {
     let profiles = gtk::Box::builder().homogeneous(true).spacing(6).build();
-    for ((id, _, _), text) in power::PROFILES.into_iter().zip(["Экономия", "Баланс", "Максимум"])
+    for ((id, _, _), text) in power::PROFILES.into_iter().zip([t!("Power saver"), t!("Balanced"), t!("Performance")])
     {
         let b = gtk::Button::builder().label(text).css_classes(["qs-profile", "toggle"]).build();
         let p = power.clone();
@@ -403,17 +403,17 @@ fn profile_buttons(power: &Rc<Power>) -> gtk::Box {
 
 pub(super) fn energy(shell: &Shell) -> Panel {
     let body = column("control-center");
-    body.append(&gtk::Label::builder().label("Питание").xalign(0.).css_classes(["panel-title"]).build());
+    body.append(&gtk::Label::builder().label(t!("Power")).xalign(0.).css_classes(["panel-title"]).build());
     if let Some(power) = shell.get::<Power>() {
         let info = gtk::Label::builder().xalign(0.).build();
         let weak = info.downgrade();
         let update = move |state: &BatState| {
             let Some(label) = weak.upgrade() else { return glib::ControlFlow::Break };
             if state.present {
-                let kind = if state.state == 4 { "Заряжено" } else if state.charging() { "Заряжается" } else { "От батареи" };
-                label.set_label(&format!("{:.0}%   ·   {kind}   ·   {:.1} Вт", state.percent, state.rate));
+                let kind = if state.state == 4 { t!("Charged") } else if state.charging() { t!("Charging") } else { t!("On battery") };
+                label.set_label(&t!("{}%   ·   {}   ·   {} W", format!("{:.0}", state.percent), kind, format!("{:.1}", state.rate)));
             } else {
-                label.set_label("Питание от сети");
+                label.set_label(t!("On AC power"));
             }
             glib::ControlFlow::Continue
         };
@@ -447,7 +447,7 @@ pub(super) fn build(shell: &Shell, name: &'static str) -> Panel {
         .vhomogeneous(false)
         .build();
     let main = column("control-main");
-    let tabs = ["Управление", "Инструменты"].map(|label| {
+    let tabs = [t!("Controls"), t!("Tools")].map(|label| {
         let tab = gtk::ToggleButton::builder().label(label).css_classes(["control-tab"]).build();
         util::set_pointer(&tab);
         heading.append(&tab);
@@ -456,13 +456,13 @@ pub(super) fn build(shell: &Shell, name: &'static str) -> Panel {
     tabs[1].set_group(Some(&tabs[0]));
     heading.append(&gtk::Box::builder().hexpand(true).build());
     for (panel, icon, tip) in [
-        ("settings", "settings", "Настройки"),
-        ("session", "power_settings_new", "Меню сеанса"),
+        ("settings", "settings", t!("Settings")),
+        ("session", "power_settings_new", t!("Session menu")),
     ] {
         heading.append(&link(shell, icon, tip, panel));
     }
     root.append(&heading);
-    let notifications = link(shell, "notifications", "Уведомления", "notifications");
+    let notifications = link(shell, "notifications", t!("Notifications"), "notifications");
     heading.insert_child_after(&notifications, Some(&tabs[1]));
     let s = shell.clone();
     heading.connect_map(move |_| notifications.set_visible(!s.on_bar("notifications")));
@@ -488,11 +488,11 @@ pub(super) fn build(shell: &Shell, name: &'static str) -> Panel {
     };
     wifi(add("wifi", "Wi-Fi"), shell);
     bluetooth(add("bluetooth", "Bluetooth"), shell);
-    mic(add("mic", "Микрофон"), shell);
-    awake(add("coffee", "Не засыпать"));
-    refresh.push(night::toggle(add("bedtime", "Ночной свет"), shell));
+    mic(add("mic", t!("Microphone")), shell);
+    awake(add("coffee", t!("Keep awake")));
+    refresh.push(night::toggle(add("bedtime", t!("Night light")), shell));
     if shell.niri().backend() == Backend::Hyprland {
-        refresh.push(game(add("sports_esports", "Игра"), shell));
+        refresh.push(game(add("sports_esports", t!("Game")), shell));
     }
     if glib::find_program_in_path("warp-cli").is_some() {
         refresh.push(warp(add("cloud", "WARP")));

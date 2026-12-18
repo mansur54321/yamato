@@ -25,7 +25,7 @@ impl Bottom {
             .child(&util::icon("keyboard_arrow_down"))
             .css_classes(["sbr-rail-collapse"])
             .valign(gtk::Align::Start)
-            .tooltip_text("Свернуть")
+            .tooltip_text(t!("Collapse"))
             .build();
         let page = timer::view(timers);
         page.set_hexpand(true);
@@ -41,7 +41,7 @@ impl Bottom {
         let expand = gtk::Button::builder()
             .child(&util::icon("keyboard_arrow_up"))
             .css_classes(["sbr-rail-collapse"])
-            .tooltip_text("Развернуть")
+            .tooltip_text(t!("Expand"))
             .build();
         let collapsed = gtk::Box::builder().spacing(10).css_classes(["sbr-bottom-collapsed"]).build();
         collapsed.append(&expand);

@@ -60,7 +60,7 @@ pub(super) fn music(shell: &Shell, toggle: &gtk::Switch) -> gtk::Box {
         }
         let Some(media) = s.get::<Media>() else { return };
         let player = rail::desktop::player(&s, true);
-        let empty = label("Включите музыку, чтобы проверить плеер", "pref-hint");
+        let empty = label(t!("Play some music to try the player"), "pref-hint");
         empty.set_halign(gtk::Align::Center);
         let tracks =
             gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).transition_duration(180).build();
@@ -100,13 +100,13 @@ pub(super) fn music(shell: &Shell, toggle: &gtk::Switch) -> gtk::Box {
 pub(super) fn grades(shell: &Shell) -> (gtk::Widget, Input) {
     let card = column("pref-goals");
     let line = gtk::Box::builder().spacing(8).build();
-    let title = label("Уровни активности", "pref-subtitle");
+    let title = label(t!("Activity levels"), "pref-subtitle");
     title.set_hexpand(true);
     let total = label("", "pref-total");
     line.append(&title);
     line.append(&total);
     card.append(&line);
-    card.append(&label("Сколько задач нужно выполнить за день для каждого уровня", "pref-hint"));
+    card.append(&label(t!("How many tasks to complete in a day for each level"), "pref-hint"));
 
     let row = gtk::Box::builder().homogeneous(true).spacing(8).build();
     let meters = rank::LETTERS.map(|_| Meter::new());
@@ -138,11 +138,11 @@ pub(super) fn grades(shell: &Shell) -> (gtk::Widget, Input) {
             let Some(agenda) = weak.upgrade() else { return glib::ControlFlow::Break };
             let done = agenda.completed();
             let available = agenda.has_tasks();
-            let stale = if agenda.todoist_status() == Status::Stale { "  ·  из кэша" } else { "" };
+            let stale = if agenda.todoist_status() == Status::Stale { t!("  ·  from cache") } else { "" };
             if available {
-                total.set_label(&format!("Сегодня выполнено  {done}{stale}"));
+                total.set_label(&t!("Completed today  {}{}", done, stale));
             } else {
-                total.set_label("Нет данных о задачах");
+                total.set_label(t!("No task data"));
             }
             let mut remaining = None;
             let mut previous = 0;
@@ -159,16 +159,16 @@ pub(super) fn grades(shell: &Shell) -> (gtk::Widget, Input) {
                 }
                 meters[i].animate_to(if available && ok { (done as f64 / n as f64).min(1.) } else { 0. });
                 if remaining.is_none() && n > done {
-                    remaining = Some(format!("До {} осталось  {}", rank::LETTERS[i], n - done));
+                    remaining = Some(t!("Left to reach {}  {}", rank::LETTERS[i], n - done));
                 }
             }
             power::set_class(&next, "error", !valid);
             next.set_label(if !valid {
-                "Введите положительные числа по возрастанию"
+                t!("Enter positive numbers in ascending order")
             } else if available {
-                remaining.as_deref().unwrap_or("Все уровни пройдены")
+                remaining.as_deref().unwrap_or(t!("All levels reached"))
             } else {
-                "Прогресс появится после загрузки задач"
+                t!("Progress appears once tasks are loaded")
             });
             glib::ControlFlow::Continue
         };

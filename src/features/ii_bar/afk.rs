@@ -299,11 +299,11 @@ impl Island {
         }
         let progress = self.svc.progress.borrow();
         let (symbol, summary) = match status.state.as_str() {
-            "updating" if progress.total > 0 => ("sync", format!("Установлено {} из {}", progress.done, progress.total)),
-            "updating" => ("sync", "Подготовка обновления…".into()),
-            "failed" => ("sync_problem", "Обновление не завершено".into()),
-            "done" => ("download_done", "Последнее обновление выполнено".into()),
-            _ => ("system_update_alt", "Ожидание проверки".into()),
+            "updating" if progress.total > 0 => ("sync", t!("Installed {} of {}", progress.done, progress.total)),
+            "updating" => ("sync", t!("Preparing update…").into()),
+            "failed" => ("sync_problem", t!("Update not finished").into()),
+            "done" => ("download_done", t!("Last update completed").into()),
+            _ => ("system_update_alt", t!("Waiting for a check").into()),
         };
         if icon.label() != symbol {
             icon.set_label(symbol);
@@ -357,25 +357,25 @@ impl Island {
         let at = Local.timestamp_opt(status.since, 0).single().map(|t| t.format("%d.%m %H:%M").to_string());
         let at = at.unwrap_or_default();
         if status.state == "failed" {
-            note(&format!("{at} · не удалось обновить · пакетов: {}", status.pending), "dim");
+            note(&t!("{} · update failed · packages: {}", at, status.pending), "dim");
             note(status.message.trim_start_matches(":: "), "ii-error").set_selectable(true);
         } else if status.state == "updating" {
             let fraction = if progress.total > 0 { f64::from(progress.done) / f64::from(progress.total) } else { 0.0 };
             let bar = gtk::ProgressBar::builder().fraction(fraction.min(1.0)).css_classes(["ii-afk-progress"]).build();
             body.append(&bar);
             let count = if progress.total > 0 { progress.total } else { status.pending };
-            note(&format!("Запуск {at} · пакетов: {count}"), "dim");
-            let current = if progress.current.is_empty() { "Загрузка и проверка пакетов…" } else { &progress.current };
+            note(&t!("Started {} · packages: {}", at, count), "dim");
+            let current = if progress.current.is_empty() { t!("Downloading and checking packages…") } else { &progress.current };
             note(current, "dim");
         } else if status.state == "done" {
-            note(&format!("Последнее обновление · {at}"), "dim");
-            note(if status.message.is_empty() { "Готово" } else { &status.message }, "update-result");
+            note(&t!("Last update · {}", at), "dim");
+            note(if status.message.is_empty() { t!("Done") } else { &status.message }, "update-result");
         } else {
-            note("Ожидание следующей проверки", "dim");
+            note(t!("Waiting for the next check"), "dim");
         }
 
         let buttons = gtk::Box::builder().spacing(6).halign(gtk::Align::End).build();
-        let log = gtk::Button::builder().label("Журнал").css_classes(["ii-afk-action"]).build();
+        let log = gtk::Button::builder().label(t!("Log")).css_classes(["ii-afk-action"]).build();
         let p = popover.downgrade();
         log.connect_clicked(move |_| {
             if let Some(p) = p.upgrade() {
@@ -386,7 +386,7 @@ impl Island {
         });
         buttons.append(&log);
         if failed {
-            let dismiss = gtk::Button::builder().label("Снять отметку").css_classes(["ii-afk-action"]).build();
+            let dismiss = gtk::Button::builder().label(t!("Dismiss")).css_classes(["ii-afk-action"]).build();
             let i = Rc::downgrade(self);
             dismiss.connect_clicked(move |_| {
                 let Some(i) = i.upgrade() else { return };

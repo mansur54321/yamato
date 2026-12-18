@@ -1,0 +1,80 @@
+// yamato on niri (26.04 or newer). install.sh links this file to
+// ~/.config/niri/yamato.kdl; pull it in from your own config, after your layout
+// and look and before your own binds if you want them to win:
+//
+//     include "yamato.kdl"
+//
+// The shell itself is not started here: it runs as yamato.service, which
+// install.sh hooks into niri.service, so systemd restarts it after a crash.
+// niri expands ~ only at the start of a program name, hence ~/.local/bin/…
+// for the shell's own commands and spawn-sh where an argument needs it.
+
+// The look of the current style: yamato rewrites this file on every style switch
+// (colours, blur, overview, animations, corner radius) and niri reloads it.
+include optional=true "~/.config/yamato/current/niri.kdl"
+
+// Written by install.sh, because niri's environment values take neither ~ nor
+// $HOME: KITTY_CONFIG_DIRECTORY, so that kitty follows the style's colours.
+include optional=true "yamato-env.kdl"
+
+// yamato's blur shows the windows under the bar and panels, not only the wallpaper.
+layer-rule {
+    match namespace="^yamato-"
+    background-effect {
+        xray false
+    }
+}
+
+// awww-daemon draws the wallpaper; in the backdrop it is also seen in the overview.
+layer-rule {
+    match namespace="^awww-daemon"
+    place-within-backdrop true
+}
+
+// Wallpaper daemon for the styles and yamato-wallpaper.
+spawn-at-startup "awww-daemon"
+
+// Clipboard history for the search (;) and yamato-clipboard.
+spawn-at-startup "wl-paste" "--type" "text" "--watch" "cliphist" "store"
+spawn-at-startup "wl-paste" "--type" "image" "--watch" "cliphist" "store"
+
+// Locks after five minutes without input; edit ~/.config/yamato/hypridle.conf.
+spawn-sh-at-startup "exec hypridle -c ~/.config/yamato/hypridle.conf"
+
+binds {
+    // Panels
+    Super+D repeat=false hotkey-overlay-title="Applications and search" { spawn "~/.local/bin/yamato-msg" "overview" "toggle"; }
+    Super+V repeat=false hotkey-overlay-title="Clipboard history (Super+. for emoji)" { spawn "~/.local/bin/yamato-msg" "overview" "search" ";"; }
+    Super+Period repeat=false hotkey-overlay-title=null { spawn "~/.local/bin/yamato-msg" "overview" "search" ":"; }
+    Super+N repeat=false hotkey-overlay-title="Notifications" { spawn "~/.local/bin/yamato-msg" "toggle" "notifications"; }
+    Super+B repeat=false hotkey-overlay-title="System monitor" { spawn "~/.local/bin/yamato-msg" "toggle" "system"; }
+    Super+O repeat=false hotkey-overlay-title="Calendar and tasks" { spawn "~/.local/bin/yamato-msg" "toggle" "agenda"; }
+    Super+M repeat=false hotkey-overlay-title="Media player" { spawn "~/.local/bin/yamato-msg" "toggle" "media"; }
+    Super+G repeat=false hotkey-overlay-title="Widget overlay" { spawn "~/.local/bin/yamato-msg" "toggle" "overlay"; }
+    Super+I repeat=false hotkey-overlay-title="Yamato settings" { spawn "~/.local/bin/yamato-msg" "toggle" "settings"; }
+    Super+Slash repeat=false hotkey-overlay-title="All shortcuts" { spawn "~/.local/bin/yamato-msg" "toggle" "keys"; }
+    Super+J repeat=false hotkey-overlay-title="Show or hide the bar" { spawn "~/.local/bin/yamato-msg" "bar" "toggle"; }
+    Ctrl+Alt+Delete repeat=false hotkey-overlay-title="Session menu" { spawn "~/.local/bin/yamato-msg" "toggle" "session"; }
+    Ctrl+Super+T repeat=false hotkey-overlay-title="Wallpaper gallery" { spawn "~/.local/bin/yamato-msg" "toggle" "wallpaper"; }
+    Ctrl+Super+Alt+T repeat=false hotkey-overlay-title=null { spawn "~/.local/bin/yamato-wallpaper"; }
+    Super+Alt+W repeat=false hotkey-overlay-title="Style picker" { spawn "~/.local/bin/yamato-msg" "toggle" "styles"; }
+    Ctrl+Super+D repeat=false hotkey-overlay-title="My day" { spawn "~/.local/bin/yamato-msg" "toggle" "day"; }
+    Ctrl+Super+R repeat=false hotkey-overlay-title=null { spawn "systemctl" "--user" "restart" "yamato.service"; }
+
+    // Capture and tools. All recording shortcuts stop a recording that is running.
+    Super+Shift+X repeat=false hotkey-overlay-title="Text from the screen (A for Google Lens)" { spawn "~/.local/bin/yamato-ocr"; }
+    Super+Shift+A repeat=false hotkey-overlay-title=null { spawn "~/.local/bin/yamato-lens"; }
+    Super+Shift+R repeat=false hotkey-overlay-title="Record a region without sound" { spawn "~/.local/bin/yamato-record" "region" "none"; }
+    Super+Alt+R repeat=false hotkey-overlay-title="Record the screen with system sound" { spawn "~/.local/bin/yamato-record" "full" "system"; }
+    Super+Alt+Shift+R repeat=false hotkey-overlay-title="Record the screen with system sound and microphone" { spawn "~/.local/bin/yamato-record" "full" "both"; }
+    Ctrl+Alt+R repeat=false hotkey-overlay-title="Recording: choose region and sound" { spawn "~/.local/bin/yamato-msg" "toggle" "recorder"; }
+    Ctrl+Super+Alt+Q repeat=false hotkey-overlay-title="Kill the focused window" { spawn "~/.local/bin/yamato-kill"; }
+
+    // Only hypridle turns logind's Lock signal into yamato-lock. When it is down
+    // nothing locks, so if hyprlock is not up a second later the bind starts it itself.
+    Super+L repeat=false hotkey-overlay-title="Lock" { spawn-sh "loginctl lock-session; sleep 1; pidof -q hyprlock || exec ~/.local/bin/yamato-lock"; }
+
+    // Monitor brightness over DDC/CI or the laptop backlight, with the shell's OSD.
+    XF86MonBrightnessUp allow-when-locked=true hotkey-overlay-title=null { spawn "~/.local/bin/yamato-msg" "brightness" "+5"; }
+    XF86MonBrightnessDown allow-when-locked=true hotkey-overlay-title=null { spawn "~/.local/bin/yamato-msg" "brightness" "-5"; }
+}

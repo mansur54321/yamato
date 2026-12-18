@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess as sp
 import sys
+import tomllib
 from urllib.parse import parse_qs, unquote, urlparse
 import uuid
 
@@ -19,6 +20,28 @@ DEVICE = UNIT = "yamato-vless"
 TABLE = 48321
 RUN = Path(os.environ["XDG_RUNTIME_DIR"]) / UNIT
 DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "yamato/vless"
+
+
+def _language():
+    """`language` under [general] in yamato's config.toml, else the locale's."""
+    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "yamato/config.toml")
+    try:
+        with open(path, "rb") as f:
+            lang = tomllib.load(f).get("general", {}).get("language", "")
+    except (OSError, ValueError):
+        lang = ""
+    if not lang or lang == "auto":
+        lang = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
+        if lang not in ("", "C", "POSIX") and os.environ.get("LANGUAGE"):
+            lang = os.environ["LANGUAGE"].split(":")[0]
+    return lang.replace("-", "_").split("_")[0].split(".")[0].lower()
+
+
+RU = _language() == "ru"
+
+
+def L(en, ru):
+    return ru if RU else en
 
 
 def run(*args, timeout=12):
@@ -35,22 +58,22 @@ def resolve_ipv4(host):
     except ValueError:
         infos = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
         if not infos:
-            raise ValueError("Не удалось разрешить адрес сервера")
+            raise ValueError(L("Could not resolve the server address", "Не удалось разрешить адрес сервера"))
         return ipaddress.IPv4Address(infos[0][4][0])
 
 
 def profile(name):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,56}", name):
-        raise ValueError("Имя профиля недопустимо")
+        raise ValueError(L("Invalid profile name", "Имя профиля недопустимо"))
     path = DIR / (name + ".json")
     if path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
-        raise ValueError("Для файла профиля нужны права 600")
+        raise ValueError(L("The profile file must have mode 600", "Для файла профиля нужны права 600"))
     data = json.loads(path.read_bytes())
     outbound, = data["outbounds"]
     server, = outbound["settings"]["vnext"]
     inbound, = data["inbounds"]
     if outbound["protocol"] != "vless" or inbound["protocol"] != "tun" or inbound["settings"]["name"] != DEVICE:
-        raise ValueError("Неподдерживаемый профиль")
+        raise ValueError(L("Unsupported profile", "Неподдерживаемый профиль"))
     run("xray", "run", "-test", "-c", str(path))
     return path, resolve_ipv4(server["address"])
 
@@ -58,23 +81,23 @@ def profile(name):
 def parse_vless_input(raw):
     text = raw.strip()
     if not text:
-        raise ValueError("Пустая ссылка или конфиг")
+        raise ValueError(L("Empty link or config", "Пустая ссылка или конфиг"))
     if text.startswith("{"):
         data = json.loads(text)
         if not isinstance(data, dict) or not data.get("outbounds"):
-            raise ValueError("Неверный JSON-конфиг Xray")
+            raise ValueError(L("Invalid Xray JSON config", "Неверный JSON-конфиг Xray"))
         outbound = data["outbounds"][0]
         if outbound.get("protocol") != "vless":
-            raise ValueError("Ожидается outbound с protocol=vless")
+            raise ValueError(L("Expected an outbound with protocol=vless", "Ожидается outbound с protocol=vless"))
         data["inbounds"] = [{"tag": "tun", "protocol": "tun", "settings": {"name": DEVICE, "MTU": 1500}}]
         data.setdefault("log", {"loglevel": "none"})
         data["outbounds"] = [outbound]
         return data
     if not text.startswith("vless://"):
-        raise ValueError("Поддерживаются ссылки vless:// или JSON Xray")
+        raise ValueError(L("Only vless:// links or Xray JSON are supported", "Поддерживаются ссылки vless:// или JSON Xray"))
     u = urlparse(text)
     if u.scheme != "vless" or not u.username or not u.hostname or not u.port:
-        raise ValueError("Неверная ссылка vless://")
+        raise ValueError(L("Invalid vless:// link", "Неверная ссылка vless://"))
     qs = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items() if v}
     user = {"id": unquote(u.username), "encryption": qs.get("encryption") or "none"}
     if qs.get("flow"):
@@ -146,12 +169,12 @@ def parse_vless_input(raw):
 
 def add_profile(name, input_file):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,56}", name):
-        raise ValueError("Имя профиля: только латиница, цифры, _ и -")
+        raise ValueError(L("Profile name: only Latin letters, digits, _ and -", "Имя профиля: только латиница, цифры, _ и -"))
     DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
     os.chmod(DIR, 0o700)
     dst = DIR / (name + ".json")
     if dst.exists() or dst.is_symlink():
-        raise ValueError(f"Профиль «{name}» уже существует")
+        raise ValueError(L(f"Profile “{name}” already exists", f"Профиль «{name}» уже существует"))
     raw = Path(input_file).read_text(encoding="utf-8")
     data = parse_vless_input(raw)
     tmp = DIR / f".{name}.{os.getpid()}.tmp.json"
@@ -169,10 +192,10 @@ def add_profile(name, input_file):
 
 def delete_profile(name):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,56}", name):
-        raise ValueError("Имя профиля недопустимо")
+        raise ValueError(L("Invalid profile name", "Имя профиля недопустимо"))
     dst = DIR / (name + ".json")
     if not dst.exists() and not dst.is_symlink():
-        raise ValueError(f"Профиль «{name}» не найден")
+        raise ValueError(L(f"Profile “{name}” not found", f"Профиль «{name}» не найден"))
     state = RUN / "connection"
     if state.exists() and len(state.read_text().splitlines()) >= 2 and state.read_text().splitlines()[1] == name:
         run("systemctl", "--user", "stop", UNIT)
@@ -193,7 +216,7 @@ def clean():
     if ident in nm("-g", "UUID", "connection", "show").splitlines():
         actual = nm("-g", "connection.id", "connection", "show", "uuid", ident)
         if actual != connection_id(name):
-            raise ValueError("Идентификатор занят другим подключением")
+            raise ValueError(L("The identifier is used by another connection", "Идентификатор занят другим подключением"))
         nm("connection", "delete", "uuid", ident)
     state.unlink(missing_ok=True)
 
@@ -234,11 +257,11 @@ def start(name):
     for family in ("-4", "-6"):
         rules = json.loads(run("ip", "-j", family, "rule"))
         if any(32600 <= r["priority"] <= 32611 or str(r.get("table")) == str(TABLE) for r in rules):
-            raise ValueError("Таблица маршрутизации уже используется")
+            raise ValueError(L("The routing table is already in use", "Таблица маршрутизации уже используется"))
         if any(str(r.get("table")) == str(TABLE) for r in json.loads(run("ip", "-j", family, "route", "show", "table", "all"))):
-            raise ValueError("Таблица маршрутизации занята")
+            raise ValueError(L("The routing table is occupied", "Таблица маршрутизации занята"))
     if Path("/sys/class/net", DEVICE).exists():
-        raise ValueError("Интерфейс уже используется")
+        raise ValueError(L("The interface is already in use", "Интерфейс уже используется"))
     ident = str(uuid.uuid4())
     (RUN / "connection").write_text(f"{ident}\n{name}\n")
     v6_args = (
@@ -266,13 +289,13 @@ def start(name):
         except sp.TimeoutExpired:
             pass
         if xray.poll() is not None:
-            raise ValueError("Xray не запустился")
+            raise ValueError(L("Xray did not start", "Xray не запустился"))
         nm("device", "modify", DEVICE, *routing(endpoint, use_v6))
         probes = ("1.1.1.1", "2606:4700:4700::1111") if use_v6 else ("1.1.1.1",)
         for addr in probes:
             route = json.loads(run("ip", "-j", "route", "get", addr, "ipproto", "6"))
             if xray.poll() is not None or route[0]["dev"] != DEVICE:
-                raise ValueError("Туннель не принял маршрут")
+                raise ValueError(L("The tunnel did not take the route", "Туннель не принял маршрут"))
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
             client.sendto(b"READY=1", os.environ["NOTIFY_SOCKET"].replace("@", "\0", 1))
         return xray.wait()
@@ -303,7 +326,7 @@ def main(cmd, name="", extra=""):
         finally:
             clean()
     if cmd not in ("up", "down"):
-        raise ValueError("Ожидается up, down, add или delete")
+        raise ValueError(L("Expected up, down, add or delete", "Ожидается up, down, add или delete"))
     with (RUN / "change.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if cmd == "up":
@@ -328,4 +351,5 @@ if __name__ == "__main__":
     except ValueError as err:
         sys.exit(str(err))
     except (OSError, KeyError, sp.SubprocessError, IndexError, TypeError):
-        sys.exit("Не удалось выполнить операцию VLESS. Проверь NetworkManager и Xray.")
+        sys.exit(L("The VLESS operation failed. Check NetworkManager and Xray.",
+                   "Не удалось выполнить операцию VLESS. Проверь NetworkManager и Xray."))

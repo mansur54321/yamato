@@ -58,9 +58,10 @@ impl Launcher {
         let body = gtk::Box::builder().css_classes(["apps-browser"]).spacing(12).build();
         let groups = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
         for (i, (name, icon, _)) in search::GROUPS.iter().enumerate() {
+            let name = crate::i18n::tr(name);
             let line = gtk::Box::builder().spacing(9).build();
             line.append(&util::icon(icon));
-            let title = gtk::Label::builder().label(*name).hexpand(true).xalign(0.).build();
+            let title = gtk::Label::builder().label(name).hexpand(true).xalign(0.).build();
             line.append(&title);
             let count = gtk::Label::builder().css_classes(["category-count"]).build();
             line.append(&count);
@@ -85,10 +86,10 @@ impl Launcher {
         self.root.append(&body);
         let modes = gtk::Box::builder().homogeneous(true).spacing(3).css_classes(["apps-modes"]).build();
         for (icon, name, prefix) in [
-            ("grid_view", "Столы", ""),
-            ("web_asset", "Все окна", search::WINDOW),
-            ("content_paste", "Буфер", search::CLIPBOARD),
-            ("mood", "Эмодзи", search::EMOJIS),
+            ("grid_view", t!("Desktops"), ""),
+            ("web_asset", t!("All windows"), search::WINDOW),
+            ("content_paste", t!("Clipboard"), search::CLIPBOARD),
+            ("mood", t!("Emoji"), search::EMOJIS),
         ] {
             let row = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
             row.append(&util::icon(icon));
@@ -209,7 +210,7 @@ impl Launcher {
                 .hexpand(true).valign(gtk::Align::Center).build();
             labels.append(&title);
             if category < 2 {
-                labels.append(&gtk::Label::builder().label(search::GROUPS[app.category].0)
+                labels.append(&gtk::Label::builder().label(crate::i18n::tr(search::GROUPS[app.category].0))
                     .css_classes(["app-kind"]).xalign(0.).build());
             }
             body.append(&labels);
@@ -268,7 +269,7 @@ impl Launcher {
             row.append(&gtk::Image::builder().gicon(&icon).pixel_size(29).build());
             let caption = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
             let place =
-                if w.workspace.is_empty() { "Открыто".to_owned() } else { format!("Стол {}", w.workspace) };
+                if w.workspace.is_empty() { tc!("state", "Open").to_owned() } else { t!("Desktop {}", w.workspace) };
             caption.append(&gtk::Label::builder().label(place).xalign(0.).css_classes(["app-workspace"]).build());
             caption.append(
                 &gtk::Label::builder()

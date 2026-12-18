@@ -72,110 +72,125 @@ fn groups() -> Vec<(&'static str, Vec<Field>)> {
     let text = |s: &str| Value::String(s.into());
     vec![
         (
-            "Панель",
+            t!("Bar"),
             vec![
+                f(
+                    "general",
+                    "language",
+                    t!("Language"),
+                    t!("auto, en or ru. Applies after a restart"),
+                    Text,
+                    text("auto"),
+                ),
                 f(
                     "bar",
                     "desktop",
-                    "Часы и плеер",
-                    "На рабочем столе Yamato, Miku и Akane",
+                    t!("Clock and player"),
+                    t!("On the desktop in the Yamato, Miku and Akane styles"),
                     Bool,
                     Value::Boolean(true),
                 ),
-                f("bar", "hide", "Элементы панели", "", Modules, Value::Array(vec![])),
+                f("bar", "hide", t!("Bar items"), "", Modules, Value::Array(vec![])),
             ],
         ),
         (
-            "Звук и музыка",
+            t!("Sound and music"),
             vec![
-                f("audio", "step", "Шаг громкости", "Одно деление колеса или нажатие клавиши", Int, Value::Integer(2)),
-                f("audio", "max_volume", "Предел громкости", "Максимальное усиление", Int, Value::Integer(150)),
+                f("audio", "step", t!("Volume step"), t!("One wheel notch or key press"), Int, Value::Integer(2)),
+                f("audio", "max_volume", t!("Volume limit"), t!("Maximum amplification"), Int, Value::Integer(150)),
                 f(
                     "media",
                     "max_chars",
-                    "Длина названия трека",
-                    "Сколько символов помещается в панели",
+                    t!("Track title length"),
+                    t!("How many characters fit in the bar"),
                     Int,
                     Value::Integer(40),
                 ),
                 f(
                     "media",
                     "desktop_spectrum",
-                    "Спектр под обложкой",
-                    "В плеере и значке музыки. Обои работают отдельно",
+                    t!("Spectrum under the cover"),
+                    t!("In the player and the music icon. Wallpapers work separately"),
                     Bool,
                     Value::Boolean(true),
                 ),
             ],
         ),
         (
-            "Погода",
+            t!("Weather"),
             vec![
-                f("weather", "name", "Город", "Название в прогнозе", Text, text("Tokyo")),
-                f("weather", "lat", "Широта", "От −90 до 90°", Float, Value::Float(35.6895)),
-                f("weather", "lon", "Долгота", "От −180 до 180°", Float, Value::Float(139.6917)),
+                f("weather", "name", t!("City"), t!("Name shown in the forecast"), Text, text("Tokyo")),
+                f("weather", "lat", t!("Latitude"), t!("From −90 to 90°"), Float, Value::Float(35.6895)),
+                f("weather", "lon", t!("Longitude"), t!("From −180 to 180°"), Float, Value::Float(139.6917)),
             ],
         ),
         (
-            "Свет и фокус",
+            t!("Light and focus"),
             vec![
                 f(
                     "night",
                     "temperature",
-                    "Температура света",
-                    "Чем ниже значение, тем теплее экран",
+                    t!("Color temperature"),
+                    t!("The lower the value, the warmer the screen"),
                     Int,
                     Value::Integer(5023),
                 ),
-                f("night", "from", "Ночной режим с", "Часы и минуты", Text, text("19:00")),
-                f("night", "to", "Выключать в", "Часы и минуты", Text, text("06:30")),
-                f("pomodoro", "focus_min", "Время работы", "", Int, Value::Integer(25)),
-                f("pomodoro", "break_min", "Перерыв", "", Int, Value::Integer(5)),
-                f("pomodoro", "long_break_min", "Длинный перерыв", "", Int, Value::Integer(15)),
+                f("night", "from", t!("Night mode from"), t!("Hours and minutes"), Text, text("19:00")),
+                f("night", "to", t!("Turn off at"), t!("Hours and minutes"), Text, text("06:30")),
+                f("pomodoro", "focus_min", t!("Work time"), "", Int, Value::Integer(25)),
+                f("pomodoro", "break_min", t!("Break"), "", Int, Value::Integer(5)),
+                f("pomodoro", "long_break_min", t!("Long break"), "", Int, Value::Integer(15)),
             ],
         ),
         (
-            "Календарь",
+            t!("Calendar"),
             vec![
                 f(
                     "agenda",
                     "google_calendars",
-                    "Календари Google",
-                    "Для сервисного аккаунта, через запятую",
+                    t!("Google calendars"),
+                    t!("For the service account, comma-separated"),
                     Strings,
                     Value::Array(vec![]),
                 ),
                 f(
                     "agenda",
                     "rank_thresholds",
-                    "Уровни активности",
-                    "Семь порогов выполненных задач от D до SSS по возрастанию",
+                    t!("Activity levels"),
+                    t!("Seven thresholds of completed tasks from D to SSS, in ascending order"),
                     Ints,
                     Value::Array([1, 2, 3, 4, 5, 6, 8].map(Value::Integer).to_vec()),
                 ),
             ],
         ),
         (
-            "Виджеты",
+            t!("Widgets"),
             vec![
-                f("overlay", "floating_image", "Плавающее изображение", "Путь к файлу или ссылка", Text, text("")),
+                f("overlay", "floating_image", t!("Floating image"), t!("File path or link"), Text, text("")),
                 f(
                     "overlay",
                     "clickthrough_opacity",
-                    "Непрозрачность",
-                    "Для закреплённых виджетов",
+                    t!("Opacity"),
+                    t!("For pinned widgets"),
                     Float,
                     Value::Float(0.8),
                 ),
                 f(
                     "overlay",
                     "darken_screen",
-                    "Затемнять рабочий стол",
-                    "При открытии виджетов",
+                    t!("Dim the desktop"),
+                    t!("When widgets open"),
                     Bool,
                     Value::Boolean(true),
                 ),
-                f("crosshair", "code", "Игровой прицел", "Код из Valorant", Text, text("0;P;d;1;0l;10;0o;2;1b;0")),
+                f(
+                    "crosshair",
+                    "code",
+                    t!("Game crosshair"),
+                    t!("Code from Valorant"),
+                    Text,
+                    text("0;P;d;1;0l;10;0o;2;1b;0"),
+                ),
             ],
         ),
     ]
@@ -207,7 +222,7 @@ pub fn init(shell: &Shell) {
 pub(super) fn topic(shell: &Shell, group: &str) {
     if shell.open_panel(NAME).is_ok()
         && let Some(view) = shell.get::<View>()
-        && let Some(i) = groups().iter().position(|(title, _)| *title == group)
+        && let Some(i) = groups().iter().position(|(title, _)| *title == group || *title == crate::i18n::tr(group))
         && let Some(tab) = view.pages.get(i + 1)
     {
         tab.set_active(true);
@@ -248,7 +263,7 @@ fn build(shell: &Shell) -> Panel {
                     }
                 }
                 saving.save.set_sensitive(false);
-                saving.show_note(if changed { "Настройки сохранены" } else { "Без изменений" }, false);
+                saving.show_note(if changed { t!("Settings saved") } else { t!("No changes") }, false);
             }
             Err(e) => saving.show_note(&e, true),
         })
@@ -258,11 +273,11 @@ fn build(shell: &Shell) -> Panel {
     let (restarting, s) = (view.clone(), shell.clone());
     view.restart.connect_clicked(move |_| {
         if util::is_test() {
-            restarting.show_note("Перезапуск отключён в тестовом сеансе", false);
+            restarting.show_note(t!("Restart is disabled in a test session"), false);
         } else if util::restart_self() {
             let _ = s.close_panel(NAME);
         } else {
-            restarting.show_note("Не удалось перезапустить Yamato", true);
+            restarting.show_note(t!("Could not restart Yamato"), true);
         }
     });
 
@@ -326,10 +341,10 @@ fn action(glyph: &str, title: &str) -> gtk::Button {
 fn layout_name(layout: crate::style::Layout) -> &'static str {
     use crate::style::Layout::*;
     match layout {
-        Split => "Три блока сверху",
-        Rail => "Панель слева",
-        Bar => "Панель Yamato",
-        Ii => "Панель ii",
+        Split => t!("Three blocks on top"),
+        Rail => t!("Bar on the left"),
+        Bar => t!("Yamato bar"),
+        Ii => t!("ii bar"),
     }
 }
 
@@ -339,15 +354,15 @@ impl View {
         let nav = column("pref-nav");
         let head = gtk::Box::builder().spacing(9).css_classes(["pref-brand"]).build();
         head.append(&util::icon("tune"));
-        head.append(&label("Настройки", "pref-heading"));
+        head.append(&label(t!("Settings"), "pref-heading"));
         nav.append(&head);
         let body = column("pref-body");
         body.set_hexpand(true);
-        let title = label("Оформление", "pref-heading");
+        let title = label(t!("Appearance"), "pref-heading");
         title.set_hexpand(true);
         let close = action("close", "");
         close.add_css_class("pref-close");
-        close.set_tooltip_text(Some("Закрыть  ·  Esc"));
+        close.set_tooltip_text(Some(t!("Close  ·  Esc")));
         let s = shell.clone();
         close.connect_clicked(move |_| {
             let _ = s.close_panel(NAME);
@@ -377,9 +392,9 @@ impl View {
         note.set_wrap(true);
         note.set_max_width_chars(40);
         note.set_visible(false);
-        let save = action("check", "Применить");
+        let save = action("check", t!("Apply"));
         save.add_css_class("pref-save");
-        save.set_tooltip_text(Some("Сохранить изменения  ·  Ctrl+S"));
+        save.set_tooltip_text(Some(t!("Save changes  ·  Ctrl+S")));
         foot.append(&note);
         foot.append(&spacer);
         foot.append(&save);
@@ -387,10 +402,10 @@ impl View {
         let appearance = column("pref-appearance");
         let mut pages: Vec<gtk::ToggleButton> = vec![];
         let mut inputs = Vec::new();
-        let mut contents = vec![("Оформление", appearance.clone())];
+        let mut contents = vec![(t!("Appearance"), appearance.clone())];
         for (name, fields) in groups() {
             let page = column("pref-section");
-            if name == "Погода" {
+            if name == t!("Weather") {
                 page.append(&super::weather::preview(shell));
             }
             let pair = gtk::Box::builder().spacing(14).homogeneous(true).css_classes(["pref-pair"]).build();
@@ -428,7 +443,7 @@ impl View {
             contents.push((name, page));
         }
         let extra = column("pref-section");
-        let file = action("folder_open", "Открыть");
+        let file = action("folder_open", t!("Open"));
         file.connect_clicked(|_| {
             let path = config_path();
             if !path.exists() {
@@ -438,10 +453,10 @@ impl View {
                 util::spawn_argv(&["xdg-open", &path.to_string_lossy()]);
             }
         });
-        extra.append(&row("Файл настроек", "Открыть в редакторе", file.upcast_ref()));
-        let restart = action("restart_alt", "Перезапустить");
-        extra.append(&row("Перезапуск Yamato", "Окна приложений останутся открыты", restart.upcast_ref()));
-        contents.push(("Дополнительно", extra));
+        extra.append(&row(t!("Settings file"), t!("Open in an editor"), file.upcast_ref()));
+        let restart = action("restart_alt", t!("Restart"));
+        extra.append(&row(t!("Restart Yamato"), t!("Application windows stay open"), restart.upcast_ref()));
+        contents.push((t!("Advanced"), extra));
         let icons =
             ["palette", "toolbar", "graphic_eq", "partly_cloudy_day", "dark_mode", "calendar_month", "widgets", "tune"];
         for (index, (name, content)) in contents.into_iter().enumerate() {
@@ -507,7 +522,7 @@ impl View {
         let name = label(if title.is_empty() { &current } else { title }, "pref-name");
         name.set_hexpand(true);
         line.append(&name);
-        let change = action("style", "Сменить тему");
+        let change = action("style", t!("Change style"));
         change.add_css_class("pref-change");
         let s = shell.clone();
         change.connect_clicked(move |_| {
@@ -518,7 +533,7 @@ impl View {
         hero.add_overlay(&shade);
         self.appearance.append(&hero);
         let section = gtk::Box::builder().spacing(10).build();
-        let wall = label("Обои", "pref-subtitle");
+        let wall = label(t!("Wallpaper"), "pref-subtitle");
         section.append(&wall);
         let detail = label("", "pref-hint");
         detail.set_hexpand(true);
@@ -526,7 +541,7 @@ impl View {
         detail.set_max_width_chars(1);
         section.append(&detail);
         if meta.has_live() {
-            let live = action("motion_photos_on", "Живой фон");
+            let live = action("motion_photos_on", t!("Live background"));
             super::power::set_class(&live, "current", meta.live());
             let (s, v) = (shell.clone(), Rc::downgrade(self));
             live.connect_clicked(move |_| {
@@ -538,7 +553,7 @@ impl View {
             });
             section.append(&live);
         }
-        let browse = action("photo_library", "Галерея");
+        let browse = action("photo_library", t!("Gallery"));
         let s = shell.clone();
         browse.connect_clicked(move |_| {
             let _ = s.open_panel("wallpaper");
@@ -657,7 +672,7 @@ impl View {
                     gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
                 );
                 let Ok(proc) = proc else {
-                    s.notify("Обои", "Не удалось запустить смену фона");
+                    s.notify(t!("Wallpaper"), t!("Could not start the background change"));
                     return;
                 };
                 let spinner = progress.clone();
@@ -675,7 +690,7 @@ impl View {
                         if ok {
                             view.gallery(&s);
                         } else {
-                            s.notify("Обои", "Не удалось сменить фон");
+                            s.notify(t!("Wallpaper"), t!("Could not change the background"));
                         }
                     }
                 });
@@ -786,39 +801,39 @@ fn read_table(path: &Path) -> Result<toml::Table, String> {
 /// Semantic bounds check before writing config.toml.
 fn validate(field: &Field, value: &Value) -> Result<(), String> {
     match (field.section, field.key, value) {
-        ("audio", "step", Value::Integer(n)) if !(1..=25).contains(n) => Err("укажите значение от 1 до 25".into()),
+        ("audio", "step", Value::Integer(n)) if !(1..=25).contains(n) => Err(t!("enter a value from 1 to 25").into()),
         ("audio", "max_volume", Value::Integer(n)) if !(50..=200).contains(n) => {
-            Err("укажите значение от 50 до 200".into())
+            Err(t!("enter a value from 50 to 200").into())
         }
         ("media", "max_chars", Value::Integer(n)) if !(8..=120).contains(n) => {
-            Err("укажите значение от 8 до 120".into())
+            Err(t!("enter a value from 8 to 120").into())
         }
         ("overlay", "clickthrough_opacity", Value::Float(x)) if !(0.0..=1.0).contains(x) => {
-            Err("укажите значение от 0 до 1".into())
+            Err(t!("enter a value from 0 to 1").into())
         }
         ("weather", "lat", Value::Float(x)) if !(-90.0..=90.0).contains(x) => {
-            Err("укажите значение от -90 до 90".into())
+            Err(t!("enter a value from -90 to 90").into())
         }
         ("weather", "lon", Value::Float(x)) if !(-180.0..=180.0).contains(x) => {
-            Err("укажите значение от -180 до 180".into())
+            Err(t!("enter a value from -180 to 180").into())
         }
         ("night", "temperature", Value::Integer(n)) if !(2000..=6500).contains(n) => {
-            Err("укажите значение от 2000 до 6500 K".into())
+            Err(t!("enter a value from 2000 to 6500 K").into())
         }
         ("night", "from" | "to", Value::String(s)) => {
             let ok = s
                 .trim()
                 .split_once(':')
                 .is_some_and(|(h, m)| h.parse::<u32>().is_ok_and(|h| h < 24) && m.parse::<u32>().is_ok_and(|m| m < 60));
-            if !ok { Err("введите время в формате ЧЧ:ММ".into()) } else { Ok(()) }
+            if !ok { Err(t!("enter the time as HH:MM").into()) } else { Ok(()) }
         }
         ("pomodoro", "focus_min" | "break_min" | "long_break_min", Value::Integer(n)) if !(1..=180).contains(n) => {
-            Err("укажите значение от 1 до 180 минут".into())
+            Err(t!("enter a value from 1 to 180 minutes").into())
         }
         ("agenda", "rank_thresholds", Value::Array(arr)) => {
             let nums: Vec<i64> = arr.iter().filter_map(Value::as_integer).collect();
             if nums.len() != 7 || nums[0] < 1 || nums[6] > i64::from(u32::MAX) || !nums.windows(2).all(|w| w[0] < w[1]) {
-                return Err("укажите семь положительных чисел по возрастанию".into());
+                return Err(t!("enter seven positive numbers in ascending order").into());
             }
             Ok(())
         }
@@ -864,26 +879,26 @@ fn apply(table: &mut toml::Table, field: &Field, mut value: Value) -> Result<boo
 }
 
 const MODULE_LABELS: [&str; 20] = [
-    "Мой день",
-    "Выбор темы",
-    "Рабочие столы",
-    "Открытые окна",
-    "Время",
-    "Запись экрана",
+    m!("My day"),
+    m!("Style picker"),
+    m!("Workspaces"),
+    m!("Open windows"),
+    m!("Time"),
+    m!("Screen recording"),
     "AFK Update",
-    "Ближайшие дела",
-    "Музыка",
-    "Погода",
-    "Трей",
-    "Нагрузка",
-    "Раскладка",
+    m!("Next up"),
+    m!("Music"),
+    m!("Weather"),
+    m!("Tray"),
+    m!("System load"),
+    m!("Keyboard layout"),
     "VPN",
-    "Сеть",
-    "Громкость",
-    "Батарея",
-    "Уведомления",
-    "Ранг",
-    "Управление",
+    m!("Network"),
+    m!("Volume"),
+    m!("Battery"),
+    m!("Notifications"),
+    m!("Rank"),
+    m!("Controls"),
 ];
 
 fn input(field: &Field) -> (gtk::Widget, Input) {
@@ -893,7 +908,7 @@ fn input(field: &Field) -> (gtk::Widget, Input) {
         "max_chars" => Some((8., 120., 1., "")),
         "clickthrough_opacity" => Some((0., 1., 0.01, "%")),
         "temperature" => Some((2000., 6500., 1., " K")),
-        "focus_min" | "break_min" | "long_break_min" => Some((1., 180., 1., " мин")),
+        "focus_min" | "break_min" | "long_break_min" => Some((1., 180., 1., t!(" min"))),
         _ => None,
     };
     if let Some((from, to, step, unit)) = range {
@@ -928,9 +943,10 @@ fn input(field: &Field) -> (gtk::Widget, Input) {
             let mut switches = Vec::new();
             for (i, name) in BAR_MODULES.into_iter().enumerate() {
                 let toggle = gtk::Switch::builder().valign(gtk::Align::Center).build();
-                toggle.update_property(&[gtk::accessible::Property::Label(MODULE_LABELS[i])]);
+                let title = crate::i18n::tr(MODULE_LABELS[i]);
+                toggle.update_property(&[gtk::accessible::Property::Label(title)]);
                 let holder = gtk::Box::builder().spacing(8).css_classes(["pref-module"]).build();
-                let caption = label(MODULE_LABELS[i], "pref-caption");
+                let caption = label(title, "pref-caption");
                 caption.set_hexpand(true);
                 holder.append(&caption);
                 holder.append(&toggle);
@@ -1120,15 +1136,15 @@ fn parse(kind: Kind, text: &str) -> Result<Value, String> {
     let text = text.trim();
     let items = || text.split(',').map(str::trim).filter(|s| !s.is_empty());
     Ok(match kind {
-        Kind::Int => Value::Integer(text.parse().map_err(|_| format!("`{text}` не является целым числом"))?),
+        Kind::Int => Value::Integer(text.parse().map_err(|_| t!("`{}` is not a whole number", text))?),
         Kind::Float => {
-            let n: f64 = text.replace(',', ".").parse().map_err(|_| format!("`{text}` не является числом"))?;
+            let n: f64 = text.replace(',', ".").parse().map_err(|_| t!("`{}` is not a number", text))?;
             Value::Float(n)
         }
         Kind::Strings => Value::Array(items().map(|s| Value::String(s.to_owned())).collect()),
         Kind::Ints => Value::Array(
             items()
-                .map(|s| s.parse().map(Value::Integer).map_err(|_| format!("`{s}` не является целым числом")))
+                .map(|s| s.parse().map(Value::Integer).map_err(|_| t!("`{}` is not a whole number", s)))
                 .collect::<Result<_, _>>()?,
         ),
         _ => Value::String(text.to_owned()),

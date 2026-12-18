@@ -274,18 +274,18 @@ fn status_glyph(status: Status) -> &'static str {
 
 fn status_text(state: &NetState) -> &'static str {
     match state.status() {
-        Status::Offline => "Нет связи",
-        Status::Connecting => "Подключение…",
-        Status::Limited if state.connectivity == 2 => "Требуется вход",
-        Status::Limited => "Нет интернета",
-        Status::Online => "В сети",
+        Status::Offline => t!("No connection"),
+        Status::Connecting => t!("Connecting…"),
+        Status::Limited if state.connectivity == 2 => t!("Sign-in required"),
+        Status::Limited => t!("No internet"),
+        Status::Online => t!("Online"),
     }
 }
 
 /// Glyph, title and subtitle shared by the panel header and the bar tooltip.
 fn headline(state: &NetState) -> (&'static str, String, String) {
     if !state.available {
-        return (status_glyph(Status::Online), "Сеть".into(), "Нет связи с NetworkManager".into());
+        return (status_glyph(Status::Online), t!("Network").into(), t!("No connection to NetworkManager").into());
     }
     let status = state.status();
     match &state.primary {
@@ -294,8 +294,8 @@ fn headline(state: &NetState) -> (&'static str, String, String) {
             p.conn.name.clone(),
             format!("{} · {}", kind_label(&p.conn.kind), status_text(state)),
         ),
-        None if status == Status::Offline => (status_glyph(status), "Нет связи".into(), String::new()),
-        None => (status_glyph(status), "Сеть".into(), status_text(state).into()),
+        None if status == Status::Offline => (status_glyph(status), t!("No connection").into(), String::new()),
+        None => (status_glyph(status), t!("Network").into(), status_text(state).into()),
     }
 }
 
@@ -309,7 +309,7 @@ fn kind_label(kind: &str) -> &str {
         "tun" => "Tunnel",
         "bond" => "Bond",
         "vlan" => "VLAN",
-        "gsm" | "cdma" => "Мобильная сеть",
+        "gsm" | "cdma" => t!("Mobile network"),
         other => other,
     }
 }
@@ -330,10 +330,10 @@ fn report(state: &NetState) -> String {
         return "NetworkManager is not available".into();
     }
     let status = match state.status() {
-        Status::Offline => "Нет связи",
+        Status::Offline => t!("offline"),
         Status::Connecting => "connecting",
         Status::Limited => "limited",
-        Status::Online => "В сети",
+        Status::Online => t!("online"),
     };
     let mut lines = vec![format!(
         "status: {status} (state {}, connectivity {})",

@@ -189,7 +189,7 @@ impl View {
         // ii's Toolbar with a ToolbarTabBar: one tab, current.
         let tab = gtk::Box::builder().css_classes(["ii-tab", "current"]).build();
         tab.append(&util::icon("monitoring"));
-        tab.append(&label("Система", &["ii-tab-label"]));
+        tab.append(&label(t!("System"), &["ii-tab-label"]));
         let toolbar = gtk::Box::builder().css_classes(["ii-toolbar"]).halign(gtk::Align::Center).build();
         toolbar.append(&tab);
 
@@ -200,7 +200,7 @@ impl View {
         let rings = gtk::Box::builder().css_classes(["sbl-rings"]).homogeneous(true).build();
         let (cpu, b) = Ring::new("planner_review", "CPU");
         rings.append(&b);
-        let (ram, b) = Ring::new("memory", "Память");
+        let (ram, b) = Ring::new("memory", t!("Memory"));
         rings.append(&b);
         let (swap, b) = Ring::new("swap_horiz", "Swap");
         rings.append(&b);
@@ -250,12 +250,12 @@ impl View {
         body.append(&host);
         body.append(&sub);
         body.append(&rings);
-        body.append(&section("thermostat", "Температура", &temps));
-        body.append(&section("hard_drive", "Диски", &disks));
-        let battery_section = section("battery_profile", "Состояние батареи", &battery);
+        body.append(&section("thermostat", t!("Temperature"), &temps));
+        body.append(&section("hard_drive", t!("Disks"), &disks));
+        let battery_section = section("battery_profile", t!("Battery health"), &battery);
         body.append(&battery_section);
-        body.append(&section("lan", "Сеть", &net));
-        body.append(&section("browse_activity", "Процессы", &procs));
+        body.append(&section("lan", t!("Network"), &net));
+        body.append(&section("browse_activity", t!("Processes"), &procs));
 
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -329,13 +329,13 @@ impl View {
             Some(b) => {
                 let mut parts = Vec::new();
                 if let Some(h) = b.health {
-                    parts.push(format!("{h:.0}% от номинала"));
+                    parts.push(t!("{}% of design capacity", format!("{h:.0}")));
                 }
                 if let (Some(full), Some(design)) = (b.full_wh, b.design_wh) {
-                    parts.push(format!("{full:.1} / {design:.1} Вт·ч"));
+                    parts.push(t!("{} / {} Wh", format!("{full:.1}"), format!("{design:.1}")));
                 }
                 if let Some(c) = b.cycles {
-                    parts.push(format!("Циклов · {c}"));
+                    parts.push(t!("Cycles · {}", c));
                 }
                 self.battery.set_label(&parts.join(" · "));
                 self.battery_section.set_visible(!parts.is_empty());
@@ -360,7 +360,7 @@ impl View {
 
     fn render_fast(&self, stats: Option<&Stats>, mut sample: stats::FastSample) {
         let up = sample.up.map(uptime).unwrap_or_default();
-        self.sub.set_label(&format!("{} · {up} · нагрузка {}", stats::kernel(), sample.loadavg));
+        self.sub.set_label(&t!("{} · {} · load {}", stats::kernel(), up, sample.loadavg));
 
         if let Some(l) = stats.map(Stats::load) {
             sample.add_gpu_temp(l.gpu_temp);

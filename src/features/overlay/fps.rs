@@ -9,14 +9,14 @@ use gtk::{glib, prelude::*};
 
 use crate::util;
 
-const PLACEHOLDER: &str = "Лимит FPS";
-const INVALID: &str = "Введите целое число";
+const PLACEHOLDER: &str = m!("FPS limit");
+const INVALID: &str = m!("Enter a whole number");
 /// How long the button shows the outcome.
 const FEEDBACK: Duration = Duration::from_secs(1);
 
 pub fn build() -> gtk::Widget {
     let entry = gtk::Entry::builder()
-        .placeholder_text(PLACEHOLDER)
+        .placeholder_text(crate::i18n::tr(PLACEHOLDER))
         .input_purpose(gtk::InputPurpose::Digits)
         .hexpand(true)
         .valign(gtk::Align::Center)
@@ -24,7 +24,7 @@ pub fn build() -> gtk::Widget {
     let glyph = util::icon("save");
     let apply = gtk::Button::builder()
         .child(&glyph)
-        .tooltip_text("Применить")
+        .tooltip_text(t!("Apply"))
         .sensitive(false)
         .valign(gtk::Align::Center)
         .css_classes(["icon-button", "overlay-apply"])
@@ -59,7 +59,7 @@ pub fn build() -> gtk::Widget {
                     }
                 },
                 Err(_) => {
-                    entry.set_placeholder_text(Some(INVALID));
+                    entry.set_placeholder_text(Some(crate::i18n::tr(INVALID)));
                     false
                 }
             };
@@ -71,7 +71,7 @@ pub fn build() -> gtk::Widget {
             glib::timeout_add_local_once(FEEDBACK, move || {
                 busy.set(false);
                 glyph.set_label("save");
-                entry.set_placeholder_text(Some(PLACEHOLDER));
+                entry.set_placeholder_text(Some(crate::i18n::tr(PLACEHOLDER)));
             });
         }
     };

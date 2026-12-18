@@ -11,13 +11,13 @@ use gtk::{gdk, gdk_pixbuf, gio, glib, prelude::*};
 
 use crate::util;
 
-const HINT: &str = "Укажите картинку в настройках\nв разделе «Виджеты»";
+const HINT: &str = m!("Choose an image in the settings,\nin the “Widgets” section");
 
 pub fn build(source: &str, scale: f64, on_scale: impl Fn(f64) + 'static) -> gtk::Widget {
     let root = gtk::Box::builder().css_classes(["overlay-image"]).build();
     let source = source.trim();
     if source.is_empty() {
-        root.append(&hint(HINT));
+        root.append(&hint(crate::i18n::tr(HINT)));
         return root.upcast();
     }
     let picture = gtk::Picture::builder().can_shrink(true).content_fit(gtk::ContentFit::Fill).build();
@@ -97,7 +97,7 @@ fn download(url: &str, root: gtk::Box, image: Rc<Image>) {
         Err(e) => {
             log::warn!("overlay: curl: {e}");
             root.remove(&image.picture);
-            return root.append(&hint("Не удалось загрузить изображение"));
+            return root.append(&hint(t!("Could not download the image")));
         }
     };
     child.wait_check_async(None::<&gio::Cancellable>, move |result| {
@@ -106,7 +106,7 @@ fn download(url: &str, root: gtk::Box, image: Rc<Image>) {
         } else {
             let _ = std::fs::remove_file(&part);
             root.remove(&image.picture);
-            root.append(&hint("Не удалось загрузить изображение"));
+            root.append(&hint(t!("Could not download the image")));
         }
     });
 }
@@ -206,17 +206,17 @@ impl Image {
                     Err(e) => {
                         log::warn!("overlay: {}: {e}", path.display());
                         root.remove(&this.picture);
-                        root.append(&hint("Не удалось открыть изображение"));
+                        root.append(&hint(t!("Could not open the image")));
                     }
                 },
                 Ok(Err(e)) => {
                     log::warn!("overlay: {}: {e}", path.display());
                     root.remove(&this.picture);
-                    root.append(&hint("Не удалось открыть изображение"));
+                    root.append(&hint(t!("Could not open the image")));
                 }
                 Err(_) => {
                     root.remove(&this.picture);
-                    root.append(&hint("Не удалось открыть изображение"));
+                    root.append(&hint(t!("Could not open the image")));
                 }
             }
         });

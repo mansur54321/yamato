@@ -175,6 +175,7 @@ impl Stations {
         content.append(&names);
         let button = gtk::Button::builder().child(&content).css_classes(["mi-signature"]).build();
         let weak = button.downgrade();
+        let overview = t!("Workspace overview");
         let update = move |label: &gtk::Label| {
             let Some(button) = weak.upgrade() else { return };
             let id = label.label().parse().unwrap_or(1);
@@ -183,7 +184,7 @@ impl Stations {
             if let Some((name, kana, full)) = who {
                 names.set_visible_child_name(if button.state_flags().contains(gtk::StateFlags::PRELIGHT) { kana } else { name });
                 mark.set_css_classes(&["mi-twin", name]);
-                let hint = format!("{id:02}  ·  {full}\nОбзор рабочих столов");
+                let hint = format!("{id:02}  ·  {full}\n{overview}");
                 button.set_tooltip_text(Some(&hint));
                 button.update_property(&[gtk::accessible::Property::Label(&hint)]);
             }
@@ -294,6 +295,7 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor, horizontal: bool) -> Station
     on_scroll_steps(&rail, move |step| focus(&s, at.get() + step.signum()));
     let weak = rail.downgrade();
     let s = shell.clone();
+    let free = t!("Empty workspace");
     shell.niri().subscribe(move |changed| {
         let Some(rail) = weak.upgrade() else { return glib::ControlFlow::Break };
         if !changed.windows && !changed.workspaces {
@@ -347,7 +349,7 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor, horizontal: bool) -> Station
                 if !horizontal { stop.image.set_visible(app.is_some()); }
             }
             stop.update_face(hover.get());
-            let tip = window.and_then(|w| w.title.as_deref()).unwrap_or("Свободный стол");
+            let tip = window.and_then(|w| w.title.as_deref()).unwrap_or(free);
             let tip = match (horizontal, voice(n)) {
                 (true, Some((_, _, full))) => format!("{n:02}  ·  {full}\n{tip}"),
                 _ => format!("{n:02}  ·  {tip}"),

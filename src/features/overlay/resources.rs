@@ -15,18 +15,18 @@ const METRICS: [Metric; 5] = [Metric::Cpu, Metric::Ram, Metric::Swap, Metric::Gp
 fn detail(metric: Metric, load: Load) -> String {
     let memory = |used: u64, total: u64, unit: f64| {
         if total == 0 {
-            return "Нет данных".to_owned();
+            return t!("No data").to_owned();
         }
-        format!("{:.1} / {:.1} ГиБ", used as f64 / unit, total as f64 / unit)
+        t!("{} / {} GiB", format!("{:.1}", used as f64 / unit), format!("{:.1}", total as f64 / unit))
     };
     let m = load.mem;
     match metric {
-        Metric::Cpu => String::from("Нагрузка процессора"),
-        Metric::Gpu => load.gpu_temp.map_or_else(|| "Видеокарта".to_owned(), |t| format!("{t:.0} °C")),
+        Metric::Cpu => String::from(t!("CPU load")),
+        Metric::Gpu => load.gpu_temp.map_or_else(|| t!("Graphics card").to_owned(), |t| format!("{t:.0} °C")),
         Metric::Ram => memory(m.used, m.total, 1024. * 1024.),
-        Metric::Swap if m.swap_total == 0 => "Подкачка отключена".to_owned(),
+        Metric::Swap if m.swap_total == 0 => t!("Swap is off").to_owned(),
         Metric::Swap => memory(m.swap_used, m.swap_total, 1024. * 1024.),
-        Metric::Vram => load.vram_mib.map_or_else(|| "Нет данных".to_owned(), |(u, t)| memory(u, t, 1024.)),
+        Metric::Vram => load.vram_mib.map_or_else(|| t!("No data").to_owned(), |(u, t)| memory(u, t, 1024.)),
     }
 }
 
@@ -37,7 +37,7 @@ pub fn page(stats: &Rc<Stats>, tab: usize) -> gtk::Widget {
     let head = gtk::Box::builder().css_classes(["overlay-resource-head"]).build();
     head.append(&value);
     head.append(&total);
-    head.append(&gtk::Label::builder().label("60 с").css_classes(["dim", "overlay-range"]).build());
+    head.append(&gtk::Label::builder().label(t!("60 s")).css_classes(["dim", "overlay-range"]).build());
     let graph = gtk::DrawingArea::builder().vexpand(true).hexpand(true).css_classes(["overlay-graph"]).build();
     if matches!(metric, Metric::Gpu | Metric::Vram) {
         graph.add_css_class("graphics");

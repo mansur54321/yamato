@@ -16,7 +16,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 const COPIED_FOR: Duration = Duration::from_millis(700);
 const COPY_SIZE: i32 = 20;
 const COPY_MARGIN: i32 = 10;
-const PLACEHOLDER: &str = "Напишите заметку…\nДля быстрого копирования начните строку с «- ».";
+const PLACEHOLDER: &str = m!("Write a note…\nStart a line with “- ” to copy it quickly.");
 
 fn path() -> PathBuf {
     util::state_dir().join("notes.txt")
@@ -65,7 +65,7 @@ pub fn build(closed: &Subscribers<()>) -> gtk::Widget {
         .child(&view)
         .build();
     let placeholder = gtk::Label::builder()
-        .label(PLACEHOLDER)
+        .label(crate::i18n::tr(PLACEHOLDER))
         .xalign(0.0)
         .halign(gtk::Align::Start)
         .valign(gtk::Align::Start)
@@ -96,7 +96,7 @@ pub fn build(closed: &Subscribers<()>) -> gtk::Widget {
     view.buffer().connect_changed(move |buffer| {
         let Some(notes) = weak.upgrade() else { return };
         notes.placeholder.set_visible(buffer.char_count() == 0);
-        notes.status.set_label("Сохраняю…");
+        notes.status.set_label(t!("Saving…"));
         if let Some(id) = notes.pending.take() {
             id.remove();
         }
@@ -168,12 +168,12 @@ impl Notes {
             .await;
             let Some(status) = weak.upgrade() else { return };
             match err {
-                Ok(Ok(())) => status.set_label("Сохранено"),
+                Ok(Ok(())) => status.set_label(t!("Saved")),
                 Ok(Err((p, e))) => {
                     log::warn!("overlay: {}: {e}", p.display());
-                    status.set_label("Не удалось сохранить");
+                    status.set_label(t!("Could not save"));
                 }
-                Err(_) => status.set_label("Не удалось сохранить"),
+                Err(_) => status.set_label(t!("Could not save")),
             }
         });
     }
@@ -254,7 +254,7 @@ fn copy_button(text: Rc<RefCell<String>>) -> gtk::Button {
     let glyph = util::icon("content_copy");
     let button = gtk::Button::builder()
         .child(&glyph)
-        .tooltip_text("Копировать")
+        .tooltip_text(t!("Copy"))
         .focus_on_click(false)
         .css_classes(["overlay-copy"])
         .build();

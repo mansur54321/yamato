@@ -2,13 +2,15 @@
 # Capture at most 16 seconds from the output. Keep links in the notification
 # history without a separate process waiting for each recognised song.
 set -uo pipefail
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 
 interval=4 total=16
 for tool in songrec parec pactl ffmpeg jq timeout; do
-    command -v "$tool" >/dev/null || { notify-send -a yamato "Не удалось распознать трек" "Не найден $tool"; exit 1; }
+    command -v "$tool" >/dev/null || { notify-send -a yamato "$(L "Could not recognize the track" "Не удалось распознать трек")" "$(L "$tool not found" "Не найден $tool")"; exit 1; }
 done
 if ! sink=$(pactl get-default-sink) || [[ -z $sink ]]; then
-    notify-send -a yamato "Не удалось распознать трек" "Нет устройства вывода звука"
+    notify-send -a yamato "$(L "Could not recognize the track" "Не удалось распознать трек")" "$(L "No audio output device" "Нет устройства вывода звука")"
     exit 1
 fi
 tmp=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/yamato-songrec.XXXXXX") || exit 1
@@ -58,8 +60,8 @@ done
 
 if [[ -n $body ]]; then
     jq -r '[.track.title, .track.subtitle] | map(select(type == "string" and length > 0)) | join(" — ")' "$tmp/match.json"
-    notify-send -a yamato -i audio-x-generic "Трек найден" "$body"
+    notify-send -a yamato -i audio-x-generic "$(L "Track found" "Трек найден")" "$body"
 else
-    notify-send -a yamato "Не удалось распознать трек" "Попробуйте ещё раз во время воспроизведения"
+    notify-send -a yamato "$(L "Could not recognize the track" "Не удалось распознать трек")" "$(L "Try again during playback" "Попробуйте ещё раз во время воспроизведения")"
     exit 1
 fi

@@ -1,2 +1,5 @@
 #!/bin/sh
-exec /usr/bin/zenity --password --title='VPN-профили' --text='Введите пароль, чтобы изменить VPN-профили.'
+case ${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} in
+ru*) exec /usr/bin/zenity --password --title='VPN-профили' --text='Введите пароль, чтобы изменить VPN-профили.' ;;
+esac
+exec /usr/bin/zenity --password --title='VPN profiles' --text='Enter your password to change the VPN profiles.'

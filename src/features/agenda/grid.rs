@@ -116,7 +116,7 @@ impl Grid {
             .focusable(true)
             .build();
         for (i, day) in dates::WEEKDAYS_SHORT.into_iter().enumerate() {
-            let label = gtk::Label::builder().label(day).css_classes(["agenda-wd"]).build();
+            let label = gtk::Label::builder().label(crate::i18n::tr(day)).css_classes(["agenda-wd"]).build();
             match i {
                 5 => label.add_css_class("agenda-sat"),
                 6 => label.add_css_class("agenda-sun"),

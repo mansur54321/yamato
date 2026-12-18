@@ -81,14 +81,14 @@ impl Card {
         let copy = gtk::Button::builder()
             .child(&util::icon("content_copy"))
             .css_classes(["icon-button", "notif-close"])
-            .tooltip_text("Скопировать текст")
+            .tooltip_text(t!("Copy text"))
             .valign(gtk::Align::Center)
             .build();
         util::set_pointer(&copy);
         let close = gtk::Button::builder()
             .child(&util::icon("close"))
             .css_classes(["icon-button", "notif-close"])
-            .tooltip_text("Закрыть")
+            .tooltip_text(t!("Close"))
             .valign(gtk::Align::Center)
             .build();
         util::set_pointer(&close);
@@ -292,13 +292,13 @@ impl Card {
             let mut slot = self.0.reply.borrow_mut();
             let (row, entry) = slot.get_or_insert_with(|| {
                 let entry = gtk::Entry::builder()
-                    .placeholder_text("Ответить…")
+                    .placeholder_text(t!("Reply…"))
                     .hexpand(true)
                     .css_classes(["set-entry", "notif-reply-entry"])
                     .build();
                 let send = gtk::Button::builder()
                     .child(&util::icon("send"))
-                    .tooltip_text("Отправить ответ")
+                    .tooltip_text(t!("Send reply"))
                     .css_classes(["chip", "notif-reply-send"])
                     .build();
                 util::set_pointer(&send);
@@ -326,7 +326,7 @@ impl Card {
                 send.connect_clicked(move |_| send_reply());
                 (row, entry)
             });
-            let ph = if lbl.is_empty() { "Ответить…" } else { lbl };
+            let ph = if lbl.is_empty() { t!("Reply…") } else { lbl };
             entry.set_placeholder_text(Some(ph));
             row.set_visible(true);
         } else if let Some((row, _)) = self.0.reply.borrow().as_ref() {
@@ -408,16 +408,16 @@ fn clipboard_text(summary: &str, body: &Body) -> String {
 fn relative_time(then: DateTime<Local>, now: DateTime<Local>) -> String {
     let seconds = (now - then).num_seconds();
     if seconds < 60 {
-        return "сейчас".into();
+        return t!("now").into();
     }
     if seconds < 3600 {
-        return format!("{} мин назад", seconds / 60);
+        return t!("{} min ago", seconds / 60);
     }
     let (day, today) = (then.date_naive(), now.date_naive());
     if day == today {
-        format!("{} ч назад", seconds / 3600)
+        t!("{} h ago", seconds / 3600)
     } else if today.pred_opt() == Some(day) {
-        "вчера".into()
+        t!("yesterday").into()
     } else {
         then.format("%d.%m").to_string()
     }
@@ -440,14 +440,20 @@ mod tests {
     fn relative_times() {
         let at = |d, h, m| Local.with_ymd_and_hms(2026, 10, d, h, m, 0).single().expect("local time");
         let now = at(22, 12, 0);
-        assert_eq!(relative_time(now - Duration::seconds(59), now), "сейчас");
-        assert_eq!(relative_time(now + Duration::seconds(30), now), "сейчас");
-        assert_eq!(relative_time(at(22, 11, 55), now), "5 мин назад");
-        assert_eq!(relative_time(at(22, 11, 0), now), "1 ч назад");
-        assert_eq!(relative_time(at(22, 9, 59), now), "2 ч назад");
-        assert_eq!(relative_time(at(21, 23, 0), at(22, 1, 0)), "вчера");
-        assert_eq!(relative_time(at(21, 8, 0), now), "вчера");
+        assert_eq!(relative_time(now - Duration::seconds(59), now), "now");
+        assert_eq!(relative_time(now + Duration::seconds(30), now), "now");
+        assert_eq!(relative_time(at(22, 11, 55), now), "5 min ago");
+        assert_eq!(relative_time(at(22, 11, 0), now), "1 h ago");
+        assert_eq!(relative_time(at(22, 9, 59), now), "2 h ago");
+        assert_eq!(relative_time(at(21, 23, 0), at(22, 1, 0)), "yesterday");
+        assert_eq!(relative_time(at(21, 8, 0), now), "yesterday");
         assert_eq!(relative_time(at(19, 8, 0), now), "19.10");
+        crate::i18n::with_lang("ru", || {
+            assert_eq!(relative_time(now - Duration::seconds(59), now), "сейчас");
+            assert_eq!(relative_time(at(22, 11, 55), now), "5 мин назад");
+            assert_eq!(relative_time(at(22, 9, 59), now), "2 ч назад");
+            assert_eq!(relative_time(at(21, 8, 0), now), "вчера");
+        });
     }
 
     #[test]

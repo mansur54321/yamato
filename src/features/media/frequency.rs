@@ -42,11 +42,11 @@ fn design(path: &Path) -> Option<&'static album::Design> {
 }
 
 pub(in crate::features) fn motif(path: &Path) -> Option<&'static str> {
-    design(path).map(|d| d.motif)
+    design(path).map(|d| crate::i18n::tr(d.motif))
 }
 
 pub(in crate::features) fn matches(path: &Path) -> bool {
-    motif(path).is_some()
+    design(path).is_some()
 }
 
 // The skin and the gold line share a hue. Trace the neck and shoulder in

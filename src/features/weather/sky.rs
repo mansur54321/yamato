@@ -236,14 +236,14 @@ impl Sky {
 
     pub(super) fn season_picker(&self) -> gtk::Box {
         let row = gtk::Box::builder().spacing(4).css_classes(["wx-seasons"]).build();
-        row.append(&gtk::Label::builder().label("Предпросмотр").xalign(0.).hexpand(true).build());
+        row.append(&gtk::Label::builder().label(t!("Preview")).xalign(0.).hexpand(true).build());
         let mut first = None;
         for (label, selected) in [
-            ("Сейчас", None),
-            ("Зима", Some(Season::Winter)),
-            ("Весна", Some(Season::Spring)),
-            ("Лето", Some(Season::Summer)),
-            ("Осень", Some(Season::Autumn)),
+            (t!("Now"), None),
+            (t!("Winter"), Some(Season::Winter)),
+            (t!("Spring"), Some(Season::Spring)),
+            (t!("Summer"), Some(Season::Summer)),
+            (t!("Autumn"), Some(Season::Autumn)),
         ] {
             let b = gtk::ToggleButton::builder().label(label).build();
             if let Some(group) = first.as_ref() {

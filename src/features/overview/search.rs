@@ -126,18 +126,18 @@ impl Item {
 // Groups follow desktop entry keys. Specific keys win over broad ones,
 // e.g. a chat app can also advertise Network and Utility.
 pub const GROUPS: &[(&str, &str, &[&str])] = &[
-    ("Частые", "history", &[]),
-    ("Все", "apps", &[]),
-    ("Общение", "forum", &["Chat", "InstantMessaging", "Email", "Telephony", "VideoConference"]),
-    ("Интернет", "language", &["Network", "WebBrowser", "FileTransfer"]),
-    ("Разработка", "code", &["Development", "IDE", "Debugger", "RevisionControl"]),
-    ("Графика", "palette", &["Graphics", "Photography", "RasterGraphics", "VectorGraphics"]),
-    ("Мультимедиа", "headphones", &["AudioVideo", "Audio", "Video", "Player", "Recorder"]),
-    ("Игры", "sports_esports", &["Game"]),
-    ("Офис и учёба", "school", &["Office", "Education", "Science", "Documentation"]),
-    ("Система", "memory", &["System", "Settings", "Monitor", "TerminalEmulator"]),
-    ("Утилиты", "build", &["Utility", "Accessories", "TextEditor"]),
-    ("Другое", "more_horiz", &[]),
+    (m!("Frequent"), "history", &[]),
+    (m!("All"), "apps", &[]),
+    (m!("Communication"), "forum", &["Chat", "InstantMessaging", "Email", "Telephony", "VideoConference"]),
+    (m!("Internet"), "language", &["Network", "WebBrowser", "FileTransfer"]),
+    (m!("Development"), "code", &["Development", "IDE", "Debugger", "RevisionControl"]),
+    (m!("Graphics"), "palette", &["Graphics", "Photography", "RasterGraphics", "VectorGraphics"]),
+    (m!("Multimedia"), "headphones", &["AudioVideo", "Audio", "Video", "Player", "Recorder"]),
+    (m!("Games"), "sports_esports", &["Game"]),
+    (m!("Office and study"), "school", &["Office", "Education", "Science", "Documentation"]),
+    (m!("System"), "memory", &["System", "Settings", "Monitor", "TerminalEmulator"]),
+    (m!("Utilities"), "build", &["Utility", "Accessories", "TextEditor"]),
+    (m!("Other"), "more_horiz", &[]),
 ];
 
 fn category(keys: &str) -> usize {
@@ -197,7 +197,7 @@ pub fn apps() -> Vec<App> {
                 }
                 for a in key.string_list("Desktop Entry", "Actions").unwrap_or_default().iter().take(4) {
                     let group = format!("Desktop Action {a}");
-                    if let (Ok(name), Ok(exec)) = (key.locale_string(&group, "Name", Some("ru")), key.string(&group, "Exec")) {
+                    if let (Ok(name), Ok(exec)) = (key.locale_string(&group, "Name", Some(crate::i18n::lang())), key.string(&group, "Exec")) {
                         actions.push((name.to_string(), strip_field_codes(&exec)));
                     }
                 }
@@ -335,7 +335,7 @@ fn matching_windows(query: &str, windows: &[WinEntry], limit: usize) -> Vec<(i64
     matches.sort_by_key(|(score, _)| -score);
     matches.into_iter().take(limit).map(|(score, w)| {
         let icon = w.icon.clone().map(Icon::System).unwrap_or(Icon::Material("web_asset"));
-        let kind = if w.workspace.is_empty() { w.app_id.clone() } else { format!("Стол {} · {}", w.workspace, w.app_id) };
+        let kind = if w.workspace.is_empty() { w.app_id.clone() } else { t!("Desktop {} · {}", w.workspace, w.app_id) };
         (score, Item::new(w.title.clone(), &kind, "Focus", icon, Run::FocusWindow(w.id)))
     }).collect()
 }
@@ -357,8 +357,8 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
                     Run::Clip(line.clone()),
                 );
                 item.actions = vec![
-                    Sub { name: "Копировать".into(), icon: Icon::Material("content_copy"), run: Run::Clip(line.clone()) },
-                    Sub { name: "Удалить".into(), icon: Icon::Material("delete"), run: Run::ClipDelete(line.clone()) },
+                    Sub { name: t!("Copy").into(), icon: Icon::Material("content_copy"), run: Run::Clip(line.clone()) },
+                    Sub { name: t!("Delete").into(), icon: Icon::Material("delete"), run: Run::ClipDelete(line.clone()) },
                 ];
                 item.clip = Some(line.clone());
                 item
@@ -625,11 +625,11 @@ mod tests {
     #[test]
     fn desktop_categories_prioritize_specific_actions() {
         let group = |tags| super::GROUPS[super::category(tags)].0;
-        assert_eq!(group("Network;InstantMessaging;"), "Общение");
-        assert_eq!(group("Utility;Development;IDE;"), "Разработка");
-        assert_eq!(group("AudioVideo;Audio;"), "Мультимедиа");
-        assert_eq!(group("X-Unknown;"), "Другое");
-        assert_eq!(group(""), "Другое");
+        assert_eq!(group("Network;InstantMessaging;"), "Communication");
+        assert_eq!(group("Utility;Development;IDE;"), "Development");
+        assert_eq!(group("AudioVideo;Audio;"), "Multimedia");
+        assert_eq!(group("X-Unknown;"), "Other");
+        assert_eq!(group(""), "Other");
     }
 
     use super::*;

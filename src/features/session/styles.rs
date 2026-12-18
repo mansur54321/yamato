@@ -109,13 +109,13 @@ pub fn panel(shell: &Shell) -> Panel {
         util::set_pointer(&b);
         b
     };
-    let back = arrow("chevron_left", "Предыдущая тема · ←");
-    let forward = arrow("chevron_right", "Следующая тема · →");
+    let back = arrow("chevron_left", t!("Previous style · ←"));
+    let forward = arrow("chevron_right", t!("Next style · →"));
     let count = gtk::Label::builder().css_classes(["picker-count"]).width_chars(7).build();
     shortcuts.append(&back);
     shortcuts.append(&count);
     shortcuts.append(&forward);
-    let [peek_button, apply, cancel] = [("Пробел", "Смотреть"), ("Enter", "Выбрать"), ("Esc", "Отмена")]
+    let [peek_button, apply, cancel] = [(t!("Space"), t!("Peek")), ("Enter", t!("Choose")), ("Esc", t!("Cancel"))]
         .map(|(key, action)| {
             let legend = gtk::Box::builder().spacing(7).build();
             legend.append(&gtk::Label::builder().label(key).css_classes(["picker-key"]).build());
@@ -126,7 +126,7 @@ pub fn panel(shell: &Shell) -> Panel {
             button
         });
     apply.add_css_class("picker-apply");
-    peek_button.set_tooltip_text(Some("Удерживай, чтобы посмотреть рабочий стол"));
+    peek_button.set_tooltip_text(Some(t!("Hold to see the desktop")));
     menu.append(&shortcuts);
     stage.add_overlay(&menu);
     let panel = Panel::new(shell, "styles", Placement::Full, Reveal::Dissolve, &stage);
@@ -332,15 +332,15 @@ fn print(entry: &Entry, saved: bool) -> gtk::Widget {
     }
     tint.append(&foot);
     let layout = match entry.meta.layout() {
-        Layout::Split => "Три блока сверху",
-        Layout::Rail => "Вертикальная панель",
-        Layout::Ii => "Панель ii",
-        Layout::Bar => "Панель Yamato",
+        Layout::Split => t!("Three blocks on top"),
+        Layout::Rail => t!("Vertical bar"),
+        Layout::Ii => t!("ii bar"),
+        Layout::Bar => t!("Yamato bar"),
     };
     let label = if entry.responsive() {
-        format!("{layout} · В ритме музыки")
+        t!("{} · To the rhythm of the music", layout)
     } else if entry.animated() {
-        format!("{layout} · Живой фон")
+        t!("{} · Live background", layout)
     } else { layout.to_owned() };
     tint.append(&gtk::Label::builder().label(label).css_classes(["picker-layout"]).build());
     cover.add_overlay(&tint);
@@ -405,7 +405,7 @@ impl Picker {
             entries.push(entry);
         }
         if entries.is_empty() {
-            self.error("Темы не найдены");
+            self.error(t!("No styles found"));
             return;
         }
         self.entries.replace(entries);

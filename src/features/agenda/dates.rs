@@ -2,50 +2,93 @@
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 
-pub(in crate::features) const WEEK: [&str; 7] =
-    ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
-pub(in crate::features) const MONTH: [&str; 12] = [
-    "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря",
-];
-const MONTHS: [&str; 12] = [
-    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
-];
-const MONTHS_SHORT: [&str; 12] =
-    ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-pub(super) const WEEKDAYS_SHORT: [&str; 7] = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-fn month_index(day: NaiveDate) -> usize {
-    day.month0() as usize
+const WEEK: [&str; 7] =
+    [m!("Monday"), m!("Tuesday"), m!("Wednesday"), m!("Thursday"), m!("Friday"), m!("Saturday"), m!("Sunday")];
+pub(super) const WEEKDAYS_SHORT: [&str; 7] =
+    [m!("Mon"), m!("Tue"), m!("Wed"), m!("Thu"), m!("Fri"), m!("Sat"), m!("Sun")];
+
+/// The month as a date names it, "October" of "October 22": the genitive in Russian.
+pub fn month_in_date(day: NaiveDate) -> &'static str {
+    match day.month() {
+        1 => tc!("month, in a date", "January"),
+        2 => tc!("month, in a date", "February"),
+        3 => tc!("month, in a date", "March"),
+        4 => tc!("month, in a date", "April"),
+        5 => tc!("month, in a date", "May"),
+        6 => tc!("month, in a date", "June"),
+        7 => tc!("month, in a date", "July"),
+        8 => tc!("month, in a date", "August"),
+        9 => tc!("month, in a date", "September"),
+        10 => tc!("month, in a date", "October"),
+        11 => tc!("month, in a date", "November"),
+        _ => tc!("month, in a date", "December"),
+    }
 }
 
-/// "Октябрь 2026"
+/// The month as a heading, "October" of "October 2026".
+fn month_as_title(day: NaiveDate) -> &'static str {
+    match day.month() {
+        1 => tc!("month, as a title", "January"),
+        2 => tc!("month, as a title", "February"),
+        3 => tc!("month, as a title", "March"),
+        4 => tc!("month, as a title", "April"),
+        5 => tc!("month, as a title", "May"),
+        6 => tc!("month, as a title", "June"),
+        7 => tc!("month, as a title", "July"),
+        8 => tc!("month, as a title", "August"),
+        9 => tc!("month, as a title", "September"),
+        10 => tc!("month, as a title", "October"),
+        11 => tc!("month, as a title", "November"),
+        _ => tc!("month, as a title", "December"),
+    }
+}
+
+fn month_short(day: NaiveDate) -> &'static str {
+    match day.month() {
+        1 => tc!("month, short", "Jan"),
+        2 => tc!("month, short", "Feb"),
+        3 => tc!("month, short", "Mar"),
+        4 => tc!("month, short", "Apr"),
+        5 => tc!("month, short", "May"),
+        6 => tc!("month, short", "Jun"),
+        7 => tc!("month, short", "Jul"),
+        8 => tc!("month, short", "Aug"),
+        9 => tc!("month, short", "Sep"),
+        10 => tc!("month, short", "Oct"),
+        11 => tc!("month, short", "Nov"),
+        _ => tc!("month, short", "Dec"),
+    }
+}
+
+/// "October 2026"
 pub fn month_title(day: NaiveDate) -> String {
-    format!("{} {}", MONTHS[month_index(day)], day.year())
+    format!("{} {}", month_as_title(day), day.year())
 }
 
-/// "22 октября"
+/// "October 22"
 pub fn long_date(day: NaiveDate) -> String {
-    format!("{} {}", day.day(), MONTH[month_index(day)])
+    tc!("date: day and month", "{1} {0}", day.day(), month_in_date(day))
 }
 
-/// "22 окт"
+/// "Oct 22"
 pub fn short_date(day: NaiveDate) -> String {
-    format!("{} {}", day.day(), MONTHS_SHORT[month_index(day)])
+    tc!("date: day and month", "{1} {0}", day.day(), month_short(day))
 }
 
 pub fn weekday(day: NaiveDate) -> &'static str {
-    WEEK[day.weekday().num_days_from_monday() as usize]
+    crate::i18n::tr(WEEK[day.weekday().num_days_from_monday() as usize])
 }
 
 pub fn weekday_short(day: NaiveDate) -> &'static str {
-    WEEKDAYS_SHORT[day.weekday().num_days_from_monday() as usize]
+    crate::i18n::tr(WEEKDAYS_SHORT[day.weekday().num_days_from_monday() as usize])
 }
 
-/// "Сегодня", "Завтра" or "Пт, 24 окт".
+/// "Today", "Tomorrow" or "Fri, Oct 24".
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     if day == today {
-        "Сегодня".into()
+        t!("Today").into()
     } else if Some(day) == today.succ_opt() {
-        "Завтра".into()
+        t!("Tomorrow").into()
     } else {
         format!("{}, {}", weekday_short(day), short_date(day))
     }
@@ -53,7 +96,7 @@ pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
 
 /// Due label of an overdue task.
 pub fn overdue_label(day: NaiveDate, today: NaiveDate) -> String {
-    if Some(day) == today.pred_opt() { "вчера".into() } else { short_date(day) }
+    if Some(day) == today.pred_opt() { t!("yesterday").into() } else { short_date(day) }
 }
 
 pub fn first_of_month(day: NaiveDate) -> NaiveDate {
@@ -112,14 +155,14 @@ pub fn clock(at: DateTime<Local>) -> String {
     format!("{:02}:{:02}", at.hour(), at.minute())
 }
 
-/// "сейчас", "через 25 мин" or "в 15:30", and whether it is less than 10 minutes away.
+/// "now", "in 25 min" or "at 15:30", and whether it is less than 10 minutes away.
 pub fn until_label(now: DateTime<Local>, at: DateTime<Local>) -> (String, bool) {
     let seconds = (at - now).num_seconds().max(0);
     let minutes = (seconds + 59) / 60;
     let label = match minutes {
-        0 => "сейчас".to_owned(),
-        1..60 => format!("через {minutes} мин"),
-        _ => format!("в {}", clock(at)),
+        0 => t!("now").to_owned(),
+        1..60 => t!("in {} min", minutes),
+        _ => t!("at {}", clock(at)),
     };
     (label, minutes < 10)
 }
@@ -140,17 +183,68 @@ mod tests {
     #[test]
     fn labels() {
         let today = d(2026, 10, 22);
-        assert_eq!(day_label(today, today), "Сегодня");
-        assert_eq!(day_label(d(2026, 10, 23), today), "Завтра");
-        assert_eq!(day_label(d(2026, 10, 24), today), "Сб, 24 окт");
-        assert_eq!(day_label(d(2026, 10, 21), today), "Ср, 21 окт");
-        assert_eq!(day_label(d(2027, 1, 1), d(2026, 12, 31)), "Завтра");
-        assert_eq!(long_date(today), "22 октября");
-        assert_eq!(month_title(d(2026, 5, 9)), "Май 2026");
-        assert_eq!(short_date(d(2026, 5, 9)), "9 мая");
-        assert_eq!(weekday(today), "Четверг");
-        assert_eq!(overdue_label(d(2026, 10, 21), today), "вчера");
-        assert_eq!(overdue_label(d(2026, 10, 2), today), "2 окт");
+        assert_eq!(day_label(today, today), "Today");
+        assert_eq!(day_label(d(2026, 10, 23), today), "Tomorrow");
+        assert_eq!(day_label(d(2026, 10, 24), today), "Sat, Oct 24");
+        assert_eq!(day_label(d(2026, 10, 21), today), "Wed, Oct 21");
+        assert_eq!(day_label(d(2027, 1, 1), d(2026, 12, 31)), "Tomorrow");
+        assert_eq!(long_date(today), "October 22");
+        assert_eq!(month_title(d(2026, 5, 9)), "May 2026");
+        assert_eq!(short_date(d(2026, 5, 9)), "May 9");
+        assert_eq!(weekday(today), "Thursday");
+        assert_eq!(overdue_label(d(2026, 10, 21), today), "yesterday");
+        assert_eq!(overdue_label(d(2026, 10, 2), today), "Oct 2");
+    }
+
+    #[test]
+    fn labels_in_russian() {
+        crate::i18n::with_lang("ru", || {
+            let today = d(2026, 10, 22);
+            assert_eq!(day_label(today, today), "Сегодня");
+            assert_eq!(day_label(d(2026, 10, 23), today), "Завтра");
+            assert_eq!(day_label(d(2026, 10, 24), today), "Сб, 24 окт");
+            assert_eq!(day_label(d(2026, 10, 21), today), "Ср, 21 окт");
+            assert_eq!(day_label(d(2027, 1, 1), d(2026, 12, 31)), "Завтра");
+            assert_eq!(long_date(today), "22 октября");
+            assert_eq!(month_title(d(2026, 5, 9)), "Май 2026");
+            assert_eq!(short_date(d(2026, 5, 9)), "9 мая");
+            assert_eq!(long_date(d(2026, 5, 9)), "9 мая");
+            assert_eq!(weekday(today), "Четверг");
+            assert_eq!(overdue_label(d(2026, 10, 21), today), "вчера");
+            assert_eq!(overdue_label(d(2026, 10, 2), today), "2 окт");
+        });
+    }
+
+    /// Every name of every table has a Russian form of its own.
+    #[test]
+    fn russian_names_are_complete() {
+        crate::i18n::with_lang("ru", || {
+            let days: Vec<_> = (0..12).map(|m| d(2026, m + 1, 5)).collect();
+            let titles: Vec<_> = days.iter().map(|day| month_as_title(*day)).collect();
+            assert_eq!(
+                titles,
+                [
+                    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь",
+                    "Ноябрь", "Декабрь"
+                ]
+            );
+            let dated: Vec<_> = days.iter().map(|day| month_in_date(*day)).collect();
+            assert_eq!(
+                dated,
+                [
+                    "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+                    "ноября", "декабря"
+                ]
+            );
+            let short: Vec<_> = days.iter().map(|day| month_short(*day)).collect();
+            assert_eq!(short, ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]);
+            // 5 Oct 2026 is a Monday.
+            let week: Vec<_> = (5..12).map(|n| d(2026, 10, n)).collect();
+            let long: Vec<_> = week.iter().map(|day| weekday(*day)).collect();
+            assert_eq!(long, ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]);
+            let brief: Vec<_> = week.iter().map(|day| weekday_short(*day)).collect();
+            assert_eq!(brief, ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]);
+        });
     }
 
     #[test]
@@ -181,12 +275,17 @@ mod tests {
     fn relative_times() {
         let now = Local.with_ymd_and_hms(2026, 10, 22, 14, 5, 0).unwrap();
         let at = |h, m, s| Local.with_ymd_and_hms(2026, 10, 22, h, m, s).unwrap();
-        assert_eq!(until_label(now, at(14, 30, 0)), ("через 25 мин".into(), false));
-        assert_eq!(until_label(now, at(14, 14, 0)), ("через 9 мин".into(), true));
-        assert_eq!(until_label(now, at(14, 5, 0)), ("сейчас".into(), true));
-        assert_eq!(until_label(now, at(14, 4, 30)), ("сейчас".into(), true));
-        assert_eq!(until_label(now, at(15, 5, 0)), ("в 15:05".into(), false));
-        assert_eq!(until_label(now, at(15, 4, 30)), ("в 15:04".into(), false));
+        assert_eq!(until_label(now, at(14, 30, 0)), ("in 25 min".into(), false));
+        assert_eq!(until_label(now, at(14, 14, 0)), ("in 9 min".into(), true));
+        assert_eq!(until_label(now, at(14, 5, 0)), ("now".into(), true));
+        assert_eq!(until_label(now, at(14, 4, 30)), ("now".into(), true));
+        assert_eq!(until_label(now, at(15, 5, 0)), ("at 15:05".into(), false));
+        assert_eq!(until_label(now, at(15, 4, 30)), ("at 15:04".into(), false));
+        crate::i18n::with_lang("ru", || {
+            assert_eq!(until_label(now, at(14, 30, 0)).0, "через 25 мин");
+            assert_eq!(until_label(now, at(14, 5, 0)).0, "сейчас");
+            assert_eq!(until_label(now, at(15, 5, 0)).0, "в 15:05");
+        });
     }
 
     #[test]

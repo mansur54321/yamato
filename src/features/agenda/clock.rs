@@ -89,8 +89,9 @@ pub fn module(shell: &Shell, ticker: &Ticker) -> gtk::Widget {
                 label.set_label(&dates::clock(*now));
                 time.set_visible_child_name(slot);
             }
-            button.set_tooltip_text(Some(&format!(
-                "{}, {} {}",
+            button.set_tooltip_text(Some(&tc!(
+                "date: weekday, day and month, year",
+                "{}, {}, {}",
                 dates::weekday(day),
                 dates::long_date(day),
                 day.year()

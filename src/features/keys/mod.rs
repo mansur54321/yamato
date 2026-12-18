@@ -12,7 +12,7 @@ use crate::util;
 use crate::widgets::Reveal;
 
 /// (icon, label) of the tabs, as in ii's Cheatsheet.qml.
-const TABS: [(&str, &str); 2] = [("keyboard", "Клавиши"), ("experiment", "Элементы")];
+const TABS: [(&str, &str); 2] = [("keyboard", m!("Keys")), ("experiment", m!("Elements"))];
 /// ii's `cheatsheet.superKey`.
 const SUPER_KEY: &str = "Super";
 /// Keys shown without a keycap of their own (ii's keyBlacklist).
@@ -59,7 +59,7 @@ fn build(shell: &Shell) -> Panel {
         .map(|(i, (icon, title))| {
             let inner = gtk::Box::builder().spacing(6).build();
             inner.append(&util::icon(icon));
-            inner.append(&gtk::Label::new(Some(title)));
+            inner.append(&gtk::Label::new(Some(crate::i18n::tr(title))));
             let button = gtk::Button::builder().child(&inner).css_classes(["ii-tab"]).build();
             let s = stack.clone();
             button.connect_clicked(move |_| s.set_visible_child_name(&i.to_string()));
@@ -85,7 +85,7 @@ fn build(shell: &Shell) -> Panel {
     buttons[0].add_css_class("current");
 
     let search = gtk::Entry::builder()
-        .placeholder_text("Клавиша или действие")
+        .placeholder_text(t!("Key or action"))
         .css_classes(["set-entry", "keys-search"])
         .halign(gtk::Align::Center)
         .width_chars(35)
@@ -210,33 +210,74 @@ fn build(shell: &Shell) -> Panel {
     panel
 }
 
+/// A niri config together with the files it includes (`include "yamato.kdl"`),
+/// so the shell's own shortcuts are listed next to the user's.
+fn niri_config(path: &std::path::Path, depth: u8) -> String {
+    let Ok(mut text) = std::fs::read_to_string(path) else { return String::new() };
+    if depth == 0 { return text; }
+    let includes: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("include "))
+        .filter_map(|line| quoted_strings(line).into_iter().next())
+        .collect();
+    for name in includes {
+        let file = match name.strip_prefix("~/") {
+            Some(rest) => glib::home_dir().join(rest),
+            None => path.parent().unwrap_or(std::path::Path::new("")).join(&name),
+        };
+        text.push('\n');
+        text.push_str(&niri_config(&file, depth - 1));
+    }
+    text
+}
+
+/// The Lua files that bind the shell's shortcuts under Hyprland: the packaged
+/// `hypr/yamato.lua` and any table of the user's own next to config.toml.
+fn lua_bind_files() -> Vec<std::path::PathBuf> {
+    let mut files = vec![glib::user_config_dir().join("hypr/yamato.lua")];
+    if let Ok(dir) = std::fs::read_dir(crate::util::config_dir()) {
+        let mut own: Vec<_> =
+            dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "lua")).collect();
+        own.sort();
+        files.extend(own);
+    }
+    files
+}
+
+fn local_lua_binds() -> Vec<Bind> {
+    lua_bind_files().iter().filter_map(|path| std::fs::read_to_string(path).ok()).flat_map(|s| parse_lua_binds(&s)).collect()
+}
+
 /// A Lua desktop may still have the old .conf files on disk. Only show
 /// bindings the compositor actually registered, without command arguments.
 fn read_bindings(live: bool) -> Vec<Section> {
     if !live {
         let path = std::env::var_os("NIRI_CONFIG").map(std::path::PathBuf::from)
             .unwrap_or_else(|| glib::user_config_dir().join("niri/config.kdl"));
-        return std::fs::read_to_string(path).map(|file| niri_columns(&file)).unwrap_or_default();
+        return niri_columns(&niri_config(&path, 3));
     }
+    let config = glib::user_config_dir().join("hypr");
     if let Ok(reply) = crate::hypr::request("j/binds") {
-        let mut local = std::fs::read_to_string(crate::util::config_dir().join("desktop-test.lua"))
-            .map(|s| parse_lua_binds(&s)).unwrap_or_default();
-        if let Ok(lua) = std::fs::read_to_string(glib::user_config_dir().join("hypr/recovered/keybinds.lua")) {
-            local.extend(lua.lines().filter(|line| line.contains("yamato-")).flat_map(parse_lua_binds));
+        let mut local = local_lua_binds();
+        // Shortcuts for the shell that live in the user's own Hyprland files.
+        let mut own = vec![config.join("hyprland.lua")];
+        for dir in std::fs::read_dir(&config).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            own.extend(std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()));
+        }
+        for path in own.iter().filter(|p| p.extension().is_some_and(|e| e == "lua")) {
+            if let Ok(lua) = std::fs::read_to_string(path) {
+                local.extend(lua.lines().filter(|line| line.contains("yamato-")).flat_map(parse_lua_binds));
+            }
         }
         let columns = active_columns(&reply, &local);
         if !columns.is_empty() { return columns; }
     }
-    let config = glib::user_config_dir().join("hypr");
     let mut columns = Vec::new();
     if config.join("hyprland.lua").is_file() {
-        for (name, path) in [
-            ("Yamato", crate::util::config_dir().join("desktop-test.lua")),
-            ("Hyprland", config.join("hyprland.lua")),
-        ] {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                add_column(&mut columns, name, parse_lua_binds(&text));
-            }
+        add_column(&mut columns, "Yamato", local_lua_binds());
+        if let Ok(text) = std::fs::read_to_string(config.join("hyprland.lua")) {
+            add_column(&mut columns, "Hyprland", parse_lua_binds(&text));
         }
     } else {
         for file in ["hyprland/keybinds.conf", "custom/keybinds.conf"] {
@@ -266,8 +307,8 @@ fn niri_columns(text: &str) -> Vec<Section> {
     }
     let mut columns = Vec::new();
     add_column(&mut columns, "Yamato", shell);
-    add_column(&mut columns, "Окна и столы", desktop);
-    add_column(&mut columns, "Приложения", apps);
+    add_column(&mut columns, t!("Windows and workspaces"), desktop);
+    add_column(&mut columns, t!("Applications"), apps);
     columns
 }
 
@@ -400,7 +441,7 @@ impl KeybindIndex {
 fn keybind_columns(columns: &[Section]) -> (gtk::Box, KeybindIndex) {
     let row = gtk::Box::builder().spacing(20).css_classes(["keys-binds"]).build();
     let empty = gtk::Label::builder()
-        .label("Сочетания не найдены")
+        .label(t!("No shortcuts found"))
         .css_classes(["dim"])
         .visible(columns.is_empty())
         .build();
@@ -529,7 +570,7 @@ fn parse_lua_binds(text: &str) -> Vec<Bind> {
         if line.starts_with("--") {
             continue;
         }
-        // Table rows in desktop-test.lua: `{ "SUPER + D", "cmd", "Description" },`
+        // Table rows in yamato.lua: `{ "SUPER + D", "cmd", "Description" },`
         if line.starts_with('{') {
             let strings = quoted_strings(line);
             if strings.len() >= 3
@@ -741,7 +782,11 @@ mod tests {
         assert_eq!(keys.len(), 1);
         assert_eq!(chord(&keys[0]), "Super D");
         assert_eq!(keys[0].comment, "Приложения");
-        let packaged = niri_columns(include_str!("../../../session/niri/config.kdl"));
+        let packaged = niri_columns(concat!(
+            include_str!("../../../session/niri/config.kdl"),
+            "\n",
+            include_str!("../../../session/niri/yamato.kdl")
+        ));
         assert!(packaged.iter().flat_map(|col| &col.children).map(|section| section.binds.len()).sum::<usize>() >= 30);
     }
 

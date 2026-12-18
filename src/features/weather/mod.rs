@@ -98,23 +98,23 @@ pub fn glyph(code: u8) -> &'static str {
 
 pub fn describe(code: u8, is_day: bool) -> &'static str {
     match code {
-        0 if is_day => "Ясно",
-        0 => "Ясная ночь",
-        1 => "Малооблачно",
-        2 => "Переменная облачность",
-        3 => "Пасмурно",
-        45 | 48 => "Туман",
-        51..=55 => "Морось",
-        56 | 57 => "Ледяная морось",
-        61..=65 => "Дождь",
-        66 | 67 => "Ледяной дождь",
-        71..=75 => "Снег",
-        77 => "Снежная крупа",
-        80..=82 => "Ливень",
-        85 | 86 => "Снегопад",
-        95 => "Гроза",
-        96..=99 => "Гроза с градом",
-        _ => "Нет описания",
+        0 if is_day => tc!("weather", "Clear"),
+        0 => t!("Clear night"),
+        1 => t!("Mostly clear"),
+        2 => t!("Partly cloudy"),
+        3 => t!("Overcast"),
+        45 | 48 => t!("Fog"),
+        51..=55 => t!("Drizzle"),
+        56 | 57 => t!("Freezing drizzle"),
+        61..=65 => t!("Rain"),
+        66 | 67 => t!("Freezing rain"),
+        71..=75 => t!("Snow"),
+        77 => t!("Snow grains"),
+        80..=82 => t!("Rain showers"),
+        85 | 86 => t!("Snow showers"),
+        95 => t!("Thunderstorm"),
+        96..=99 => t!("Thunderstorm with hail"),
+        _ => t!("No description"),
     }
 }
 /// Whole degrees: "-7°", "0°", "12°".
@@ -480,7 +480,7 @@ fn forecast_block(shell: &Shell, preview: bool) -> gtk::Widget {
     hero.add_overlay(&details);
     hero.set_measure_overlay(&details, true);
     let refresh = gtk::Button::builder().child(&util::icon("refresh"))
-        .css_classes(["wx-refresh"]).tooltip_text("Обновить прогноз").focus_on_click(false).build();
+        .css_classes(["wx-refresh"]).tooltip_text(t!("Refresh forecast")).focus_on_click(false).build();
     util::set_pointer(&refresh);
     let api = service.clone();
     refresh.connect_clicked(move |_| api.refresh_if_older(Duration::ZERO));
@@ -509,13 +509,12 @@ fn forecast_block(shell: &Shell, preview: bool) -> gtk::Widget {
         let (Some(service), Some(_)) = (api.upgrade(), weak.upgrade()) else { return glib::ControlFlow::Break };
         while let Some(child) = days.first_child() { days.remove(&child); }
         while let Some(child) = readings.first_child() { readings.remove(&child); }
-        let suffix = if service.is_stale() { " · из кэша" } else { "" };
         let name = service.name.borrow();
-        city.set_label(&format!("{name}{suffix}"));
+        city.set_label(&if service.is_stale() { t!("{} · cached", name) } else { name.clone() });
         let Some(f) = service.forecast() else {
             sky.set_visible(false);
             temp.set_label("—");
-            summary.set_label(if service.is_stale() { "Нет связи. Обнови прогноз." } else { "Загружаю прогноз…" });
+            summary.set_label(if service.is_stale() { t!("No connection. Refresh the forecast.") } else { t!("Loading forecast…") });
             readings.set_visible(false);
             days.set_visible(false);
             return glib::ControlFlow::Continue;
@@ -527,7 +526,7 @@ fn forecast_block(shell: &Shell, preview: bool) -> gtk::Widget {
         temp.set_label(&temperature(f.temp));
         let description = describe(f.code, f.is_day);
         let text = match f.feels_like {
-            Some(feels) => format!("{description} · ощущается как {}", temperature(feels)),
+            Some(feels) => t!("{} · feels like {}", description, temperature(feels)),
             None => description.to_owned(),
         };
         summary.set_label(&text);
@@ -539,10 +538,10 @@ fn forecast_block(shell: &Shell, preview: bool) -> gtk::Widget {
             readings.append(&pair);
         };
         if let Some(day) = f.day(today) {
-            reading("thermostat", format!("{} / {}", temperature(day.min), temperature(day.max)), "Минимум и максимум сегодня");
+            reading("thermostat", format!("{} / {}", temperature(day.min), temperature(day.max)), t!("Today's low and high"));
         }
-        if let Some(hum) = f.humidity { reading("water_drop",format!("{hum}%"),"Влажность"); }
-        if let Some(wind) = f.wind_kmh { reading("air", format!("{wind:.0} км/ч"), "Ветер"); }
+        if let Some(hum) = f.humidity { reading("water_drop",format!("{hum}%"),t!("Humidity")); }
+        if let Some(wind) = f.wind_kmh { reading("air", t!("{} km/h", format!("{wind:.0}")), t!("Wind")); }
         readings.set_visible(readings.first_child().is_some());
         for day in f.days.iter().filter(|d| d.date > today).take(FORECAST_DAYS) {
             days.append(&day_column(day));

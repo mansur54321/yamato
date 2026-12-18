@@ -1,0 +1,15 @@
+# The awww wallpaper daemon for yamato under Hyprland; pulled in by
+# yamato-hyprland.service. Under niri the daemon is started by yamato.kdl.
+
+[Unit]
+Description=awww wallpaper daemon for yamato
+PartOf=graphical-session.target
+
+[Service]
+# --no-cache: it starts empty and yamato fades the last picture in.
+ExecStart=awww-daemon --no-cache
+# Started once the socket answers, so yamato's first `awww img` finds it.
+ExecStartPost=/usr/bin/sh -c 'for i in $(seq 50); do awww query >/dev/null 2>&1 && exit 0; sleep 0.1; done'
+Restart=on-failure
+RestartSec=1
+Slice=session.slice

@@ -49,11 +49,11 @@ fn codex(data: &Value) -> Option<Account> {
         .or_else(|| credits["balance"].as_f64())
         .filter(|v| v.is_finite());
     let note = if credits["unlimited"] == true {
-        "Безлимит".to_owned()
+        t!("Unlimited").to_owned()
     } else if let Some(n) = balance {
-        format!("Кредиты · {n:.2}").replace('.', ",")
+        t!("Credits · {}", format!("{n:.2}").replace('.', tc!("decimal separator", ".")))
     } else {
-        "Кредиты —".to_owned()
+        t!("Credits —").to_owned()
     };
     let mut account = Account { title: "Codex".into(), note, ..Default::default() };
     for slot in ["primary", "secondary"] {
@@ -78,11 +78,11 @@ fn claude(data: &Value) -> Vec<Account> {
         let mut row = Account { title, active, ..Default::default() };
         if a["usageStatus"] == "ok" {
             let plan = a["plan"]["label"].as_str().unwrap_or("Claude Code");
-            row.note = if active { format!("{plan} · активен") } else { plan.to_owned() };
+            row.note = if active { t!("{} · active", plan) } else { plan.to_owned() };
             row.hours = Window::read(&a["usage"]["fiveHour"], "pct");
             row.week = Window::read(&a["usage"]["sevenDay"], "pct");
         } else {
-            row.note = "Нет данных".into();
+            row.note = t!("No data").into();
         }
         rows.push(row);
     }
@@ -130,7 +130,7 @@ fn read_codex() -> Option<Account> {
     }
     let lower = err_buf.to_ascii_lowercase();
     if lower.contains("refresh token has expired") || lower.contains("sign in again") || lower.contains("not logged in") {
-        return Some(Account { title: "Codex".into(), note: "Нужен вход (codex login)".into(), ..Default::default() });
+        return Some(Account { title: "Codex".into(), note: t!("Sign-in required ({})", "codex login"), ..Default::default() });
     }
     None
 }
@@ -155,7 +155,7 @@ fn claude_plan_label(sub_type: Option<&str>, tier: Option<&str>) -> String {
 fn parse_claude_oauth_usage(data: &Value, plan: String) -> Account {
     let hours = Window::read(&data["five_hour"], "utilization");
     let week = Window::read(&data["seven_day"], "utilization");
-    Account { title: "Claude".into(), note: format!("{plan} · активен"), active: true, hours, week }
+    Account { title: "Claude".into(), note: t!("{} · active", plan), active: true, hours, week }
 }
 
 /// Fallback when `cswap` is not installed (e.g. single-account laptop): reads
@@ -188,10 +188,10 @@ fn read_claude_direct() -> Option<Account> {
         .ok()?;
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
-        return Some(Account { title: "Claude".into(), note: "Нужен вход (claude)".into(), active: true, ..Default::default() });
+        return Some(Account { title: "Claude".into(), note: t!("Sign-in required ({})", "claude"), active: true, ..Default::default() });
     }
     if status != 200 {
-        return Some(Account { title: "Claude".into(), note: "Нет связи".into(), active: true, ..Default::default() });
+        return Some(Account { title: "Claude".into(), note: t!("No connection").into(), active: true, ..Default::default() });
     }
     let body = resp.body_mut().read_to_string().ok()?;
     let data: Value = serde_json::from_str(&body).ok()?;
@@ -220,7 +220,7 @@ fn meter(window: Option<&Window>) -> gtk::Box {
         let blank = text("—", "day-note");
         blank.set_xalign(1.);
         cell.append(&blank);
-        cell.set_tooltip_text(Some("Сейчас данных об этом лимите нет"));
+        cell.set_tooltip_text(Some(t!("No data for this limit right now")));
         return cell;
     };
     let value = gtk::Box::builder().spacing(6).build();
@@ -237,7 +237,7 @@ fn meter(window: Option<&Window>) -> gtk::Box {
         let label = text(&stamp, "day-note");
         label.set_xalign(1.);
         cell.append(&label);
-        cell.set_tooltip_text(Some(&format!("Осталось {pct} · сброс {stamp} по местному времени")));
+        cell.set_tooltip_text(Some(&t!("{} left · resets {} local time", pct, stamp)));
     }
     cell
 }
@@ -264,9 +264,9 @@ fn render(root: &gtk::Box, rows: Vec<Account>) {
         l
     };
     line(
-        text("Остаток квот", "day-title").upcast_ref(),
-        heading("5 часов").upcast_ref(),
-        heading("Неделя").upcast_ref(),
+        text(t!("Remaining quota"), "day-title").upcast_ref(),
+        heading(t!("5 hours")).upcast_ref(),
+        heading(t!("Week")).upcast_ref(),
     );
     for row in rows {
         let name = column("day-limit");
@@ -284,7 +284,7 @@ pub(super) async fn refresh(root: gtk::glib::WeakRef<gtk::Box>) {
     let codex = gio::spawn_blocking(read_codex);
     let claude = gio::spawn_blocking(read_claude);
     let unavailable =
-        |title: &str| Account { title: title.into(), note: "Нет связи".into(), ..Default::default() };
+        |title: &str| Account { title: title.into(), note: t!("No connection").into(), ..Default::default() };
     let mut rows = vec![codex.await.ok().flatten().unwrap_or_else(|| unavailable("Codex"))];
     let accounts = claude.await.unwrap_or_default();
     if accounts.is_empty() && gtk::glib::find_program_in_path("cswap").is_some() {
@@ -313,7 +313,13 @@ mod tests {
         let week = a.week.unwrap();
         assert_eq!(week.left, 0.);
         assert_eq!(week.reset.unwrap().timestamp(), 1797886884);
-        assert_eq!(a.note, "Кредиты · 4781,31");
+        assert_eq!(a.note, "Credits · 4781.31");
+        crate::i18n::with_lang("ru", || {
+            let a = codex(&json!({"rateLimits":{"credits":{"balance":"4781.31111"}}})).unwrap();
+            assert_eq!(a.note, "Кредиты · 4781,31");
+            let a = codex(&json!({"rateLimits":{"credits":{"unlimited":true}}})).unwrap();
+            assert_eq!(a.note, "Безлимит");
+        });
     }
 
     #[test]
@@ -326,7 +332,7 @@ mod tests {
         .unwrap();
         assert_eq!(a.hours.unwrap().left, 97.5);
         assert!(a.week.is_none());
-        assert_eq!(a.note, "Кредиты —");
+        assert_eq!(a.note, "Credits —");
         assert!(codex(&json!({"rateLimits":{"limitId":"other"}})).is_none());
     }
 
@@ -356,7 +362,9 @@ mod tests {
         });
         let acc = parse_claude_oauth_usage(&data, claude_plan_label(Some("max"), Some("default_claude_max_5x")));
         assert_eq!(acc.title, "Claude");
-        assert_eq!(acc.note, "Max 5x · активен");
+        assert_eq!(acc.note, "Max 5x · active");
+        let ru = crate::i18n::with_lang("ru", || parse_claude_oauth_usage(&data, "Max 5x".into()));
+        assert_eq!(ru.note, "Max 5x · активен");
         assert!(acc.active);
         assert_eq!(acc.hours.as_ref().unwrap().left, 54.0);
         assert!(acc.hours.as_ref().unwrap().reset.is_some());

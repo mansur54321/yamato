@@ -21,7 +21,7 @@ use crate::app::Shell;
 use crate::style::Layout;
 use crate::util;
 
-use super::super::agenda::dates::{MONTH, WEEK};
+use super::super::agenda::dates;
 pub fn desktop_content(shell: &Shell, layout: Layout) -> gtk::Box {
     if layout != Layout::Rail {
         return super::super::miku::desktop(shell, layout);
@@ -75,12 +75,8 @@ pub fn desktop_content(shell: &Shell, layout: Layout) -> gtk::Box {
         glib::ControlFlow::Break,
         move |now: &chrono::DateTime<Local>| {
             stamp.set_label(util::kanji_weekday(now.weekday()));
-            date.set_label(&format!(
-                "{}, {} {}",
-                WEEK[now.weekday().num_days_from_monday() as usize],
-                now.day(),
-                MONTH[now.month0() as usize]
-            ));
+            let day = now.date_naive();
+            date.set_label(&format!("{}, {}", dates::weekday(day), dates::long_date(day)));
             hour.set_label(&format!("{:02}", now.hour()));
             let slot = if minute.visible_child_name().as_deref() == Some("first") { "second" } else { "first" };
             if let Some(digits) = minute.child_by_name(slot).and_downcast::<gtk::Label>() {
@@ -249,7 +245,9 @@ pub(in crate::features) fn player(shell: &Shell, in_drawer: bool) -> gtk::Box {
     });
     let mut controls = Vec::new();
     for (i, (glyph, hint)) in
-        [("skip_previous", "Назад"), ("play_arrow", "Воспроизведение"), ("skip_next", "Вперёд")].into_iter().enumerate()
+        [("skip_previous", tc!("track", "Previous")), ("play_arrow", t!("Playback")), ("skip_next", tc!("track", "Next"))]
+            .into_iter()
+            .enumerate()
     {
         let icon = util::icon(glyph);
         icon.add_css_class("fill");

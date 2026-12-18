@@ -12,10 +12,10 @@ use crate::util;
 const CLOSE_DELAY: Duration = Duration::from_millis(300);
 
 const ACTIONS: [(&str, &str, &[&str]); 4] = [
-    ("screenshot_region", "Снимок области", &["yamato-shot", "region"]),
-    ("screenshot_monitor", "Снимок экрана", &["yamato-shot", "output"]),
-    ("screen_record", "Выбрать звук для записи области", &["yamato-msg", "recorder", "region"]),
-    ("videocam", "Выбрать звук для записи экрана", &["yamato-msg", "recorder", "full"]),
+    ("screenshot_region", m!("Area screenshot"), &["yamato-shot", "region"]),
+    ("screenshot_monitor", m!("Screenshot of the entire screen"), &["yamato-shot", "output"]),
+    ("screen_record", m!("Choose audio for an area recording"), &["yamato-msg", "recorder", "region"]),
+    ("videocam", m!("Choose audio for a screen recording"), &["yamato-msg", "recorder", "full"]),
 ];
 
 pub fn build(close: Rc<dyn Fn()>) -> gtk::Widget {
@@ -25,11 +25,12 @@ pub fn build(close: Rc<dyn Fn()>) -> gtk::Widget {
         .css_classes(["overlay-recorder-buttons"])
         .build();
     for (i, (icon, tip, argv)) in ACTIONS.into_iter().enumerate() {
+        let tip = crate::i18n::tr(tip);
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
         let glyph = util::icon(icon);
         content.append(&glyph);
-        let mode = if i < 2 { "Снимок" } else { "Видео" };
-        let area = if i % 2 == 0 { "Область" } else { "Экран" };
+        let mode = if i < 2 { t!("Screenshot") } else { t!("Video") };
+        let area = if i % 2 == 0 { t!("Area") } else { t!("Screen") };
         content.append(&gtk::Label::builder().label(mode).css_classes(["capture-mode"]).build());
         content.append(&gtk::Label::builder().label(area).css_classes(["capture-area"]).build());
         let button = gtk::Button::builder()
@@ -50,7 +51,7 @@ pub fn build(close: Rc<dyn Fn()>) -> gtk::Widget {
 
     let folder = gtk::Box::builder().halign(gtk::Align::Center).build();
     folder.append(&util::icon("animated_images"));
-    folder.append(&gtk::Label::new(Some("Открыть записи")));
+    folder.append(&gtk::Label::new(Some(t!("Open recordings"))));
     let open = gtk::Button::builder()
         .child(&folder)
         .halign(gtk::Align::Center)

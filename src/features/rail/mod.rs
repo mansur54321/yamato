@@ -56,7 +56,7 @@ pub(super) fn secondary(widget: &impl IsA<gtk::Widget>, f: impl Fn() + 'static) 
 }
 
 pub(super) fn wallpaper_hint(shell: &Shell) -> &'static str {
-    if shell.niri().backend() == crate::niri::Backend::Hyprland { "Обои  ·  Ctrl+Super+T" } else { "Обои" }
+    if shell.niri().backend() == crate::niri::Backend::Hyprland { t!("Wallpaper  ·  Ctrl+Super+T") } else { t!("Wallpaper") }
 }
 
 pub(super) fn workspace_strip(shell: &Shell, monitor: &gdk::Monitor, horizontal: bool) -> gtk::Widget {
@@ -81,7 +81,7 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     let root = column("rail");
     let head = column("rail-head");
     let logo = gtk::Box::builder().css_classes(["swift"]).build();
-    let launch = button(shell, "overview", "Приложения  ·  Super+D\nПравая кнопка — темы", &logo);
+    let launch = button(shell, "overview", t!("Applications  ·  Super+D\nRight click — styles"), &logo);
     launch.add_css_class("rail-brand");
     let s = shell.clone();
     secondary(&launch, move || toggle(&s, "styles"));
@@ -99,11 +99,11 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         if let Some(ticker) = shell.get::<Ticker>() {
             ticker.connect(update);
         }
-        head.append(&button(shell, "agenda", "Календарь и задачи", &time));
+        head.append(&button(shell, "agenda", t!("Calendar and tasks"), &time));
     }
     if enabled("weather") {
         let weather = desktop::weather(shell, false);
-        head.append(&button(shell, "weather", "Прогноз погоды", &weather));
+        head.append(&button(shell, "weather", t!("Weather forecast"), &weather));
     }
     if enabled("recording") {
         head.append(&quick::recording(shell, monitor));
@@ -122,7 +122,7 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     let tail = column("rail-tail");
     if enabled("media") {
         let icon = util::icon("headphones");
-        let b = button(shell, "media", "Плеер  ·  Super+M\nПравая кнопка — пауза", &icon);
+        let b = button(shell, "media", t!("Player  ·  Super+M\nRight click — pause"), &icon);
         if let Some(media) = shell.get::<Media>() {
             let s = media.clone();
             secondary(&b, move || s.play_pause());
@@ -163,7 +163,7 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         && let Some(power) = shell.get::<Power>()
     {
         let text = gtk::Label::builder().css_classes(["rail-charge"]).build();
-        let b = button(shell, "energy", "Питание", &text);
+        let b = button(shell, "energy", t!("Power"), &text);
         let weak = b.downgrade();
         let update = move |state: &super::power::BatState| {
             let Some(b) = weak.upgrade() else { return glib::ControlFlow::Break };
@@ -175,7 +175,7 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         power.connect_battery(update);
         tail.append(&b);
     }
-    let controls = button(shell, "instruments", "Управление и трей · правая кнопка — сеанс", &util::icon("tune"));
+    let controls = button(shell, "instruments", t!("Controls and tray · right click — session"), &util::icon("tune"));
     controls.add_css_class("rail-controls");
     let s = shell.clone();
     secondary(&controls, move || toggle(&s, "session"));
@@ -198,7 +198,7 @@ pub fn build(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
 
 pub(super) fn net_button(shell: &Shell) -> gtk::Button {
     let icon = util::icon("lan");
-    let b = button(shell, "network", "Сеть", &icon);
+    let b = button(shell, "network", t!("Network"), &icon);
     if let Some(network) = shell.get::<Network>() {
         let weak = icon.downgrade();
         network.subscribe(move |state| {
@@ -222,7 +222,7 @@ pub(super) fn net_button(shell: &Shell) -> gtk::Button {
 
 pub(super) fn sound_button(shell: &Shell) -> gtk::Button {
     let icon = util::icon("volume_up");
-    let b = button(shell, "audio", "Громкость · колесо для регулировки\nПравая кнопка — без звука", &icon);
+    let b = button(shell, "audio", t!("Volume · scroll to adjust\nRight click — mute"), &icon);
     let s = shell.clone();
     workspaces::on_scroll_steps(&b, move |step| audio::wheel(&s, -step));
     let s = shell.clone();
@@ -262,7 +262,7 @@ pub(super) fn bell(shell: &Shell) -> gtk::Button {
         .build();
     let body = gtk::Overlay::builder().child(&icon).build();
     body.add_overlay(&badge);
-    let button = button(shell, "notifications", "Уведомления  ·  Super+N\nПравая кнопка — не беспокоить", &body);
+    let button = button(shell, "notifications", t!("Notifications  ·  Super+N\nRight click — do not disturb"), &body);
     let s = shell.clone();
     secondary(&button, move || s.set_dnd(!s.dnd()));
     let weak = icon.downgrade();
@@ -301,7 +301,7 @@ pub(super) fn gauges(shell: &Shell) -> gtk::Button {
         rack.append(&meter);
         meter
     });
-    let tip = if shell.niri().backend() == crate::niri::Backend::Hyprland { "Нагрузка  ·  Super+B" } else { "Нагрузка" };
+    let tip = if shell.niri().backend() == crate::niri::Backend::Hyprland { t!("System load  ·  Super+B") } else { t!("System load") };
     let b = button(shell, "system", tip, &rack);
     if let Some(stats) = shell.get::<Stats>() {
         let stats_tip = stats.clone();

@@ -54,12 +54,12 @@ impl Notifs {
         let bell = util::icon("notifications_active");
         bell.add_css_class("sbr-empty-icon");
         empty.append(&bell);
-        empty.append(&gtk::Label::new(Some("Нет уведомлений")));
+        empty.append(&gtk::Label::new(Some(t!("No notifications"))));
 
         // The footer: silent, a disabled count pill, clear.
-        let silent = footer_button("notifications_paused", "Тишина");
+        let silent = footer_button("notifications_paused", t!("Quiet"));
         let count = gtk::Label::builder().css_classes(["sbr-notif-count"]).hexpand(true).build();
-        let clear = footer_button("delete_sweep", "Очистить");
+        let clear = footer_button("delete_sweep", t!("Clear all"));
         let footer = gtk::Box::builder().css_classes(["sbr-notif-footer"]).spacing(5).build();
         footer.append(&silent);
         footer.append(&count);
@@ -416,14 +416,14 @@ fn action_button(icon: Option<&str>, label: Option<&str>) -> gtk::Button {
 fn relative_time(time: DateTime<Local>, now: DateTime<Local>) -> String {
     let secs = (now - time).num_seconds();
     if secs < 60 {
-        return "сейчас".into();
+        return t!("now").into();
     }
     if time.date_naive() == now.date_naive() {
         let hours = secs / 3600;
-        return if hours > 0 { format!("{hours} ч") } else { format!("{} мин", secs / 60) };
+        return if hours > 0 { t!("{} h", hours) } else { t!("{} min", secs / 60) };
     }
     if now.date_naive().pred_opt() == Some(time.date_naive()) {
-        return "вчера".into();
+        return t!("yesterday").into();
     }
     crate::features::agenda::dates::long_date(time.date_naive())
 }
@@ -436,10 +436,17 @@ mod tests {
     #[test]
     fn times_read_like_ii() {
         let now = Local.with_ymd_and_hms(2026, 10, 26, 15, 0, 0).unwrap();
-        assert_eq!(relative_time(now - Duration::seconds(20), now), "сейчас");
-        assert_eq!(relative_time(now - Duration::minutes(5), now), "5 мин");
-        assert_eq!(relative_time(now - Duration::hours(3), now), "3 ч");
-        assert_eq!(relative_time(now - Duration::hours(20), now), "вчера");
-        assert_eq!(relative_time(now - Duration::days(5), now), "21 октября");
+        assert_eq!(relative_time(now - Duration::seconds(20), now), "now");
+        assert_eq!(relative_time(now - Duration::minutes(5), now), "5 min");
+        assert_eq!(relative_time(now - Duration::hours(3), now), "3 h");
+        assert_eq!(relative_time(now - Duration::hours(20), now), "yesterday");
+        assert_eq!(relative_time(now - Duration::days(5), now), "October 21");
+        crate::i18n::with_lang("ru", || {
+            assert_eq!(relative_time(now - Duration::seconds(20), now), "сейчас");
+            assert_eq!(relative_time(now - Duration::minutes(5), now), "5 мин");
+            assert_eq!(relative_time(now - Duration::hours(3), now), "3 ч");
+            assert_eq!(relative_time(now - Duration::hours(20), now), "вчера");
+            assert_eq!(relative_time(now - Duration::days(5), now), "21 октября");
+        });
     }
 }

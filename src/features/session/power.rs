@@ -23,7 +23,7 @@ const CONFIRM_WITHIN: Duration = Duration::from_secs(3);
 /// the wait, so neither a double click nor a longer burst of clicks can confirm
 /// before the label changed. Key auto-repeat is swallowed before it gets here.
 const CONFIRM_AFTER: Duration = Duration::from_millis(300);
-const CONFIRM_LABEL: &str = "Ещё раз";
+const CONFIRM_LABEL: &str = m!("Once more");
 /// ii's grid: four buttons per row.
 const COLUMNS: usize = 4;
 
@@ -66,8 +66,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-lock",
         icon: "lock",
         glyph: "鎖",
-        title: "Заблокировать экран",
-        label: "Блокировка",
+        title: m!("Lock the screen"),
+        label: m!("Lock"),
         // Only hypridle turns the Lock signal into yamato-lock; when it is down,
         // the locker is started directly.
         command: Command::Sh(
@@ -79,8 +79,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-suspend",
         icon: "dark_mode",
         glyph: "眠",
-        title: "Перевести в сон",
-        label: "Сон",
+        title: m!("Put the computer to sleep"),
+        label: m!("Sleep"),
         command: Command::Argv(&["systemctl", "suspend"]),
         confirm: true,
     },
@@ -88,8 +88,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-logout",
         icon: "logout",
         glyph: "退",
-        title: "Завершить сеанс",
-        label: "Выйти",
+        title: m!("End the session"),
+        label: m!("Log out"),
         command: Command::NiriQuit,
         confirm: true,
     },
@@ -97,8 +97,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-taskmanager",
         icon: "browse_activity",
         glyph: "管",
-        title: "Открыть системный монитор",
-        label: "Процессы",
+        title: m!("Open the system monitor"),
+        label: m!("Processes"),
         // ii's apps.taskManager (plasma-systemmonitor) is not installed here.
         command: Command::Sh("missioncenter"),
         confirm: false,
@@ -107,8 +107,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-hibernate",
         icon: "downloading",
         glyph: "冬",
-        title: "Перейти в гибернацию",
-        label: "Гибернация",
+        title: m!("Hibernate the computer"),
+        label: m!("Hibernate"),
         command: Command::Argv(&["systemctl", "hibernate"]),
         confirm: true,
     },
@@ -116,8 +116,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-poweroff",
         icon: "power_settings_new",
         glyph: "終",
-        title: "Выключить компьютер",
-        label: "Выключить",
+        title: m!("Power off the computer"),
+        label: m!("Power off"),
         command: Command::Argv(&["systemctl", "poweroff"]),
         confirm: true,
     },
@@ -125,8 +125,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-reboot",
         icon: "restart_alt",
         glyph: "再",
-        title: "Перезагрузить компьютер",
-        label: "Перезапуск",
+        title: m!("Reboot the computer"),
+        label: m!("Reboot"),
         command: Command::Argv(&["systemctl", "reboot"]),
         confirm: true,
     },
@@ -134,8 +134,8 @@ const CHOICES: [Choice; 8] = [
         class: "session-firmware",
         icon: "settings_applications",
         glyph: "基",
-        title: "Перезагрузить в настройки UEFI",
-        label: "В UEFI",
+        title: m!("Reboot into UEFI settings"),
+        label: m!("To UEFI"),
         command: Command::Argv(&["systemctl", "reboot", "--firmware-setup"]),
         confirm: true,
     },
@@ -246,7 +246,7 @@ pub fn panel(shell: &Shell) -> Panel {
         let icon = util::icon(choice.icon);
         icon.add_css_class("session-icon");
         let label =
-            gtk::Label::builder().label(choice.label).css_classes(["session-label"]).build();
+            gtk::Label::builder().label(crate::i18n::tr(choice.label)).css_classes(["session-label"]).build();
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .valign(gtk::Align::Center)
@@ -256,7 +256,7 @@ pub fn panel(shell: &Shell) -> Panel {
         column.append(&label);
         let button = gtk::Button::builder()
             .child(&column)
-            .tooltip_text(choice.title)
+            .tooltip_text(crate::i18n::tr(choice.title))
             .css_classes(["session-action", choice.class])
             .build();
         grid.attach(&button, (i % COLUMNS) as i32, (i / COLUMNS) as i32, 1, 1);
@@ -266,7 +266,7 @@ pub fn panel(shell: &Shell) -> Panel {
     }
     let title = gtk::Label::builder().css_classes(["section-title"]).build();
     let hint = gtk::Label::builder()
-        .label("Стрелки для выбора  ·  Enter для запуска  ·  Esc для отмены")
+        .label(t!("Arrows to choose  ·  Enter to run  ·  Esc to cancel"))
         .justify(gtk::Justification::Center)
         .css_classes(["session-hint"])
         .build();
@@ -424,7 +424,7 @@ impl Menu {
         for label in &self.labels { label.set_visible(!ii); }
         self.cover.set_visible(!ii);
         crate::features::power::set_class(&self.content, "session-compact", !ii);
-        self.title.set_label("Сеанс");
+        self.title.set_label(t!("Session"));
         if let Some(heading) = self.title.parent() { heading.set_visible(ii); }
         self.title.set_xalign(if ii { 0.5 } else { 0.0 });
         self.title.set_css_classes(if ii { &["session-title"] } else { &["section-title"] });
@@ -436,8 +436,8 @@ impl Menu {
     fn describe(&self) {
         let Some(i) = self.buttons.iter().position(|b| b.is_focus()) else { return };
         let armed = self.armed.borrow().as_ref().is_some_and(|a| a.index == i);
-        let title = CHOICES[i].title;
-        self.description.set_label(&if armed { format!("{title} · нажми ещё раз для подтверждения") } else { title.to_owned() });
+        let title = crate::i18n::tr(CHOICES[i].title);
+        self.description.set_label(&if armed { t!("{} · press again to confirm", title) } else { title.to_owned() });
         if armed {
             self.description.add_css_class("armed");
         } else {
@@ -468,7 +468,7 @@ impl Menu {
 
     fn arm(self: &Rc<Self>, i: usize) {
         self.buttons[i].add_css_class("armed");
-        self.labels[i].set_label(CONFIRM_LABEL);
+        self.labels[i].set_label(crate::i18n::tr(CONFIRM_LABEL));
         self.remaining.set_opacity(1.);
         self.remaining.set_fraction(1.);
         let start = Instant::now();
@@ -506,7 +506,7 @@ impl Menu {
     fn reset(&self, i: usize) {
         self.remaining.set_opacity(0.);
         self.buttons[i].remove_css_class("armed");
-        self.labels[i].set_label(CHOICES[i].label);
+        self.labels[i].set_label(crate::i18n::tr(CHOICES[i].label));
         self.describe();
     }
 
@@ -516,7 +516,7 @@ impl Menu {
         }
         if util::is_test() {
             log::info!("session: test mode, not running `{}`", choice.command.describe());
-            self.shell.osd().show(choice.glyph, choice.label, None);
+            self.shell.osd().show(choice.glyph, crate::i18n::tr(choice.label), None);
             return;
         }
         log::info!("session: {}", choice.command.describe());

@@ -8,6 +8,8 @@
 # a random safe-rated picture at least the size of the largest monitor from
 # konachan.net into ~/Pictures/Wallpapers/konachan (the last 10 are kept).
 set -euo pipefail
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 
 ii_config=${XDG_CONFIG_HOME:-$HOME/.config}/illogical-impulse/config.json
 style=$(yamato-msg style 2>/dev/null || cat "${XDG_STATE_HOME:-$HOME/.local/state}/yamato/style" 2>/dev/null || :)
@@ -156,7 +158,7 @@ konachan() {
             return
         done <<<"$posts"
     done
-    notify-send -a yamato -i image-x-generic "Обои" "Konachan: не удалось скачать картинку"
+    notify-send -a yamato -i image-x-generic "$(L "Wallpaper" "Обои")" "$(L "Konachan: could not download a picture" "Konachan: не удалось скачать картинку")"
     exit 1
 }
 
@@ -195,12 +197,12 @@ while IFS= read -r -d '' f; do
 done < <(find "$dir" -maxdepth 1 -type f -iregex '.*\.\(jpe?g\|png\|webp\|avif\|bmp\|svg\)' -print0 | sort -z)
 
 if ((${#images[@]} == 0)); then
-    notify-send -a yamato -i image-x-generic "Обои" "В $dir нет других картинок"
+    notify-send -a yamato -i image-x-generic "$(L "Wallpaper" "Обои")" "$(L "No other pictures in $dir" "В $dir нет других картинок")"
     exit 1
 fi
 
 if [[ ${1:-} == pick ]]; then
-    args=(--dmenu --index --prompt "обои  ")
+    args=(--dmenu --index --prompt "$(L "wallpaper  " "обои  ")")
     cfg=$HOME/.config/yamato/current/fuzzel.ini
     [[ -f $cfg ]] && args+=(--config "$cfg")
     i=$(printf '%s\n' "${images[@]##*/}" | fuzzel "${args[@]}") || exit 0

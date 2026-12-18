@@ -16,17 +16,7 @@ use std::fmt::Display;
 use std::sync::OnceLock;
 
 /// Every translation the binary carries.
-const CATALOGS: &[(&str, &[&str])] = &[(
-    "ru",
-    &[
-        include_str!("../po/ru.po"),
-        include_str!("../po/parts/net.po"),
-        include_str!("../po/parts/shell.po"),
-        include_str!("../po/parts/side.po"),
-        include_str!("../po/parts/media.po"),
-        include_str!("../po/parts/day.po"),
-    ],
-)];
+const CATALOGS: &[(&str, &str)] = &[("ru", include_str!("../po/ru.po"))];
 
 /// Between a context and its text in a catalog key, as in gettext's `.mo`.
 const CONTEXT: char = '\u{4}';
@@ -83,13 +73,7 @@ fn catalog(lang: &str) -> Option<&'static Catalog> {
         .get_or_init(|| {
             CATALOGS
                 .iter()
-                .map(|(lang, parts)| {
-                    let mut text = HashMap::new();
-                    for part in *parts {
-                        text.extend(parse(part));
-                    }
-                    Catalog { lang, text }
-                })
+                .map(|(lang, po)| Catalog { lang, text: parse(po).into_iter().collect() })
                 .collect()
         })
         .iter()

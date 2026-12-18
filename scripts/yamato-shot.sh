@@ -2,6 +2,8 @@
 # Screenshot to ~/Pictures/Screenshots and the clipboard: `region` (slurp),
 # `output` (the focused output) or `edit` (a region opened in swappy).
 set -euo pipefail
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 
 mode=${1:-region}
 dir=$(xdg-user-dir PICTURES)/Screenshots
@@ -42,4 +44,4 @@ if [[ $mode == edit ]] && command -v swappy >/dev/null; then
     swappy -f "$file" -o "$file"
 fi
 wl-copy --type image/png <"$file"
-notify-send -a yamato -i "$file" "Снимок" "Скопирован и сохранён: ${file##*/}"
+notify-send -a yamato -i "$file" "$(L "Screenshot" "Снимок")" "$(L "Copied and saved: ${file##*/}" "Скопирован и сохранён: ${file##*/}")"

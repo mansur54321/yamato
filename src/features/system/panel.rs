@@ -63,7 +63,7 @@ pub fn build(shell: &Shell) -> Panel {
     let weak = Rc::downgrade(&view);
     view.sort_btn.connect_toggled(move |btn| {
         if let Some(view) = weak.upgrade() {
-            btn.set_label(if btn.is_active() { "Память ↓" } else { "CPU ↓" });
+            btn.set_label(if btn.is_active() { t!("Memory ↓") } else { "CPU ↓" });
             view.render_procs();
         }
     });
@@ -128,9 +128,9 @@ impl View {
         };
         let (cpu, gpu, vram) = (gauge(0, "CPU"), gauge(1, "GPU"), gauge(2, "VRAM"));
         let (ram, swap) = (gauge(3, "RAM"), gauge(4, "Swap"));
-        vram.key.set_tooltip_text(Some("Память видеокарты"));
-        ram.key.set_tooltip_text(Some("Оперативная память"));
-        swap.key.set_tooltip_text(Some("Подкачка"));
+        vram.key.set_tooltip_text(Some(t!("GPU memory")));
+        ram.key.set_tooltip_text(Some(t!("System memory")));
+        swap.key.set_tooltip_text(Some(t!("Swap space")));
         vram.meter.add_css_class("sys-gpu");
         gpu.meter.add_css_class("sys-gpu");
         cpu.key.add_css_class("sys-cpu");
@@ -144,9 +144,9 @@ impl View {
         let battery = label("", &["mono"]);
         let net = label("", &["mono"]);
         top.append(&net);
-        net.set_tooltip_text(Some("Загрузка и отдача"));
+        net.set_tooltip_text(Some(t!("Download and upload")));
         let procs = gtk::Grid::builder().css_classes(["sys-procs"]).build();
-        for (i, title) in ["Приложение", "CPU", "Память"].iter().enumerate() {
+        for (i, title) in [t!("Application"), "CPU", t!("Memory")].iter().enumerate() {
             let name = label(title, &["sys-table-head", "dim"]);
             name.set_xalign(if i == 0 { 0. } else { 1. });
             procs.attach(&name, i as i32, 0, 1, 1);
@@ -178,7 +178,7 @@ impl View {
                     && let Some(pid) = tip.strip_prefix("PID ")
                 {
                     crate::util::spawn_argv(&["wl-copy", "--", pid]);
-                    s.osd().show("写", &format!("PID {pid} скопирован"), None);
+                    s.osd().show("写", &t!("PID {} copied", pid), None);
                 }
             });
             r.name.add_controller(click);
@@ -186,13 +186,13 @@ impl View {
 
         let sort_btn = gtk::ToggleButton::builder()
             .label("CPU ↓")
-            .tooltip_text("Переключить сортировку по CPU и памяти")
+            .tooltip_text(t!("Toggle sorting by CPU or memory"))
             .focus_on_click(false)
             .css_classes(["chip", "sys-sort"])
             .build();
         crate::util::set_pointer(&sort_btn);
         let proc_head = gtk::Box::builder().build();
-        let proc_title = label("Процессы", &["section-title"]);
+        let proc_title = label(t!("Processes"), &["section-title"]);
         proc_title.set_hexpand(true);
         proc_title.set_valign(gtk::Align::Center);
         proc_head.append(&proc_title);
@@ -204,16 +204,16 @@ impl View {
         let root = vbox(&["sys-panel"]);
         root.append(&top);
         let left = vbox(&["sys-live"]);
-        let load = section("Нагрузка за минуту", &history);
-        history.set_tooltip_text(Some("Нагрузка CPU и GPU от 0 до 100%"));
+        let load = section(t!("Load over the last minute"), &history);
+        history.set_tooltip_text(Some(t!("CPU and GPU load from 0 to 100%")));
         load.append(&gauges);
         left.append(&load);
-        left.append(&section("Температура", &temps));
-        let battery_section = section("Батарея", &battery);
+        left.append(&section(t!("Temperature"), &temps));
+        let battery_section = section(t!("Battery"), &battery);
         left.append(&battery_section);
         let right = vbox(&["sys-tables"]);
         right.append(&proc_section);
-        right.append(&section("Занято на дисках", &disks));
+        right.append(&section(t!("Disk usage"), &disks));
         let body = gtk::Box::builder().spacing(20).css_classes(["sys-body"]).build();
         body.append(&left);
         body.append(&gtk::Box::builder().css_classes(["separator"]).build());
@@ -269,7 +269,7 @@ impl View {
                 meter.set_hexpand(true);
                 meter.set_valign(gtk::Align::Center);
                 meter.set_fraction(used as f64 / size.max(1) as f64);
-                name.set_tooltip_text(Some(&format!("{point} · свободно {}", bytes(size.saturating_sub(used)))));
+                name.set_tooltip_text(Some(&t!("{} · {} free", point, bytes(size.saturating_sub(used)))));
                 row.append(&meter);
                 let value = label(&format!("{} / {}", bytes(used), bytes(size)), &["sys-value", "mono"]);
                 value.set_xalign(1.0);
@@ -280,13 +280,13 @@ impl View {
                 Some(b) => {
                     let mut parts = Vec::new();
                     if let Some(h) = b.health {
-                        parts.push(format!("Ёмкость {h:.0}% от номинала"));
+                        parts.push(t!("Capacity {}% of design", format!("{h:.0}")));
                     }
                     if let (Some(full), Some(design)) = (b.full_wh, b.design_wh) {
-                        parts.push(format!("{full:.1} из {design:.1} Вт·ч"));
+                        parts.push(t!("{} of {} Wh", format!("{full:.1}"), format!("{design:.1}")));
                     }
                     if let Some(c) = b.cycles {
-                        parts.push(format!("Число циклов  {c}"));
+                        parts.push(t!("Cycle count  {}", c));
                     }
                     view.battery.set_label(&parts.join("\n"));
                     view.battery_section.set_visible(!parts.is_empty());
@@ -309,8 +309,8 @@ impl View {
             let Some(mut sample) = sample.filter(|_| view.open.get()) else { return };
 
             let up = sample.up.map(uptime).unwrap_or_default();
-            view.sub.set_label(&format!("{}  ·  В работе {up}", stats::kernel()));
-            view.sub.set_tooltip_text(Some(&format!("Средняя нагрузка за 1, 5 и 15 мин\n{}", sample.loadavg)));
+            view.sub.set_label(&t!("{}  ·  Up {}", stats::kernel(), up));
+            view.sub.set_tooltip_text(Some(&t!("Load average over 1, 5 and 15 min\n{}", sample.loadavg)));
 
             if let Some(l) = stats_svc.as_deref().map(Stats::load) {
                 view.history.queue_draw();
@@ -448,9 +448,9 @@ fn set_gauge(g: &Gauge, fraction: f64, text: String) {
 fn uptime(secs: u64) -> String {
     let (d, h, m) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
     match (d, h) {
-        (0, 0) => format!("{m} мин"),
-        (0, h) => format!("{h} ч {m} мин"),
-        (d, h) => format!("{d} д {h} ч"),
+        (0, 0) => t!("{} min", m),
+        (0, h) => t!("{} h {} min", h, m),
+        (d, h) => t!("{} d {} h", d, h),
     }
 }
 

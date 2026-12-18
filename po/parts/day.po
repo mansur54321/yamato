@@ -1,1 +1,0 @@
-# Part of po/ru.po while the modules are being converted. Same format.

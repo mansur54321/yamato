@@ -107,7 +107,7 @@ pub fn toggle(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
         let Some(t) = weak.upgrade() else { return };
         if !available {
             t.button.set_sensitive(false);
-            return t.set(false, "Нет hyprsunset");
+            return t.set(false, t!("No hyprsunset"));
         }
         let weak = Rc::downgrade(&t);
         glib::spawn_future_local(async move {
@@ -117,7 +117,8 @@ pub fn toggle(t: Rc<Toggle>, shell: &Shell) -> Rc<dyn Fn()> {
                 let label = if on {
                     format!("{temp} K")
                 } else {
-                    format!("Авто {:02}:{:02}–{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
+                    let clock = |min: u32| format!("{:02}:{:02}", min / 60, min % 60);
+                    t!("Auto {}–{}", clock(from), clock(to))
                 };
                 t.set(on, &label);
             }

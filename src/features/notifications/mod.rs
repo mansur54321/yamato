@@ -68,7 +68,7 @@ pub fn indicator(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     let button = gtk::Button::builder()
         .child(&content)
         .css_classes(["module", "notif-indicator"])
-        .tooltip_text("Уведомления")
+        .tooltip_text(t!("Notifications"))
         .build();
     shell.anchor_panel(center::NAME, &button);
     util::set_pointer(&button);
@@ -84,7 +84,7 @@ pub fn indicator(shell: &Shell, _monitor: &gdk::Monitor) -> gtk::Widget {
     rclick.connect_pressed(move |_, _, _, _| {
         let next = !s_dnd.dnd();
         s_dnd.set_dnd(next);
-        s_dnd.osd().show("静", if next { "Уведомления заглушены" } else { "Уведомления включены" }, None);
+        s_dnd.osd().show("静", if next { t!("Notifications muted") } else { t!("Notifications on") }, None);
     });
     button.add_controller(rclick);
 

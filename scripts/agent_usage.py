@@ -10,6 +10,29 @@ import sqlite3
 import stat
 import tempfile
 import time
+import tomllib
+
+
+def _language():
+    """`language` under [general] in yamato's config.toml, else the locale's."""
+    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "yamato/config.toml")
+    try:
+        with open(path, "rb") as f:
+            lang = tomllib.load(f).get("general", {}).get("language", "")
+    except (OSError, ValueError):
+        lang = ""
+    if not lang or lang == "auto":
+        lang = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
+        if lang not in ("", "C", "POSIX") and os.environ.get("LANGUAGE"):
+            lang = os.environ["LANGUAGE"].split(":")[0]
+    return lang.replace("-", "_").split("_")[0].split(".")[0].lower()
+
+
+RU = _language() == "ru"
+
+
+def L(en, ru):
+    return ru if RU else en
 
 
 def local_day(stamp):
@@ -378,23 +401,34 @@ def collect(home, cache_root, today):
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             values = None
         if values is None:
-            unit, values, note = "unavailable", [0] * 7, "Источник недоступен."
+            unit, values, note = "unavailable", [0] * 7, L("Source unavailable.", "Источник недоступен.")
         agents.append(dict(name=name, unit=unit, values=values, note=note))
 
-    add("Codex", "tokens", "Выходные токены по приращениям счётчика Codex за день.",
+    add("Codex", "tokens",
+        L("Output tokens from the daily increments of the Codex counter.",
+          "Выходные токены по приращениям счётчика Codex за день."),
         from_logs, home / ".codex/sessions", codex_event, days, since, cache, fresh)
-    add("Claude Code", "tokens", "Выходные токены Claude Code. Повторные блоки одного ответа учтены один раз.",
+    add("Claude Code", "tokens",
+        L("Claude Code output tokens. Repeated blocks of one reply are counted once.",
+          "Выходные токены Claude Code. Повторные блоки одного ответа учтены один раз."),
         from_logs, home / ".claude/projects", claude_event, days, since, cache, fresh)
-    add("OpenCode", "tokens", "Выходные токены ответов OpenCode без отдельного счётчика рассуждений.",
+    add("OpenCode", "tokens",
+        L("Output tokens of OpenCode replies, without a separate reasoning counter.",
+          "Выходные токены ответов OpenCode без отдельного счётчика рассуждений."),
         opencode, home / ".local/share/opencode/opencode.db", days, since, until)
     tokens = antigravity_tokens(home, days, since)
     if tokens is None:
-        add("Antigravity", "sessions", "За эту неделю доступны только диалоги по дате последней активности.",
+        add("Antigravity", "sessions",
+            L("Only conversations are available for this week, by date of last activity.",
+              "За эту неделю доступны только диалоги по дате последней активности."),
             antigravity, home, days)
     else:
         agents.append(dict(name="Antigravity", unit="tokens", values=tokens,
-                           note="Выходные токены Antigravity по шагам с метриками, включая рассуждения."))
-    add("Hermes", "tokens", "Выходные токены Hermes за всю сессию относятся ко дню её начала.",
+                           note=L("Antigravity output tokens from steps with metrics, including reasoning.",
+                                  "Выходные токены Antigravity по шагам с метриками, включая рассуждения.")))
+    add("Hermes", "tokens",
+        L("Hermes output tokens for a whole session count toward the day it started.",
+          "Выходные токены Hermes за всю сессию относятся ко дню её начала."),
         hermes, home / ".hermes/state.db", days, since, until)
     if fresh and fresh != cache:
         write_cache(path, fresh)

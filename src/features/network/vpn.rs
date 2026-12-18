@@ -37,8 +37,8 @@ pub enum Scope {
 impl Scope {
     fn label(self) -> &'static str {
         match self {
-            Scope::Global => "Глобальный VPN",
-            Scope::Local => "Локальный WG",
+            Scope::Global => t!("Global VPN"),
+            Scope::Local => t!("Local WG"),
         }
     }
 }
@@ -65,7 +65,7 @@ impl Profile {
         match self.kind {
             BackendKind::NmWireGuard | BackendKind::WgQuick => "WireGuard",
             BackendKind::NmVpn => "VPN",
-            BackendKind::Vless => "VLESS · вручную",
+            BackendKind::Vless => t!("VLESS · manual"),
             BackendKind::WifiVpn { .. } => "wifi-vpn",
         }
     }
@@ -199,8 +199,8 @@ impl VpnService {
 
     pub fn profile_details(&self, profile: &Profile) -> Vec<(&'static str, String)> {
         let mut rows: Vec<(&'static str, String)> = vec![
-            ("Тип", profile.backend_detail().to_owned()),
-            ("Зона", profile.scope.label().to_owned()),
+            (t!("Type"), profile.backend_detail().to_owned()),
+            (t!("Scope"), profile.scope.label().to_owned()),
         ];
         match &profile.kind {
             BackendKind::WgQuick | BackendKind::NmWireGuard => {
@@ -209,43 +209,43 @@ impl VpnService {
                 let meta = read_wg_meta(&profile.name);
 
                 if let Some(a) = addr.filter(|s| !s.is_empty()).or_else(|| meta.as_ref().map(|m| m.address.clone()).filter(|s| !s.is_empty())) {
-                    rows.push(("Адрес", a));
+                    rows.push((t!("Address"), a));
                 }
                 if let Some(d) = &dump {
                     if !d.endpoints.is_empty() {
-                        rows.push(("Сервер", d.endpoints.join(", ")));
+                        rows.push((t!("Server"), d.endpoints.join(", ")));
                     }
                     if !d.allowed_ips.is_empty() {
                         let sep = if d.allowed_ips.len() > 2 { "\n" } else { ", " };
-                        rows.push(("Подсети", d.allowed_ips.join(sep)));
+                        rows.push((t!("Subnets"), d.allowed_ips.join(sep)));
                     }
                     rows.push(("Handshake", format_handshake(d.latest_handshake)));
-                    rows.push(("Трафик", format!("↓ {} · ↑ {}", format_bytes(d.rx_bytes), format_bytes(d.tx_bytes))));
+                    rows.push((t!("Traffic"), format!("↓ {} · ↑ {}", format_bytes(d.rx_bytes), format_bytes(d.tx_bytes))));
                     if let Some(ka) = d.keepalive {
-                        rows.push(("Keepalive", format!("{ka} сек")));
+                        rows.push(("Keepalive", t!("{} sec", ka)));
                     }
                     if d.listen_port > 0 {
-                        rows.push(("Порт", d.listen_port.to_string()));
+                        rows.push((t!("Port"), d.listen_port.to_string()));
                     }
                 } else if let Some(m) = &meta {
                     if !m.endpoint.is_empty() {
-                        rows.push(("Сервер", m.endpoint.clone()));
+                        rows.push((t!("Server"), m.endpoint.clone()));
                     }
                     if !m.allowed_ips.is_empty() {
-                        rows.push(("Подсети", m.allowed_ips.clone()));
+                        rows.push((t!("Subnets"), m.allowed_ips.clone()));
                     }
                 }
                 if profile.kind == BackendKind::WgQuick {
-                    rows.push(("Юнит", format!("wg-quick@{}.service", profile.name)));
+                    rows.push((t!("Unit"), format!("wg-quick@{}.service", profile.name)));
                 }
             }
             BackendKind::Vless => {
                 if let Some(info) = read_vless_info(&profile.name) {
                     if !info.server.is_empty() {
-                        rows.push(("Сервер", info.server));
+                        rows.push((t!("Server"), info.server));
                     }
                     if !info.transport.is_empty() {
-                        rows.push(("Транспорт", info.transport));
+                        rows.push((t!("Transport"), info.transport));
                     }
                     if !info.sni.is_empty() {
                         rows.push(("SNI", info.sni));
@@ -255,11 +255,11 @@ impl VpnService {
                     }
                 }
                 if profile.active {
-                    rows.push(("Интерфейс", "yamato-vless · 198.18.218.1".into()));
+                    rows.push((t!("Interface"), "yamato-vless · 198.18.218.1".into()));
                 }
             }
             BackendKind::NmVpn | BackendKind::WifiVpn { .. } => {
-                rows.push(("Статус", if profile.active { "Подключён" } else { "Отключён" }.into()));
+                rows.push((t!("Status"), if profile.active { tc!("vpn", "Connected") } else { tc!("vpn", "Disconnected") }.into()));
             }
         }
         rows
@@ -393,7 +393,7 @@ impl VpnService {
             svc.busy.borrow_mut().remove(&name);
             svc.changed.emit(&svc.state());
             if ok {
-                s.osd().show("鍵", &format!("{name} · {}", if up { "подключён" } else { "отключён" }), None);
+                s.osd().show("鍵", &if up { t!("{} · connected", name) } else { t!("{} · disconnected", name) }, None);
                 done(Ok(()));
             } else {
                 done(Err(tool_error(&out).to_owned()));
@@ -450,7 +450,7 @@ impl VpnService {
             svc.changed.emit(&svc.state());
             if ok {
                 svc.scope_cache.borrow_mut().remove(&name);
-                s.osd().show("鍵", &format!("Удалён · {name}"), None);
+                s.osd().show("鍵", &t!("Deleted · {}", name), None);
                 done(Ok(()));
             } else {
                 done(Err(tool_error(&out).to_owned()));
@@ -883,16 +883,16 @@ fn format_bytes(bytes: u64) -> String {
 
 fn format_handshake(epoch: u64) -> String {
     if epoch == 0 {
-        return "нет".into();
+        return t!("none").into();
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let age = now.saturating_sub(epoch);
     if age < 60 {
-        format!("{age} сек назад")
+        t!("{} sec ago", age)
     } else if age < 3600 {
-        format!("{} мин {} сек назад", age / 60, age % 60)
+        t!("{} min {} sec ago", age / 60, age % 60)
     } else {
-        format!("{} ч {} мин назад", age / 3600, (age % 3600) / 60)
+        t!("{} h {} min ago", age / 3600, (age % 3600) / 60)
     }
 }
 
@@ -1078,16 +1078,16 @@ fn build_tooltip(global_active: &[&Profile], local_active: &[&Profile]) -> Strin
     let mut parts = Vec::new();
     if global_active.is_empty() {
         if local_active.is_empty() {
-            return "VPN выключен · Выбрать профиль".into();
+            return t!("VPN is off · Choose a profile").into();
         }
-        parts.push("Глобальный VPN выключен".to_owned());
+        parts.push(t!("Global VPN is off").to_owned());
     } else {
         let names = global_active.iter().map(|p| format!("• {}", p.name)).collect::<Vec<_>>().join("\n");
-        parts.push(format!("Глобальный VPN · {}\n{names}", global_active.len()));
+        parts.push(t!("Global VPN · {}\n{}", global_active.len(), names));
     }
     if !local_active.is_empty() {
         let names = local_active.iter().map(|p| format!("• {}", p.name)).collect::<Vec<_>>().join("\n");
-        parts.push(format!("Локальные WG · {}\n{names}", local_active.len()));
+        parts.push(t!("Local WG tunnels · {}\n{}", local_active.len(), names));
     }
     parts.join("\n")
 }
@@ -1144,19 +1144,19 @@ struct ProfileForm {
 impl ProfileForm {
     fn new() -> Self {
         let title = gtk::Label::builder().xalign(0.0).css_classes(["section-title"]).build();
-        let btn_vless = gtk::Button::builder().label("VLESS (глобальный)").css_classes(["chip", "vpn-type-chip"]).build();
+        let btn_vless = gtk::Button::builder().label(t!("VLESS (global)")).css_classes(["chip", "vpn-type-chip"]).build();
         let btn_wg = gtk::Button::builder().label("WireGuard").css_classes(["chip", "vpn-type-chip"]).build();
         let type_bar = gtk::Box::builder().css_classes(["vpn-type-bar"]).visible(false).build();
         type_bar.append(&btn_vless);
         type_bar.append(&btn_wg);
 
-        let name = gtk::Entry::builder().placeholder_text("Название").css_classes(["net-dns-entry"]).build();
+        let name = gtk::Entry::builder().placeholder_text(t!("Name")).css_classes(["net-dns-entry"]).build();
         let link = gtk::PasswordEntry::builder()
             .show_peek_icon(true)
             .css_classes(["net-dns-entry"])
             .build();
 
-        let pick_file = gtk::Button::builder().label("Выбрать .conf").css_classes(["chip"]).halign(gtk::Align::Start).build();
+        let pick_file = gtk::Button::builder().label(t!("Choose .conf")).css_classes(["chip"]).halign(gtk::Align::Start).build();
         let wg_text = gtk::TextView::builder()
             .monospace(true)
             .wrap_mode(gtk::WrapMode::WordChar)
@@ -1169,7 +1169,7 @@ impl ProfileForm {
             .css_classes(["vpn-wg-scroll"])
             .build();
         let wg_autostart = gtk::CheckButton::builder()
-            .label("Автозапуск при старте системы")
+            .label(t!("Start automatically at system startup"))
             .css_classes(["vpn-autostart"])
             .build();
         let wg_box = gtk::Box::builder()
@@ -1181,9 +1181,9 @@ impl ProfileForm {
         wg_box.append(&wg_scroll);
         wg_box.append(&wg_autostart);
 
-        let save = gtk::Button::builder().label("Сохранить").css_classes(["chip"]).build();
-        let delete = gtk::Button::builder().label("Удалить").css_classes(["chip", "vpn-delete"]).build();
-        let cancel = gtk::Button::builder().label("Отмена").css_classes(["chip"]).build();
+        let save = gtk::Button::builder().label(t!("Save")).css_classes(["chip"]).build();
+        let delete = gtk::Button::builder().label(t!("Delete")).css_classes(["chip", "vpn-delete"]).build();
+        let cancel = gtk::Button::builder().label(t!("Cancel")).css_classes(["chip"]).build();
         for b in [&btn_vless, &btn_wg, &pick_file, &save, &delete, &cancel] {
             util::set_pointer(b);
         }
@@ -1247,14 +1247,14 @@ fn build_panel(shell: &Shell) -> Panel {
     let refresh = gtk::Button::builder()
         .child(&util::icon("refresh"))
         .css_classes(["icon-button"])
-        .tooltip_text("Обновить профили")
+        .tooltip_text(t!("Refresh profiles"))
         .focus_on_click(false)
         .build();
     util::set_pointer(&refresh);
     let add = gtk::Button::builder()
         .child(&util::icon("add"))
         .css_classes(["icon-button"])
-        .tooltip_text("Добавить профиль")
+        .tooltip_text(t!("Add a profile"))
         .focus_on_click(false)
         .visible(false)
         .build();
@@ -1267,16 +1267,16 @@ fn build_panel(shell: &Shell) -> Panel {
 
     let global_list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["vpn-list"]).build();
     let global_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["panel-section"]).build();
-    global_section.append(&gtk::Label::builder().label("Глобальный VPN").xalign(0.0).css_classes(["section-title"]).build());
+    global_section.append(&gtk::Label::builder().label(t!("Global VPN")).xalign(0.0).css_classes(["section-title"]).build());
     global_section.append(&global_list);
 
     let local_list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["vpn-list"]).build();
     let local_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["panel-section"]).build();
-    local_section.append(&gtk::Label::builder().label("Локальные WG").xalign(0.0).css_classes(["section-title"]).build());
+    local_section.append(&gtk::Label::builder().label(t!("Local WG tunnels")).xalign(0.0).css_classes(["section-title"]).build());
     local_section.append(&local_list);
 
     let empty_label = gtk::Label::builder()
-        .label("Профили WireGuard и VPN не найдены")
+        .label(t!("No WireGuard or VPN profiles found"))
         .xalign(0.0)
         .css_classes(["dim"])
         .visible(false)
@@ -1296,7 +1296,7 @@ fn build_panel(shell: &Shell) -> Panel {
 
     let note = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["vpn-note", "urgent"]).visible(false).build();
     let disconnect_global = gtk::Button::builder()
-        .label("Отключить глобальные")
+        .label(t!("Disconnect global VPNs"))
         .css_classes(["chip", "vpn-off-all"])
         .halign(gtk::Align::End)
         .visible(false)
@@ -1471,12 +1471,12 @@ impl PanelView {
         }
 
         let sub = match (global_active.as_slice(), local_active.len()) {
-            ([], 0) => "Отключён".into(),
-            ([], l) => format!("Глобальный выкл · Локальные WG · {l}"),
-            ([one], 0) => format!("Подключено · {}", one.name),
+            ([], 0) => tc!("vpn", "Disconnected").into(),
+            ([], l) => t!("Global off · Local WG tunnels · {}", l),
+            ([one], 0) => t!("Connected · {}", one.name),
             ([one], l) => format!("{} · WG: {l}", one.name),
-            (many, 0) => format!("Глобальных подключений · {}", many.len()),
-            (many, l) => format!("Глобальных · {} · WG: {l}", many.len()),
+            (many, 0) => t!("Global connections · {}", many.len()),
+            (many, l) => t!("Global · {} · WG: {}", many.len(), l),
         };
         self.subtitle.set_label(&sub);
         self.disconnect_global.set_visible(global_active.len() >= 2);
@@ -1508,11 +1508,11 @@ impl PanelView {
             .css_classes(["vpn-row-name"])
             .build();
         let status_text = if busy {
-            if profile.active { "Отключение…" } else { "Подключение…" }
+            if profile.active { t!("Disconnecting…") } else { t!("Connecting…") }
         } else if profile.active {
-            "Подключён"
+            tc!("vpn", "Connected")
         } else {
-            "Отключён"
+            tc!("vpn", "Disconnected")
         };
         let detail = gtk::Label::builder()
             .label(format!("{} · {status_text}", profile.kind_label()))
@@ -1530,7 +1530,7 @@ impl PanelView {
         let info_btn = gtk::Button::builder()
             .child(&util::icon("info"))
             .css_classes(if expanded { vec!["icon-button", "active"] } else { vec!["icon-button"] })
-            .tooltip_text("Информация и управление")
+            .tooltip_text(t!("Details and controls"))
             .valign(gtk::Align::Center)
             .focus_on_click(false)
             .build();
@@ -1591,7 +1591,7 @@ impl PanelView {
             let edit = gtk::Button::builder()
                 .child(&util::icon("edit"))
                 .css_classes(["icon-button"])
-                .tooltip_text("Изменить или удалить")
+                .tooltip_text(t!("Edit or delete"))
                 .valign(gtk::Align::Center)
                 .focus_on_click(false)
                 .build();
@@ -1635,7 +1635,7 @@ impl PanelView {
                 .hexpand(true)
                 .max_width_chars(30)
                 .ellipsize(pango::EllipsizeMode::Middle)
-                .tooltip_text("Нажми, чтобы скопировать")
+                .tooltip_text(t!("Click to copy"))
                 .css_classes(["mono", "vpn-info-val"])
                 .build();
             util::set_pointer(&val);
@@ -1643,7 +1643,7 @@ impl PanelView {
             let (s_copy, text_copy, field_name) = (self.shell.clone(), v.replace('\n', ", "), k);
             click.connect_released(move |_, _, _, _| {
                 util::spawn_argv(&["wl-copy", "--", &text_copy]);
-                s_copy.osd().show("写", &format!("Скопировано · {field_name}"), None);
+                s_copy.osd().show("写", &t!("Copied · {}", field_name), None);
             });
             val.add_controller(click);
             grid.attach(&key, 0, idx as i32, 1, 1);
@@ -1661,7 +1661,7 @@ impl PanelView {
             let actions = gtk::Box::builder().css_classes(["vpn-info-actions"]).halign(gtk::Align::End).build();
             let confirming = self.confirm_delete.borrow().as_deref() == Some(profile.name.as_str());
             if confirming {
-                let cancel = gtk::Button::builder().label("Отмена").css_classes(["chip"]).sensitive(!busy).build();
+                let cancel = gtk::Button::builder().label(t!("Cancel")).css_classes(["chip"]).sensitive(!busy).build();
                 util::set_pointer(&cancel);
                 let weak = Rc::downgrade(self);
                 cancel.connect_clicked(move |_| {
@@ -1671,7 +1671,7 @@ impl PanelView {
                     }
                 });
                 let confirm = gtk::Button::builder()
-                    .label("Точно удалить?")
+                    .label(t!("Really delete?"))
                     .css_classes(["chip", "vpn-delete", "vpn-delete-confirm"])
                     .sensitive(!busy)
                     .build();
@@ -1700,7 +1700,7 @@ impl PanelView {
                 actions.append(&cancel);
                 actions.append(&confirm);
             } else {
-                let del = gtk::Button::builder().label("Удалить").css_classes(["chip", "vpn-delete"]).sensitive(!busy).build();
+                let del = gtk::Button::builder().label(t!("Delete")).css_classes(["chip", "vpn-delete"]).sensitive(!busy).build();
                 util::set_pointer(&del);
                 let (weak, pname) = (Rc::downgrade(self), profile.name.clone());
                 del.connect_clicked(move |_| {
@@ -1756,35 +1756,35 @@ impl PanelView {
 
         match &mode {
             FormMode::Vless => {
-                f.title.set_label("Новый VLESS профиль");
-                f.name.set_placeholder_text(Some("Название (например, Germany)"));
-                f.link.set_placeholder_text(Some("vless://… или Xray JSON"));
+                f.title.set_label(t!("New VLESS profile"));
+                f.name.set_placeholder_text(Some(t!("Name (for example, Germany)")));
+                f.link.set_placeholder_text(Some(t!("vless://… or Xray JSON")));
                 f.link.set_visible(true);
                 f.wg_box.set_visible(false);
                 f.delete.set_visible(false);
-                f.hint.set_label("Сохраняется в ~/.config/yamato/vless (права 600, проверка xray)");
+                f.hint.set_label(t!("Saved to ~/.config/yamato/vless (mode 600, checked with xray)"));
             }
             FormMode::WireGuard => {
-                f.title.set_label("Новый WireGuard профиль");
-                f.name.set_placeholder_text(Some("Имя интерфейса (до 15 симв.)"));
+                f.title.set_label(t!("New WireGuard profile"));
+                f.name.set_placeholder_text(Some(t!("Interface name (up to 15 characters)")));
                 f.link.set_visible(false);
                 f.wg_box.set_visible(true);
                 f.delete.set_visible(false);
-                f.hint.set_label("Вставь конфиг или выбери .conf · система запросит пароль");
+                f.hint.set_label(t!("Paste a config or choose a .conf · the system will ask for your password"));
             }
             FormMode::WifiVpn { editing_id } => {
                 f.link.set_visible(true);
                 f.wg_box.set_visible(false);
-                f.hint.set_label("При сохранении система запросит пароль");
+                f.hint.set_label(t!("The system will ask for your password on save"));
                 match (editing_id, edit_name) {
                     (Some(_), Some(n)) => {
-                        f.title.set_label(&format!("Изменить · {n}"));
+                        f.title.set_label(&t!("Edit · {}", n));
                         f.name.set_text(n);
-                        f.link.set_placeholder_text(Some("Новая ссылка vless:// или пустое поле"));
+                        f.link.set_placeholder_text(Some(t!("New vless:// link, or leave empty")));
                         f.delete.set_visible(true);
                     }
                     _ => {
-                        f.title.set_label("Новый профиль");
+                        f.title.set_label(t!("New profile"));
                         f.link.set_placeholder_text(Some("vless://…"));
                         f.delete.set_visible(false);
                     }
@@ -1813,7 +1813,7 @@ impl PanelView {
         filters.append(&filter);
 
         let dialog = gtk::FileDialog::builder()
-            .title("Выбрать конфиг WireGuard")
+            .title(t!("Choose a WireGuard config"))
             .filters(&filters)
             .default_filter(&filter)
             .build();
@@ -1839,7 +1839,7 @@ impl PanelView {
                             view.form.name.set_text(&cleaned);
                         }
                     }
-                    Err(e) => view.show_note(&format!("Не удалось прочитать файл: {e}")),
+                    Err(e) => view.show_note(&t!("Could not read the file: {}", e)),
                 }
             }
             if !view.open.get() {
@@ -1861,21 +1861,21 @@ impl PanelView {
         let Some(mode) = self.form_mode.borrow().clone() else { return };
         let name = self.form.name.text().trim().to_owned();
         if name.is_empty() {
-            return self.show_note("Укажи название");
+            return self.show_note(t!("Enter a name"));
         }
         match mode {
             FormMode::Vless => {
                 if !(1..=56).contains(&name.len())
                     || !name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
                 {
-                    return self.show_note("Имя: только латиница, цифры, _ и -");
+                    return self.show_note(t!("Name: Latin letters, digits, _ and - only"));
                 }
                 let link = self.form.link.text().trim().to_owned();
                 if link.is_empty() {
-                    return self.show_note("Вставь ссылку vless:// или JSON Xray");
+                    return self.show_note(t!("Paste a vless:// link or Xray JSON"));
                 }
                 if !link.starts_with("vless://") && !link.starts_with('{') {
-                    return self.show_note("Поддерживаются ссылки vless:// или JSON Xray");
+                    return self.show_note(t!("Only vless:// links or Xray JSON are supported"));
                 }
                 let path = glib::user_runtime_dir().join(format!("yamato-vless-add-{}", std::process::id()));
                 if let Err(e) = util::write_atomic(&path, link.as_bytes()) {
@@ -1886,12 +1886,12 @@ impl PanelView {
             }
             FormMode::WireGuard => {
                 if !is_safe_wg_name(&name) {
-                    return self.show_note("Имя WG: 1–15 символов (латиница, цифры, . _ -)");
+                    return self.show_note(t!("WG name: 1–15 characters (Latin letters, digits, . _ -)"));
                 }
                 let buf = self.form.wg_text.buffer();
                 let conf = buf.text(&buf.start_iter(), &buf.end_iter(), false).trim().to_owned();
                 if conf.is_empty() {
-                    return self.show_note("Вставь конфиг WireGuard или выбери .conf");
+                    return self.show_note(t!("Paste a WireGuard config or choose a .conf"));
                 }
                 let path = glib::user_runtime_dir().join(format!("yamato-wg-add-{}.conf", std::process::id()));
                 if let Err(e) = util::write_atomic(&path, format!("{conf}\n").as_bytes()) {
@@ -1907,10 +1907,10 @@ impl PanelView {
             FormMode::WifiVpn { editing_id } => {
                 let link = self.form.link.text().trim().to_owned();
                 if editing_id.is_none() && link.is_empty() {
-                    return self.show_note("Для нового профиля нужна ссылка vless://");
+                    return self.show_note(t!("A new profile needs a vless:// link"));
                 }
                 if !link.is_empty() && !link.starts_with("vless://") {
-                    return self.show_note("Поддерживаются ссылки vless://");
+                    return self.show_note(t!("Only vless:// links are supported"));
                 }
                 let file = if link.is_empty() {
                     None
@@ -1942,7 +1942,7 @@ impl PanelView {
         if self.working.replace(true) {
             return;
         }
-        self.note.set_label("Сохраняю изменения…");
+        self.note.set_label(t!("Saving changes…"));
         self.note.set_visible(true);
         for b in [&self.form.save, &self.form.delete, &self.form.cancel, &self.form.pick_file] {
             b.set_sensitive(false);
@@ -2007,7 +2007,7 @@ mod tests {
     fn parses_nm_wireguard_and_vpn_profiles() {
         let out = "\
 Wired connection 1:802-3-ethernet:activated
-branch-wg:wireguard:activated
+office-wg:wireguard:activated
 home_lan:wireguard:
 home_lan:wireguard:
 corp\\:east:vpn:activated
@@ -2015,7 +2015,7 @@ corp\\:east:vpn:activated
         let list = parse_nm_profiles(out);
         assert_eq!(list.len(), 3);
         assert_eq!((list[0].name.as_str(), list[0].active, list[0].scope), ("corp:east", true, Scope::Global));
-        assert_eq!((list[1].name.as_str(), list[1].active, list[1].scope), ("branch-wg", true, Scope::Local));
+        assert_eq!((list[1].name.as_str(), list[1].active, list[1].scope), ("office-wg", true, Scope::Local));
         assert_eq!((list[2].name.as_str(), list[2].active, list[2].scope), ("home_lan", false, Scope::Local));
     }
 
@@ -2084,7 +2084,7 @@ exit_wg\tpeer2\t(none)\t1.2.3.4:51820\t0.0.0.0/0,::/0\t1700000005\t4096\t8192\to
         assert!(state.active_global_profiles().is_empty());
         assert_eq!(state.active_local_profiles().len(), 2);
         let tip = build_tooltip(&state.active_global_profiles(), &state.active_local_profiles());
-        assert!(tip.contains("Глобальный VPN выключен"));
+        assert!(tip.contains("Global VPN is off"));
         assert!(tip.contains("home_lan"));
     }
 

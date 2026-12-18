@@ -91,7 +91,7 @@ pub fn init(shell: &Shell) {
     shell.register_command("day", "[next|status]  services and local agent activity", |s, args| match args {
         [] => s.toggle_panel("day").map(|_| String::new()),
         [verb] if verb == "next" => {
-            let agenda = s.get::<Agenda>().ok_or("Нет календаря")?;
+            let agenda = s.get::<Agenda>().ok_or(t!("No calendar"))?;
             Ok(countdown(&agenda, Local::now()))
         }
         [verb] if verb == "status" => Ok(format!("services: {}", services().len())),
@@ -106,15 +106,19 @@ fn countdown(agenda: &Agenda, now: DateTime<Local>) -> String {
     if minutes > 180 {
         return String::new();
     }
-    let kind = if next.glyph == "予" { "Событие" } else { "Задача" };
-    if minutes == 0 { format!("{kind} сейчас") } else { format!("{kind} через {minutes} мин") }
+    match (next.glyph == "予", minutes) {
+        (true, 0) => t!("Event now").to_owned(),
+        (false, 0) => t!("Task now").to_owned(),
+        (true, _) => t!("Event in {} min", minutes),
+        (false, _) => t!("Task in {} min", minutes),
+    }
 }
 
 pub fn button(shell: &Shell) -> gtk::Button {
     let button = gtk::Button::builder()
         .child(&util::icon("space_dashboard"))
         .css_classes(["mi-action", "day-shortcut"])
-        .tooltip_text("Мой день · Ctrl+Super+D")
+        .tooltip_text(t!("My day · Ctrl+Super+D"))
         .build();
     shell.anchor_panel("day", &button);
     let s = shell.clone();
@@ -140,16 +144,17 @@ fn column(class: &str) -> gtk::Box {
 }
 
 fn compact(v: u64) -> String {
+    let local = |number: String| number.replace('.', tc!("decimal separator", "."));
     match v {
         0..=999 => v.to_string(),
-        1000..=999_949 => format!("{:.1} тыс.", v as f64 / 1000.).replacen('.', ",", 1),
-        _ => format!("{:.2} млн", v as f64 / 1e6).replace('.', ","),
+        1000..=999_949 => tc!("number, thousands", "{}K", local(format!("{:.1}", v as f64 / 1000.))),
+        _ => tc!("number, millions", "{}M", local(format!("{:.2}", v as f64 / 1e6))),
     }
 }
 
 fn service_list(shell: &Shell, list: Vec<Service>) -> gtk::Box {
     let root = column("day-services");
-    root.append(&text("Сервисы", "day-title"));
+    root.append(&text(t!("Services"), "day-title"));
     for service in list {
         let row = gtk::Box::builder().spacing(13).build();
         let symbol = util::icon(&service.icon);
@@ -233,16 +238,16 @@ fn update_chart(root: &gtk::Box, data: Rc<Week>, filter: Option<usize>, day: usi
     let peak = series.iter().copied().max().unwrap_or(0);
     let selected = filter.map(|i| &data.agents[i]);
     let sessions = selected.is_some_and(|a| a.unit == Unit::Sessions);
-    let title = selected.map_or("Все агенты", |a| &a.name);
+    let title = selected.map_or(t!("All agents"), |a| &a.name);
     let units =
-        if sessions { "диалоги за 7 дней" } else { "выходные токены за 7 дней" };
+        if sessions { t!("sessions over 7 days") } else { t!("output tokens over 7 days") };
     let summary = gtk::Box::builder().spacing(8).build();
     let label = text(title, "day-title");
     label.set_hexpand(true);
     if selected.is_some() {
         let reset = gtk::Button::builder()
             .css_classes(["icon-button"])
-            .tooltip_text("Показать всех агентов")
+            .tooltip_text(t!("Show all agents"))
             .child(&util::icon("arrow_back"))
             .build();
         let (chart, week) = (root.downgrade(), data.clone());
@@ -267,7 +272,9 @@ fn update_chart(root: &gtk::Box, data: Rc<Week>, filter: Option<usize>, day: usi
         let row = column("day-bar");
         row.append(&bar(&data, i, filter, peak));
         row.append(&gtk::Label::builder().label(format!("{} {}", dates::weekday_short(*d), d.day())).build());
-        let tip = format!("{} · {} {}", dates::long_date(*d), series[i], if sessions { "диал." } else { "ток." });
+        let amount =
+            if sessions { tn!(series[i], "{} session", "{} sessions") } else { tn!(series[i], "{} token", "{} tokens") };
+        let tip = format!("{} · {amount}", dates::long_date(*d));
         let button = gtk::Button::builder().child(&row).tooltip_text(&tip).css_classes(["day-pick"]).build();
         util::set_pointer(&button);
         super::power::set_class(&button, "selected", day == i);
@@ -281,12 +288,12 @@ fn update_chart(root: &gtk::Box, data: Rc<Week>, filter: Option<usize>, day: usi
     }
     root.append(&bars);
     let header = gtk::Box::builder().css_classes(["day-table-head"]).build();
-    let agent = text("Агент", "day-note");
+    let agent = text(t!("Agent"), "day-note");
     agent.set_hexpand(true);
     header.append(&agent);
-    let date = if day == 6 { "Сегодня".to_owned() } else { dates::short_date(data.days[day]) };
+    let date = if day == 6 { t!("Today").to_owned() } else { dates::short_date(data.days[day]) };
     header.append(&cell(&date, "day-note"));
-    header.append(&cell("7 дней", "day-note"));
+    header.append(&cell(t!("7 days"), "day-note"));
     root.append(&header);
     for (i, a) in data.agents.iter().enumerate() {
         let row = gtk::Box::builder().spacing(9).build();
@@ -303,7 +310,7 @@ fn update_chart(root: &gtk::Box, data: Rc<Week>, filter: Option<usize>, day: usi
         row.append(&name);
         let show = |v| match a.unit {
             Unit::Tokens => compact(v),
-            Unit::Sessions => format!("{v} диал."),
+            Unit::Sessions => tn!(v, "{} session", "{} sessions"),
             Unit::Unavailable => "—".to_owned(),
         };
         let week_total: u64 = a.values.iter().sum();
@@ -315,9 +322,14 @@ fn update_chart(root: &gtk::Box, data: Rc<Week>, filter: Option<usize>, day: usi
             button.set_tooltip_text(Some(&a.note));
             button.set_sensitive(false);
         } else {
-            let action = if reset { "Показать всех" } else { "Показать на графике" };
-            button
-                .set_tooltip_text(Some(&format!("{}\n{} · {} за 7 дней\n{action}", a.note, a.values[day], week_total)));
+            let action = if reset { t!("Show all") } else { t!("Show on the chart") };
+            button.set_tooltip_text(Some(&t!(
+                "{}\n{} · {} over 7 days\n{}",
+                a.note,
+                a.values[day],
+                week_total,
+                action
+            )));
             util::set_pointer(&button);
             super::power::set_class(&button, "selected", reset);
             let (chart, week) = (root.downgrade(), data.clone());
@@ -335,7 +347,7 @@ fn build(shell: &Shell) -> Panel {
     let root = column("day-view");
     let header = gtk::Box::builder().spacing(10).css_classes(["day-head"]).build();
     header.append(&util::icon("space_dashboard"));
-    let title = text("Мой день", "day-title");
+    let title = text(t!("My day"), "day-title");
     title.set_hexpand(true);
     header.append(&title);
     let date = text("", "day-note");
@@ -343,12 +355,12 @@ fn build(shell: &Shell) -> Panel {
     let refresh = gtk::Button::builder()
         .child(&util::icon("refresh"))
         .css_classes(["icon-button"])
-        .tooltip_text("Обновить квоты и статистику")
+        .tooltip_text(t!("Refresh quotas and statistics"))
         .build();
     let close = gtk::Button::builder()
         .child(&util::icon("close"))
         .css_classes(["icon-button"])
-        .tooltip_text("Закрыть · Esc")
+        .tooltip_text(t!("Close · Esc"))
         .build();
     util::set_pointer(&refresh);
     util::set_pointer(&close);
@@ -358,8 +370,8 @@ fn build(shell: &Shell) -> Panel {
     let columns = gtk::Box::builder().spacing(16).build();
     let side = column("day-side");
     let limits = column("day-limits");
-    limits.append(&text("Остаток квот", "day-title"));
-    limits.append(&text("Проверяю лимиты…", "day-note"));
+    limits.append(&text(t!("Remaining quota"), "day-title"));
+    limits.append(&text(t!("Checking limits…"), "day-note"));
     side.append(&limits);
     let links = services();
     if !links.is_empty() {
@@ -368,7 +380,7 @@ fn build(shell: &Shell) -> Panel {
     columns.append(&side);
     let chart = column("day-chart");
     chart.set_hexpand(true);
-    let loading = text("Собираю статистику…", "day-note");
+    let loading = text(t!("Gathering statistics…"), "day-note");
     loading.set_valign(gtk::Align::Center);
     loading.set_vexpand(true);
     loading.set_xalign(0.5);
@@ -406,7 +418,7 @@ fn build(shell: &Shell) -> Panel {
                     while let Some(child) = chart.first_child() {
                         chart.remove(&child);
                     }
-                    chart.append(&text("Не удалось прочитать статистику. Нажми ↻ для повтора.", "day-note"));
+                    chart.append(&text(t!("Could not read the statistics. Press ↻ to retry."), "day-note"));
                 }
                 let _ = pending.await;
                 button.set_sensitive(true);
@@ -439,8 +451,14 @@ mod tests {
 
     #[test]
     fn compact_russian_units() {
-        assert_eq!(compact(12600), "12,6 тыс.");
-        assert_eq!(compact(1_235_800), "1,24 млн");
+        crate::i18n::with_lang("ru", || {
+            assert_eq!(compact(12600), "12,6 тыс.");
+            assert_eq!(compact(1_235_800), "1,24 млн");
+            assert_eq!(compact(999_949), "999,9 тыс.");
+        });
+        assert_eq!(compact(999), "999");
+        assert_eq!(compact(12600), "12.6K");
+        assert_eq!(compact(1_235_800), "1.24M");
     }
 
     #[test]

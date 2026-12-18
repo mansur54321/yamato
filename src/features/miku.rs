@@ -13,7 +13,7 @@ use chrono::{Datelike, Local, Timelike};
 use gtk::{gdk, gio, glib, pango, prelude::*};
 use gtk4_layer_shell::{Edge, LayerShell};
 
-use super::agenda::{Ticker, dates::{MONTH, WEEK}};
+use super::agenda::{Ticker, dates};
 use super::media::{
     fmt_time,
     mpris::{Media, Status},
@@ -59,7 +59,7 @@ pub(crate) fn groups(shell: &Shell, monitor: &gdk::Monitor) -> gtk::CenterBox {
     let center = group("mi-center");
     let right = group("mi-right");
     let logo = gtk::Box::builder().css_classes(["mi-mark"]).build();
-    let apps = action(shell, "overview", "Приложения  ·  Super+D\nПравая кнопка — темы", &logo);
+    let apps = action(shell, "overview", t!("Applications  ·  Super+D\nRight click — styles"), &logo);
     apps.add_css_class("mi-apps");
     let s = shell.clone();
     secondary(&apps, move || open(&s, "styles"));
@@ -133,9 +133,9 @@ pub(crate) fn groups(shell: &Shell, monitor: &gdk::Monitor) -> gtk::CenterBox {
         if let Some(ticker) = shell.get::<Ticker>() {
             ticker.connect(tick);
         }
-        right.append(&action(shell, "agenda", "Календарь и события", &time));
+        right.append(&action(shell, "agenda", t!("Calendar and events"), &time));
     }
-    let control = action(shell, "instruments", "Управление  ·  правая кнопка — сеанс", &util::icon("tune"));
+    let control = action(shell, "instruments", t!("Controls  ·  right click — session"), &util::icon("tune"));
     // Resolve the panel's fonts and preferred width once while the pointer
     // approaches the button. The panel stays unmapped until it is pressed.
     let prepare = gtk::EventControllerMotion::new();
@@ -236,7 +236,7 @@ fn now_playing(shell: &Shell, width: i32) -> gtk::Box {
     signal.add_named(&glyph, Some("idle"));
     let animated = super::media::equalizer(&signal);
     let title = gtk::Label::builder()
-        .label("Музыка")
+        .label(t!("Music"))
         .ellipsize(pango::EllipsizeMode::End)
         .single_line_mode(true)
         .max_width_chars(super::media::title_width().min(match width {
@@ -247,7 +247,7 @@ fn now_playing(shell: &Shell, width: i32) -> gtk::Box {
         .build();
     info.append(&signal);
     info.append(&title);
-    let song = action(shell, "media", "Плеер  ·  Super+M", &info);
+    let song = action(shell, "media", t!("Player  ·  Super+M"), &info);
     row.append(&song);
     let Some(media) = shell.get::<Media>() else { return row };
     let m = media.clone();
@@ -272,7 +272,7 @@ fn now_playing(shell: &Shell, width: i32) -> gtk::Box {
             glyph.set_label(if playing && !animated { "graphic_eq" } else { "headphones" });
             play.set_label(if playing { "pause" } else { "play_arrow" });
             button.set_sensitive(if playing { p.can_pause } else { p.can_play });
-            button.set_tooltip_text(Some(if playing { "Пауза" } else { "Воспроизвести" }));
+            button.set_tooltip_text(Some(if playing { t!("Pause") } else { t!("Play") }));
             title.set_label(&p.title);
             song.set_tooltip_text(Some(&format!(
                 "{}\n{}",
@@ -282,8 +282,8 @@ fn now_playing(shell: &Shell, width: i32) -> gtk::Box {
         } else {
             signal.set_visible_child_name("idle");
             glyph.set_label("headphones");
-            title.set_label("Музыка");
-            song.set_tooltip_text(Some("Плеер  ·  Super+M"));
+            title.set_label(t!("Music"));
+            song.set_tooltip_text(Some(t!("Player  ·  Super+M")));
         }
         glib::ControlFlow::Continue
     };
@@ -312,7 +312,7 @@ pub fn desktop(shell: &Shell, layout: style::Layout) -> gtk::Box {
     }
     util::set_pointer(&date);
     date.add_css_class("glass-target");
-    date.set_tooltip_text(Some("Календарь"));
+    date.set_tooltip_text(Some(t!("Calendar")));
     let s = shell.clone();
     util::on_press(&date, move || open(&s, "agenda"));
     header.append(&date);
@@ -328,17 +328,13 @@ pub fn desktop(shell: &Shell, layout: style::Layout) -> gtk::Box {
     let weak = root.downgrade();
     let tick = move |now: &chrono::DateTime<Local>| {
         let Some(_root) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let day = now.date_naive();
         if layout == style::Layout::Split {
             index.set_label(&format!("{:02}", now.day()));
-            date.set_label(&format!("{} · {}", MONTH[now.month0() as usize], WEEK[now.weekday().num_days_from_monday() as usize]));
+            date.set_label(&format!("{} · {}", dates::month_in_date(day), dates::weekday(day)));
         } else {
             index.set_label(util::kanji_weekday(now.weekday()));
-            date.set_label(&format!(
-                "{}, {} {}",
-                WEEK[now.weekday().num_days_from_monday() as usize],
-                now.day(),
-                MONTH[now.month0() as usize]
-            ));
+            date.set_label(&format!("{}, {}", dates::weekday(day), dates::long_date(day)));
         }
         clock.set_time(now.hour(), now.minute());
         glib::ControlFlow::Continue

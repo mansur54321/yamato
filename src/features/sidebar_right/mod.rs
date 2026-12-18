@@ -87,7 +87,7 @@ pub fn button(shell: &Shell, _monitor: &gtk::gdk::Monitor) -> gtk::Widget {
     let button = gtk::Button::builder()
         .child(&util::icon("tune"))
         .css_classes(["module", "sidebar-toggle"])
-        .tooltip_text("Управление")
+        .tooltip_text(t!("Controls"))
         .build();
     shell.anchor_panel("instruments", &button);
     let shell = shell.clone();
@@ -111,7 +111,7 @@ fn build(shell: &Shell, timers: &Rc<timer::Timers>) -> Panel {
     let record = gtk::Button::builder().css_classes(["sbr-header-button"]).build();
     let line = gtk::Box::builder().halign(gtk::Align::Center).spacing(8).build();
     line.append(&util::icon("videocam"));
-    line.append(&gtk::Label::new(Some("Запись экрана")));
+    line.append(&gtk::Label::new(Some(t!("Screen recording"))));
     record.set_child(Some(&line));
     util::set_pointer(&record);
     let s = shell.clone();
@@ -145,7 +145,7 @@ pub(super) fn history(shell: &Shell) -> Panel {
     let notes = notifs::Notifs::new(shell);
     let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical)
         .css_classes(["sbr"]).width_request(WIDTH).vexpand(true).build();
-    column.append(&gtk::Label::builder().label("Уведомления").xalign(0.).css_classes(["panel-title"]).build());
+    column.append(&gtk::Label::builder().label(t!("Notifications")).xalign(0.).css_classes(["panel-title"]).build());
     column.append(notes.root());
     let panel = Panel::new(shell, "notifications", Placement::Right, Reveal::Right, &column);
     panel.window().set_resizable(true);
@@ -184,7 +184,7 @@ fn header(shell: &Shell, quick: &Rc<toggles::QuickPanel>) -> (gtk::Box, gtk::Lab
         b
     };
 
-    let edit = button("edit", "Изменить переключатели\nЩелчок — показать или скрыть\nПравая кнопка — размер\nКолесо — порядок");
+    let edit = button("edit", t!("Edit toggles\nClick — show or hide\nRight click — size\nScroll — order"));
     let q = quick.clone();
     edit.connect_clicked(move |b| {
         let on = !q.editing();
@@ -200,20 +200,20 @@ fn header(shell: &Shell, quick: &Rc<toggles::QuickPanel>) -> (gtk::Box, gtk::Lab
 
     let s = shell.clone();
     let reload_tip = match shell.niri().backend() {
-        crate::niri::Backend::Hyprland => "Обновить Hyprland и Yamato",
-        crate::niri::Backend::Niri => "Обновить Yamato",
-        crate::niri::Backend::None => "Обновить",
+        crate::niri::Backend::Hyprland => t!("Reload Hyprland and Yamato"),
+        crate::niri::Backend::Niri => t!("Reload Yamato"),
+        crate::niri::Backend::None => t!("Reload"),
     };
     button("restart_alt", reload_tip).connect_clicked(move |_| reload(&s));
     let s = shell.clone();
-    button("settings", "Настройки").connect_clicked(move |_| {
+    button("settings", t!("Settings")).connect_clicked(move |_| {
         let _ = s.close_panel(NAME);
         if let Err(e) = s.open_panel("settings") {
             log::warn!("sidebar_right: {e}");
         }
     });
     let s = shell.clone();
-    button("power_settings_new", "Сеанс").connect_clicked(move |_| {
+    button("power_settings_new", t!("Session")).connect_clicked(move |_| {
         if let Err(e) = s.open_panel("session") {
             log::warn!("sidebar_right: {e}");
         }
@@ -248,7 +248,7 @@ fn set_uptime(label: &gtk::Label) {
         .ok()
         .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
         .unwrap_or(0.0) as u64;
-    label.set_label(&format!("В работе {}", uptime(secs)));
+    label.set_label(&t!("Up {}", uptime(secs)));
 }
 
 /// Skip zero units but keep minutes when nothing else is present.
@@ -256,13 +256,13 @@ fn uptime(secs: u64) -> String {
     let (d, h, m) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
     let mut parts = Vec::new();
     if d > 0 {
-        parts.push(format!("{d} д"));
+        parts.push(t!("{} d", d));
     }
     if h > 0 {
-        parts.push(format!("{h} ч"));
+        parts.push(t!("{} h", h));
     }
     if m > 0 || parts.is_empty() {
-        parts.push(format!("{m} мин"));
+        parts.push(t!("{} min", m));
     }
     parts.join(", ")
 }
@@ -315,8 +315,8 @@ mod tests {
 
     #[test]
     fn uptime_reads_like_ii() {
-        assert_eq!(uptime(30), "0 мин");
-        assert_eq!(uptime(10 * 3600 + 50 * 60), "10 ч, 50 мин");
-        assert_eq!(uptime(2 * 86_400 + 3600), "2 д, 1 ч");
+        assert_eq!(uptime(30), "0 min");
+        assert_eq!(uptime(10 * 3600 + 50 * 60), "10 h, 50 min");
+        assert_eq!(uptime(2 * 86_400 + 3600), "2 d, 1 h");
     }
 }

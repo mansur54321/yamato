@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Runs after every style switch with the new style's name. install.sh copies
+# this file to ~/.config/yamato/on-style once; after that it is yours to edit:
+# it is the place for what yamato does not drive itself.
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}/yamato
+
+# Hyprland takes the style's look (current/hyprland.lua) on a reload.
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
+    hyprctl reload >/dev/null || true
+fi
+
+# A style may dress the other apps too: 紙 Kami and 夜 Yoru set the GTK theme,
+# the Qt colour scheme and the icon theme, and put your own back when another
+# style comes. This changes settings outside yamato, so it is off until you
+# uncomment it.
+# if [[ -x $cfg/styles/$1/apps.sh ]]; then
+#     "$cfg/styles/$1/apps.sh" on
+# else
+#     "$cfg/styles/kami/apps.sh" off
+# fi

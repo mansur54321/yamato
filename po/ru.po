@@ -73,3 +73,2331 @@ msgstr "Продолжить"
 
 msgid "Lap"
 msgstr "Круг"
+
+# features/network/mod.rs
+msgid "No connection"
+msgstr "Нет связи"
+
+msgid "Connecting…"
+msgstr "Подключение…"
+
+msgid "Sign-in required"
+msgstr "Требуется вход"
+
+msgid "No internet"
+msgstr "Нет интернета"
+
+msgid "Online"
+msgstr "В сети"
+
+msgid "Network"
+msgstr "Сеть"
+
+msgid "No connection to NetworkManager"
+msgstr "Нет связи с NetworkManager"
+
+msgid "Mobile network"
+msgstr "Мобильная сеть"
+
+msgid "offline"
+msgstr "Нет связи"
+
+msgid "online"
+msgstr "В сети"
+
+# features/network/panel.rs
+msgid "Interface"
+msgstr "Интерфейс"
+
+msgid "Gateway"
+msgstr "Шлюз"
+
+msgid "Signal"
+msgstr "Сигнал"
+
+msgid "Speed"
+msgstr "Скорость"
+
+msgid "Click to copy"
+msgstr "Нажми, чтобы скопировать"
+
+msgid "Copied · {}"
+msgstr "Скопировано · {}"
+
+msgid "Connection"
+msgstr "Подключение"
+
+msgid "Data transfer"
+msgstr "Передача данных"
+
+msgid "Other connections"
+msgstr "Другие подключения"
+
+msgid "Network settings"
+msgstr "Настройки сети"
+
+msgid "Auto"
+msgstr "Авто"
+
+msgid "Router"
+msgstr "Роутер"
+
+msgid "IP addresses separated by spaces"
+msgstr "IP-адреса через пробел"
+
+msgid "DNS servers"
+msgstr "Серверы DNS"
+
+msgid "No DNS servers set"
+msgstr "Серверы DNS не указаны"
+
+msgid "resolv.conf is managed by {}"
+msgstr "Файлом resolv.conf управляет {}"
+
+msgid "Applying…"
+msgstr "Применяю…"
+
+msgid "outside NetworkManager"
+msgstr "вне NetworkManager"
+
+msgid "Disconnect"
+msgstr "Отключить"
+
+msgid "Connect"
+msgstr "Подключить"
+
+# features/network/wifi.rs
+msgid "Refresh"
+msgstr "Обновить"
+
+msgid "Network scan · {}"
+msgstr "Поиск сетей · {}"
+
+msgid "No networks nearby"
+msgstr "Поблизости нет сетей"
+
+msgid "Password"
+msgstr "Пароль"
+
+msgid "Disconnecting…"
+msgstr "Отключение…"
+
+msgid "Connected · {} · {}%"
+msgstr "Подключено · {} · {}%"
+
+# features/network/vpn.rs
+msgid "Global VPN"
+msgstr "Глобальный VPN"
+
+msgid "Local WG"
+msgstr "Локальный WG"
+
+msgid "Local WG tunnels"
+msgstr "Локальные WG"
+
+msgid "VLESS · manual"
+msgstr "VLESS · вручную"
+
+msgid "Type"
+msgstr "Тип"
+
+msgid "Scope"
+msgstr "Зона"
+
+msgid "Address"
+msgstr "Адрес"
+
+msgid "Server"
+msgstr "Сервер"
+
+msgid "Subnets"
+msgstr "Подсети"
+
+msgid "Traffic"
+msgstr "Трафик"
+
+msgid "{} sec"
+msgstr "{} сек"
+
+msgid "Port"
+msgstr "Порт"
+
+msgid "Unit"
+msgstr "Юнит"
+
+msgid "Transport"
+msgstr "Транспорт"
+
+msgid "Status"
+msgstr "Статус"
+
+msgctxt "vpn"
+msgid "Connected"
+msgstr "Подключён"
+
+msgctxt "vpn"
+msgid "Disconnected"
+msgstr "Отключён"
+
+msgid "{} · connected"
+msgstr "{} · подключён"
+
+msgid "{} · disconnected"
+msgstr "{} · отключён"
+
+msgid "Deleted · {}"
+msgstr "Удалён · {}"
+
+msgid "none"
+msgstr "нет"
+
+msgid "{} sec ago"
+msgstr "{} сек назад"
+
+msgid "{} min {} sec ago"
+msgstr "{} мин {} сек назад"
+
+msgid "{} h {} min ago"
+msgstr "{} ч {} мин назад"
+
+msgid "VPN is off · Choose a profile"
+msgstr "VPN выключен · Выбрать профиль"
+
+msgid "Global VPN is off"
+msgstr "Глобальный VPN выключен"
+
+msgid "Global VPN · {}\n{}"
+msgstr "Глобальный VPN · {}\n{}"
+
+msgid "Local WG tunnels · {}\n{}"
+msgstr "Локальные WG · {}\n{}"
+
+msgid "VLESS (global)"
+msgstr "VLESS (глобальный)"
+
+msgid "Name"
+msgstr "Название"
+
+msgid "Choose .conf"
+msgstr "Выбрать .conf"
+
+msgid "Start automatically at system startup"
+msgstr "Автозапуск при старте системы"
+
+msgid "Save"
+msgstr "Сохранить"
+
+msgid "Delete"
+msgstr "Удалить"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Refresh profiles"
+msgstr "Обновить профили"
+
+msgid "Add a profile"
+msgstr "Добавить профиль"
+
+msgid "No WireGuard or VPN profiles found"
+msgstr "Профили WireGuard и VPN не найдены"
+
+msgid "Disconnect global VPNs"
+msgstr "Отключить глобальные"
+
+msgid "Global off · Local WG tunnels · {}"
+msgstr "Глобальный выкл · Локальные WG · {}"
+
+msgid "Connected · {}"
+msgstr "Подключено · {}"
+
+msgid "Global connections · {}"
+msgstr "Глобальных подключений · {}"
+
+msgid "Global · {} · WG: {}"
+msgstr "Глобальных · {} · WG: {}"
+
+msgid "Details and controls"
+msgstr "Информация и управление"
+
+msgid "Edit or delete"
+msgstr "Изменить или удалить"
+
+msgid "Really delete?"
+msgstr "Точно удалить?"
+
+msgid "New VLESS profile"
+msgstr "Новый VLESS профиль"
+
+msgid "Name (for example, Germany)"
+msgstr "Название (например, Germany)"
+
+msgid "vless://… or Xray JSON"
+msgstr "vless://… или Xray JSON"
+
+msgid "Saved to ~/.config/yamato/vless (mode 600, checked with xray)"
+msgstr "Сохраняется в ~/.config/yamato/vless (права 600, проверка xray)"
+
+msgid "New WireGuard profile"
+msgstr "Новый WireGuard профиль"
+
+msgid "Interface name (up to 15 characters)"
+msgstr "Имя интерфейса (до 15 симв.)"
+
+msgid "Paste a config or choose a .conf · the system will ask for your password"
+msgstr "Вставь конфиг или выбери .conf · система запросит пароль"
+
+msgid "The system will ask for your password on save"
+msgstr "При сохранении система запросит пароль"
+
+msgid "Edit · {}"
+msgstr "Изменить · {}"
+
+msgid "New vless:// link, or leave empty"
+msgstr "Новая ссылка vless:// или пустое поле"
+
+msgid "New profile"
+msgstr "Новый профиль"
+
+msgid "Choose a WireGuard config"
+msgstr "Выбрать конфиг WireGuard"
+
+msgid "Could not read the file: {}"
+msgstr "Не удалось прочитать файл: {}"
+
+msgid "Enter a name"
+msgstr "Укажи название"
+
+msgid "Name: Latin letters, digits, _ and - only"
+msgstr "Имя: только латиница, цифры, _ и -"
+
+msgid "Paste a vless:// link or Xray JSON"
+msgstr "Вставь ссылку vless:// или JSON Xray"
+
+msgid "Only vless:// links or Xray JSON are supported"
+msgstr "Поддерживаются ссылки vless:// или JSON Xray"
+
+msgid "WG name: 1–15 characters (Latin letters, digits, . _ -)"
+msgstr "Имя WG: 1–15 символов (латиница, цифры, . _ -)"
+
+msgid "Paste a WireGuard config or choose a .conf"
+msgstr "Вставь конфиг WireGuard или выбери .conf"
+
+msgid "A new profile needs a vless:// link"
+msgstr "Для нового профиля нужна ссылка vless://"
+
+msgid "Only vless:// links are supported"
+msgstr "Поддерживаются ссылки vless://"
+
+msgid "Saving changes…"
+msgstr "Сохраняю изменения…"
+
+# features/bluetooth/panel.rs
+msgid "Power · {}"
+msgstr "Питание · {}"
+
+msgid "Adapter power"
+msgstr "Питание адаптера"
+
+msgid "Confirm"
+msgstr "Подтвердить"
+
+msgid "Reject"
+msgstr "Отклонить"
+
+msgid "My devices"
+msgstr "Мои устройства"
+
+msgid "Bluetooth device"
+msgstr "Устройство Bluetooth"
+
+msgid "Searching nearby…"
+msgstr "Поиск поблизости…"
+
+msgid "Nearby"
+msgstr "Поблизости"
+
+msgid "No devices nearby"
+msgstr "Нет устройств поблизости"
+
+msgid "Pair and connect"
+msgstr "Создать пару и подключить"
+
+msgid "Click again to forget"
+msgstr "Нажми ещё раз, чтобы забыть"
+
+msgid "Forget"
+msgstr "Забыть"
+
+msgid "Click the trash can again to forget {}"
+msgstr "Нажми на корзину ещё раз, чтобы забыть {}"
+
+msgid "Pair"
+msgstr "Создать пару"
+
+msgid "No adapter found"
+msgstr "Адаптер не найден"
+
+msgctxt "bluetooth"
+msgid "Off"
+msgstr "Выключен"
+
+msgid "On · no connections"
+msgstr "Включён · нет подключений"
+
+msgid "Devices connected · {}"
+msgstr "Подключено устройств · {}"
+
+msgid "Pairing…"
+msgstr "Сопряжение…"
+
+msgid "Connected"
+msgstr "Подключено"
+
+msgid "Paired"
+msgstr "Пара создана"
+
+msgid "Not paired"
+msgstr "Нет пары"
+
+# features/ii_bar/mod.rs
+msgid "Desktop {}"
+msgstr "Стол {}"
+
+msgid "Scroll to change brightness"
+msgstr "Колесо меняет яркость"
+
+msgid "Memory {} / {}\nSwap {} / {}\nCPU {}%"
+msgstr "Память {} / {}\nПодкачка {} / {}\nCPU {}%"
+
+msgid "Power"
+msgstr "Питание"
+
+msgid "Battery {}% · {}"
+msgstr "Батарея {}% · {}"
+
+msgid "Scroll to change volume"
+msgstr "Колесо меняет громкость"
+
+msgid "Switch keyboard layout"
+msgstr "Переключить раскладку"
+
+msgid "Notifications"
+msgstr "Уведомления"
+
+# features/ii_bar/afk.rs
+msgid "Installed {} of {}"
+msgstr "Установлено {} из {}"
+
+msgid "Preparing update…"
+msgstr "Подготовка обновления…"
+
+msgid "Update not finished"
+msgstr "Обновление не завершено"
+
+msgid "Last update completed"
+msgstr "Последнее обновление выполнено"
+
+msgid "Waiting for a check"
+msgstr "Ожидание проверки"
+
+msgid "{} · update failed · packages: {}"
+msgstr "{} · не удалось обновить · пакетов: {}"
+
+msgid "Started {} · packages: {}"
+msgstr "Запуск {} · пакетов: {}"
+
+msgid "Downloading and checking packages…"
+msgstr "Загрузка и проверка пакетов…"
+
+msgid "Last update · {}"
+msgstr "Последнее обновление · {}"
+
+msgid "Done"
+msgstr "Готово"
+
+msgid "Waiting for the next check"
+msgstr "Ожидание следующей проверки"
+
+msgid "Log"
+msgstr "Журнал"
+
+msgid "Dismiss"
+msgstr "Снять отметку"
+
+# features/settings/mod.rs
+msgid "Bar"
+msgstr "Панель"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "auto, en or ru. Applies after a restart"
+msgstr "auto, en или ru. Применяется после перезапуска"
+
+msgid "Clock and player"
+msgstr "Часы и плеер"
+
+msgid "On the desktop in the Yamato, Miku and Akane styles"
+msgstr "На рабочем столе Yamato, Miku и Akane"
+
+msgid "Bar items"
+msgstr "Элементы панели"
+
+msgid "Sound and music"
+msgstr "Звук и музыка"
+
+msgid "Volume step"
+msgstr "Шаг громкости"
+
+msgid "One wheel notch or key press"
+msgstr "Одно деление колеса или нажатие клавиши"
+
+msgid "Volume limit"
+msgstr "Предел громкости"
+
+msgid "Maximum amplification"
+msgstr "Максимальное усиление"
+
+msgid "Track title length"
+msgstr "Длина названия трека"
+
+msgid "How many characters fit in the bar"
+msgstr "Сколько символов помещается в панели"
+
+msgid "Spectrum under the cover"
+msgstr "Спектр под обложкой"
+
+msgid "In the player and the music icon. Wallpapers work separately"
+msgstr "В плеере и значке музыки. Обои работают отдельно"
+
+msgid "Weather"
+msgstr "Погода"
+
+msgid "City"
+msgstr "Город"
+
+msgid "Name shown in the forecast"
+msgstr "Название в прогнозе"
+
+msgid "Latitude"
+msgstr "Широта"
+
+msgid "From −90 to 90°"
+msgstr "От −90 до 90°"
+
+msgid "Longitude"
+msgstr "Долгота"
+
+msgid "From −180 to 180°"
+msgstr "От −180 до 180°"
+
+msgid "Light and focus"
+msgstr "Свет и фокус"
+
+msgid "Color temperature"
+msgstr "Температура света"
+
+msgid "The lower the value, the warmer the screen"
+msgstr "Чем ниже значение, тем теплее экран"
+
+msgid "Night mode from"
+msgstr "Ночной режим с"
+
+msgid "Hours and minutes"
+msgstr "Часы и минуты"
+
+msgid "Turn off at"
+msgstr "Выключать в"
+
+msgid "Work time"
+msgstr "Время работы"
+
+msgid "Calendar"
+msgstr "Календарь"
+
+msgid "Google calendars"
+msgstr "Календари Google"
+
+msgid "For the service account, comma-separated"
+msgstr "Для сервисного аккаунта, через запятую"
+
+msgid "Activity levels"
+msgstr "Уровни активности"
+
+msgid "Seven thresholds of completed tasks from D to SSS, in ascending order"
+msgstr "Семь порогов выполненных задач от D до SSS по возрастанию"
+
+msgid "Widgets"
+msgstr "Виджеты"
+
+msgid "Floating image"
+msgstr "Плавающее изображение"
+
+msgid "File path or link"
+msgstr "Путь к файлу или ссылка"
+
+msgid "Opacity"
+msgstr "Непрозрачность"
+
+msgid "For pinned widgets"
+msgstr "Для закреплённых виджетов"
+
+msgid "Dim the desktop"
+msgstr "Затемнять рабочий стол"
+
+msgid "When widgets open"
+msgstr "При открытии виджетов"
+
+msgid "Game crosshair"
+msgstr "Игровой прицел"
+
+msgid "Code from Valorant"
+msgstr "Код из Valorant"
+
+msgid "Settings saved"
+msgstr "Настройки сохранены"
+
+msgid "No changes"
+msgstr "Без изменений"
+
+msgid "Restart is disabled in a test session"
+msgstr "Перезапуск отключён в тестовом сеансе"
+
+msgid "Could not restart Yamato"
+msgstr "Не удалось перезапустить Yamato"
+
+msgid "Three blocks on top"
+msgstr "Три блока сверху"
+
+msgid "Bar on the left"
+msgstr "Панель слева"
+
+msgid "Yamato bar"
+msgstr "Панель Yamato"
+
+msgid "ii bar"
+msgstr "Панель ii"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "Appearance"
+msgstr "Оформление"
+
+msgid "Close  ·  Esc"
+msgstr "Закрыть  ·  Esc"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Save changes  ·  Ctrl+S"
+msgstr "Сохранить изменения  ·  Ctrl+S"
+
+msgid "Open"
+msgstr "Открыть"
+
+msgid "Settings file"
+msgstr "Файл настроек"
+
+msgid "Open in an editor"
+msgstr "Открыть в редакторе"
+
+msgid "Restart"
+msgstr "Перезапустить"
+
+msgid "Restart Yamato"
+msgstr "Перезапуск Yamato"
+
+msgid "Application windows stay open"
+msgstr "Окна приложений останутся открыты"
+
+msgid "Advanced"
+msgstr "Дополнительно"
+
+msgid "Change style"
+msgstr "Сменить тему"
+
+msgid "Wallpaper"
+msgstr "Обои"
+
+msgid "Live background"
+msgstr "Живой фон"
+
+msgid "Gallery"
+msgstr "Галерея"
+
+msgid "Could not start the background change"
+msgstr "Не удалось запустить смену фона"
+
+msgid "Could not change the background"
+msgstr "Не удалось сменить фон"
+
+msgid "enter a value from 1 to 25"
+msgstr "укажите значение от 1 до 25"
+
+msgid "enter a value from 50 to 200"
+msgstr "укажите значение от 50 до 200"
+
+msgid "enter a value from 8 to 120"
+msgstr "укажите значение от 8 до 120"
+
+msgid "enter a value from 0 to 1"
+msgstr "укажите значение от 0 до 1"
+
+msgid "enter a value from -90 to 90"
+msgstr "укажите значение от -90 до 90"
+
+msgid "enter a value from -180 to 180"
+msgstr "укажите значение от -180 до 180"
+
+msgid "enter a value from 2000 to 6500 K"
+msgstr "укажите значение от 2000 до 6500 K"
+
+msgid "enter the time as HH:MM"
+msgstr "введите время в формате ЧЧ:ММ"
+
+msgid "enter a value from 1 to 180 minutes"
+msgstr "укажите значение от 1 до 180 минут"
+
+msgid "enter seven positive numbers in ascending order"
+msgstr "укажите семь положительных чисел по возрастанию"
+
+msgid "My day"
+msgstr "Мой день"
+
+msgid "Style picker"
+msgstr "Выбор темы"
+
+msgid "Workspaces"
+msgstr "Рабочие столы"
+
+msgid "Open windows"
+msgstr "Открытые окна"
+
+msgid "Time"
+msgstr "Время"
+
+msgid "Screen recording"
+msgstr "Запись экрана"
+
+msgid "Next up"
+msgstr "Ближайшие дела"
+
+msgid "Music"
+msgstr "Музыка"
+
+msgid "Tray"
+msgstr "Трей"
+
+msgid "System load"
+msgstr "Нагрузка"
+
+msgid "Keyboard layout"
+msgstr "Раскладка"
+
+msgid "Volume"
+msgstr "Громкость"
+
+msgid "Battery"
+msgstr "Батарея"
+
+msgid "Rank"
+msgstr "Ранг"
+
+msgid "Controls"
+msgstr "Управление"
+
+msgid " min"
+msgstr " мин"
+
+msgid "`{}` is not a whole number"
+msgstr "`{}` не является целым числом"
+
+msgid "`{}` is not a number"
+msgstr "`{}` не является числом"
+
+# features/settings/previews.rs
+msgid "Play some music to try the player"
+msgstr "Включите музыку, чтобы проверить плеер"
+
+msgid "How many tasks to complete in a day for each level"
+msgstr "Сколько задач нужно выполнить за день для каждого уровня"
+
+msgid "  ·  from cache"
+msgstr "  ·  из кэша"
+
+msgid "Completed today  {}{}"
+msgstr "Сегодня выполнено  {}{}"
+
+msgid "No task data"
+msgstr "Нет данных о задачах"
+
+msgid "Left to reach {}  {}"
+msgstr "До {} осталось  {}"
+
+msgid "Enter positive numbers in ascending order"
+msgstr "Введите положительные числа по возрастанию"
+
+msgid "All levels reached"
+msgstr "Все уровни пройдены"
+
+msgid "Progress appears once tasks are loaded"
+msgstr "Прогресс появится после загрузки задач"
+
+# features/session/mod.rs
+msgid "{}\nStyles  ·  Super+Alt+W\nMiddle click — {}"
+msgstr "{}\nТемы  ·  Super+Alt+W\nСредняя кнопка — {}"
+
+# features/session/power.rs
+msgid "Once more"
+msgstr "Ещё раз"
+
+msgid "Lock the screen"
+msgstr "Заблокировать экран"
+
+msgid "Lock"
+msgstr "Блокировка"
+
+msgid "Put the computer to sleep"
+msgstr "Перевести в сон"
+
+msgid "Sleep"
+msgstr "Сон"
+
+msgid "End the session"
+msgstr "Завершить сеанс"
+
+msgid "Log out"
+msgstr "Выйти"
+
+msgid "Open the system monitor"
+msgstr "Открыть системный монитор"
+
+msgid "Processes"
+msgstr "Процессы"
+
+msgid "Hibernate the computer"
+msgstr "Перейти в гибернацию"
+
+msgid "Hibernate"
+msgstr "Гибернация"
+
+msgid "Power off the computer"
+msgstr "Выключить компьютер"
+
+msgid "Power off"
+msgstr "Выключить"
+
+msgid "Reboot the computer"
+msgstr "Перезагрузить компьютер"
+
+msgid "Reboot"
+msgstr "Перезапуск"
+
+msgid "Reboot into UEFI settings"
+msgstr "Перезагрузить в настройки UEFI"
+
+msgid "To UEFI"
+msgstr "В UEFI"
+
+msgid "Arrows to choose  ·  Enter to run  ·  Esc to cancel"
+msgstr "Стрелки для выбора  ·  Enter для запуска  ·  Esc для отмены"
+
+msgid "Session"
+msgstr "Сеанс"
+
+msgid "{} · press again to confirm"
+msgstr "{} · нажми ещё раз для подтверждения"
+
+# features/session/styles.rs
+msgid "Previous style · ←"
+msgstr "Предыдущая тема · ←"
+
+msgid "Next style · →"
+msgstr "Следующая тема · →"
+
+msgid "Space"
+msgstr "Пробел"
+
+msgid "Peek"
+msgstr "Смотреть"
+
+msgid "Choose"
+msgstr "Выбрать"
+
+msgid "Hold to see the desktop"
+msgstr "Удерживай, чтобы посмотреть рабочий стол"
+
+msgid "Vertical bar"
+msgstr "Вертикальная панель"
+
+msgid "{} · To the rhythm of the music"
+msgstr "{} · В ритме музыки"
+
+msgid "{} · Live background"
+msgstr "{} · Живой фон"
+
+msgid "No styles found"
+msgstr "Темы не найдены"
+
+# features/wallpaper/mod.rs
+msgid "Edit the path"
+msgstr "Изменить путь"
+
+msgid "Choose a file"
+msgstr "Выбрать файл"
+
+msgid "Random wallpaper from this folder"
+msgstr "Случайные обои из этой папки"
+
+msgid "Preview · Space or right click"
+msgstr "Предпросмотр · пробел или правая кнопка"
+
+msgid "Random wallpaper from Konachan"
+msgstr "Случайные обои с Konachan"
+
+msgid "Light or dark ii palette"
+msgstr "Светлая или тёмная палитра ii"
+
+msgid "Search wallpapers"
+msgstr "Найти обои"
+
+msgid "Close the gallery"
+msgstr "Закрыть галерею"
+
+msgid "Back to the gallery · Esc"
+msgstr "Вернуться к галерее · Esc"
+
+msgid "Previous · ←"
+msgstr "Назад · ←"
+
+msgid "Next · →"
+msgstr "Вперёд · →"
+
+msgid "Press / to search"
+msgstr "Нажмите / для поиска"
+
+msgid "Could not read the folder. Pick another one."
+msgstr "Не удалось прочитать папку. Выбери другую."
+
+msgid "No images in this folder"
+msgstr "В этой папке нет изображений"
+
+msgid "Nothing found. Esc clears the search."
+msgstr "Ничего не нашлось. Esc очистит поиск."
+
+msgid "Styles"
+msgstr "Темы"
+
+msgid "Reacts to sound · Space to preview"
+msgstr "Реагирует на звук · Пробел для просмотра"
+
+msgid "Space or right click to preview"
+msgstr "Пробел или правая кнопка для просмотра"
+
+msgid "{}  ·  {}  ·  In time with the music"
+msgstr "{}  ·  {}  ·  В такт музыке"
+
+msgid "Could not open the image"
+msgstr "Не удалось открыть изображение"
+
+msgctxt "folder"
+msgid "Home"
+msgstr "Домашняя"
+
+msgid "Documents"
+msgstr "Документы"
+
+msgid "Downloads"
+msgstr "Загрузки"
+
+msgid "Pictures"
+msgstr "Изображения"
+
+msgid "Videos"
+msgstr "Видео"
+
+msgid "My wallpapers"
+msgstr "Мои обои"
+
+msgid "Winter evening"
+msgstr "Зимний вечер"
+
+msgid "Snowy street"
+msgstr "Снежная улица"
+
+# features/keys/mod.rs
+msgid "Keys"
+msgstr "Клавиши"
+
+msgid "Elements"
+msgstr "Элементы"
+
+msgid "Key or action"
+msgstr "Клавиша или действие"
+
+msgid "Windows and workspaces"
+msgstr "Окна и столы"
+
+msgid "Applications"
+msgstr "Приложения"
+
+msgid "No shortcuts found"
+msgstr "Сочетания не найдены"
+
+msgid "Edit toggles\nClick — show or hide\nRight click — size\nScroll — order"
+msgstr "Изменить переключатели\nЩелчок — показать или скрыть\nПравая кнопка — размер\nКолесо — порядок"
+
+msgid "Reload Hyprland and Yamato"
+msgstr "Обновить Hyprland и Yamato"
+
+msgid "Reload Yamato"
+msgstr "Обновить Yamato"
+
+msgid "Reload"
+msgstr "Обновить"
+
+msgid "Up {}"
+msgstr "В работе {}"
+
+msgid "{} d"
+msgstr "{} д"
+
+msgid "{} h"
+msgstr "{} ч"
+
+msgid "{} min"
+msgstr "{} мин"
+
+# features/sidebar_right/bottom.rs
+msgid "Collapse"
+msgstr "Свернуть"
+
+msgid "Expand"
+msgstr "Развернуть"
+
+# features/sidebar_right/notifs.rs
+msgid "No notifications"
+msgstr "Нет уведомлений"
+
+msgid "Quiet"
+msgstr "Тишина"
+
+msgid "Clear all"
+msgstr "Очистить"
+
+msgid "now"
+msgstr "сейчас"
+
+msgid "yesterday"
+msgstr "вчера"
+
+# features/sidebar_right/toggles.rs
+msgid "Hidden"
+msgstr "Скрытые"
+
+msgid "Keep awake"
+msgstr "Не засыпать"
+
+msgid "Off"
+msgstr "Выключено"
+
+msgid "On"
+msgstr "Включено"
+
+msgid "Test mode"
+msgstr "Тестовый режим"
+
+msgid "Requesting…"
+msgstr "Запрашиваю…"
+
+msgid "Error"
+msgstr "Ошибка"
+
+msgid "No adapter"
+msgstr "Нет адаптера"
+
+msgid "Not connected"
+msgstr "Нет связи"
+
+msgid "Night light"
+msgstr "Ночной свет"
+
+msgid "No hyprsunset"
+msgstr "Нет hyprsunset"
+
+msgid "Auto · on"
+msgstr "Авто · вкл."
+
+msgid "Auto · off"
+msgstr "Авто · выкл."
+
+msgid "Game mode"
+msgstr "Игровой режим"
+
+msgid "Hyprland only"
+msgstr "Только Hyprland"
+
+msgid "Sound output"
+msgstr "Вывод звука"
+
+msgid "No audio"
+msgstr "Нет звука"
+
+msgid "Muted"
+msgstr "Без звука"
+
+msgid "Microphone"
+msgstr "Микрофон"
+
+msgid "Dark mode"
+msgstr "Тёмная тема"
+
+msgid "Yoru · dark"
+msgstr "Yoru · тёмная"
+
+msgid "Kami · light"
+msgstr "Kami · светлая"
+
+msgid "No switchwall.sh"
+msgstr "Нет switchwall.sh"
+
+msgid "Dark"
+msgstr "Тёмная"
+
+msgid "Light"
+msgstr "Светлая"
+
+msgid "Unavailable"
+msgstr "Недоступно"
+
+msgid "No power service"
+msgstr "Нет службы питания"
+
+msgid "Power saver"
+msgstr "Экономия"
+
+msgid "Performance"
+msgstr "Максимум"
+
+msgid "Balanced"
+msgstr "Баланс"
+
+msgctxt "notifications"
+msgid "On"
+msgstr "Показывать"
+
+# features/sidebar_left
+msgid "System"
+msgstr "Система"
+
+msgid "Memory"
+msgstr "Память"
+
+msgid "Temperature"
+msgstr "Температура"
+
+msgid "Disks"
+msgstr "Диски"
+
+msgid "Battery health"
+msgstr "Состояние батареи"
+
+msgid "{}% of design capacity"
+msgstr "{}% от номинала"
+
+msgid "{} / {} Wh"
+msgstr "{} / {} Вт·ч"
+
+msgid "Cycles · {}"
+msgstr "Циклов · {}"
+
+msgid "{} · {} · load {}"
+msgstr "{} · {} · нагрузка {}"
+
+# features/system/panel.rs
+msgid "Memory ↓"
+msgstr "Память ↓"
+
+msgid "GPU memory"
+msgstr "Память видеокарты"
+
+msgid "System memory"
+msgstr "Оперативная память"
+
+msgid "Swap space"
+msgstr "Подкачка"
+
+msgid "Download and upload"
+msgstr "Загрузка и отдача"
+
+msgid "Application"
+msgstr "Приложение"
+
+msgid "PID {} copied"
+msgstr "PID {} скопирован"
+
+msgid "Toggle sorting by CPU or memory"
+msgstr "Переключить сортировку по CPU и памяти"
+
+msgid "Load over the last minute"
+msgstr "Нагрузка за минуту"
+
+msgid "CPU and GPU load from 0 to 100%"
+msgstr "Нагрузка CPU и GPU от 0 до 100%"
+
+msgid "Disk usage"
+msgstr "Занято на дисках"
+
+msgid "{} · {} free"
+msgstr "{} · свободно {}"
+
+msgid "Capacity {}% of design"
+msgstr "Ёмкость {}% от номинала"
+
+msgid "{} of {} Wh"
+msgstr "{} из {} Вт·ч"
+
+msgid "Cycle count  {}"
+msgstr "Число циклов  {}"
+
+msgid "{}  ·  Up {}"
+msgstr "{}  ·  В работе {}"
+
+msgid "Load average over 1, 5 and 15 min\n{}"
+msgstr "Средняя нагрузка за 1, 5 и 15 мин\n{}"
+
+msgid "{} h {} min"
+msgstr "{} ч {} мин"
+
+msgid "{} d {} h"
+msgstr "{} д {} ч"
+
+# features/quick/mod.rs
+msgid "Blocked"
+msgstr "Заблокировано"
+
+msgid "No input"
+msgstr "Нет входа"
+
+msgid "Stop and save the recording"
+msgstr "Остановить и сохранить запись"
+
+# features/quick/night.rs
+msgid "Auto {}–{}"
+msgstr "Авто {}–{}"
+
+# features/quick/recorder.rs
+msgid "Entire screen"
+msgstr "Весь экран"
+
+msgid "Area"
+msgstr "Область"
+
+msgid "No sound"
+msgstr "Без звука"
+
+msgid "System sound"
+msgstr "Звук системы"
+
+msgid "System and microphone"
+msgstr "Система и микрофон"
+
+msgid "Close · Esc"
+msgstr "Закрыть · Esc"
+
+msgid "Sound"
+msgstr "Звук"
+
+msgid "Recording  ·  {}"
+msgstr "Идёт запись  ·  {}"
+
+msgid "Stop and save"
+msgstr "Остановить и сохранить"
+
+msgid "Select area"
+msgstr "Выбрать область"
+
+msgid "Start recording"
+msgstr "Начать запись"
+
+# features/quick/controls.rs
+msgid "Offline"
+msgstr "Офлайн"
+
+msgid "Connecting"
+msgstr "Подключение"
+
+msgid "Local only"
+msgstr "Локальная"
+
+msgctxt "controls"
+msgid "Online"
+msgstr "Онлайн"
+
+msgid "Network · {}"
+msgstr "Сеть · {}"
+
+msgid "Tunnels · {}"
+msgstr "Туннели · {}"
+
+msgid "Devices · {}"
+msgstr "Устройств · {}"
+
+msgid "Mute"
+msgstr "Выключить звук"
+
+msgid "Mixer"
+msgstr "Микшер"
+
+msgid "Unmute"
+msgstr "Включить звук"
+
+msgid "No output device"
+msgstr "Нет устройства вывода"
+
+msgid "Brightness"
+msgstr "Яркость"
+
+msgid "Start or pause focus"
+msgstr "Начать или приостановить фокус"
+
+msgid "Area screenshot"
+msgstr "Снимок области"
+
+msgid "Color picker"
+msgstr "Пипетка"
+
+msgctxt "action"
+msgid "Lock"
+msgstr "Заблокировать"
+
+msgid "Recognize text"
+msgstr "Распознать текст"
+
+msgid "Charged"
+msgstr "Заряжено"
+
+msgid "Charging"
+msgstr "Заряжается"
+
+msgid "On battery"
+msgstr "От батареи"
+
+msgid "{}%   ·   {}   ·   {} W"
+msgstr "{}%   ·   {}   ·   {} Вт"
+
+msgid "On AC power"
+msgstr "Питание от сети"
+
+msgid "Tools"
+msgstr "Инструменты"
+
+msgid "Session menu"
+msgstr "Меню сеанса"
+
+msgid "Game"
+msgstr "Игра"
+
+# features/media/mod.rs
+msgid "Open the player application"
+msgstr "Открыть приложение плеера"
+
+msgid "Shuffle"
+msgstr "Перемешать"
+
+msgid "Previous track"
+msgstr "Предыдущий трек"
+
+msgid "Play"
+msgstr "Воспроизвести"
+
+msgid "Next track"
+msgstr "Следующий трек"
+
+msgid "Repeat"
+msgstr "Повтор"
+
+msgid "Play music or a video to control playback"
+msgstr "Включи музыку или видео, чтобы управлять воспроизведением"
+
+# features/media/frequency/album.rs
+msgid "Tower lighting and lights in the windows"
+msgstr "Подсветка башни и огни в окнах"
+
+msgid "Light in the upside-down city"
+msgstr "Свет в перевёрнутом городе"
+
+msgid "Neon and light trails"
+msgstr "Неон и световые следы"
+
+msgid "Drops on umbrellas and reflections"
+msgstr "Капли на зонтах и отражения"
+
+msgid "Sunset light and sparks"
+msgstr "Свет на закате и искры"
+
+msgid "Wave from the center to the wing tips"
+msgstr "Волна от центра к краям крыльев"
+
+msgid "Neon, sparks and brake lights"
+msgstr "Неон, искры и стоп-сигналы"
+
+msgid "Embers and street fog"
+msgstr "Угольки и уличный туман"
+
+msgid "Candle, steam over the cup and fairy lights"
+msgstr "Свеча, пар над чашкой и гирлянда"
+
+msgid "Lights in the windows and on the Christmas tree"
+msgstr "Огни в окнах и на ёлке"
+
+msgid "Maple leaves and ripples"
+msgstr "Кленовые листья и рябь"
+
+msgid "Lamp, speaker and steam over the mug"
+msgstr "Лампа, динамик и пар над кружкой"
+
+msgid "Headlight and glints on the rails"
+msgstr "Фара и блики на рельсах"
+
+msgid "Surf and clouds around the island"
+msgstr "Прибой и облака вокруг острова"
+
+msgid "Sunset glow on the train"
+msgstr "Отблеск заката на поезде"
+
+msgid "Headlights and light on the platform"
+msgstr "Фары и свет на платформе"
+
+msgid "Light through the cherry blossom and petals"
+msgstr "Свет сквозь сакуру и лепестки"
+
+msgid "Loose sheets in the wind and glints in the grass"
+msgstr "Листы на ветру и блики в траве"
+
+msgid "Petals and rings on the water"
+msgstr "Лепестки и круги на воде"
+
+msgid "Falling leaves and light in the canopy"
+msgstr "Листопад и свет в кроне"
+
+msgid "Pink arc of the headphones and the 01 mark"
+msgstr "Розовая дуга наушников и знак 01"
+
+msgid "Star and pink arcs"
+msgstr "Звезда и розовые дуги"
+
+msgid "Star orbits and a reflection"
+msgstr "Орбиты звёзд и отражение"
+
+msgid "Wind, breath and a spectrum in the headphone"
+msgstr "Ветер, дыхание и спектр в наушнике"
+
+msgid "Distant light and glints on the waves"
+msgstr "Дальний свет и отблески волн"
+
+msgid "Fire in the boat and rings on the lake"
+msgstr "Огонь в лодке и круги на озере"
+
+msgid "Piano keys and moonlight"
+msgstr "Клавиши рояля и лунный свет"
+
+msgid "Paper lanterns and fireflies"
+msgstr "Бумажные фонари и светлячки"
+
+msgid "Ink shadows and feathers"
+msgstr "Чернильные тени и перья"
+
+msgid "Light along the outline of the letter L"
+msgstr "Свет по контуру буквы L"
+
+msgid "Red glow on the white lines"
+msgstr "Красный отблеск на белых линиях"
+
+msgid "Light from the apple and golden rays"
+msgstr "Свет от яблока и золотые лучи"
+
+msgid "Snowy peak and ripples"
+msgstr "Снежная вершина и рябь"
+
+msgid "Mist and silvery ridges"
+msgstr "Туман и серебристые гребни"
+
+msgid "Drops on the window pane"
+msgstr "Капли на оконном стекле"
+
+msgid "Running light on the facades"
+msgstr "Бегущий свет на фасадах"
+
+msgid "Shooting stars and light on the water"
+msgstr "Падающие звёзды и свет на воде"
+
+msgid "Stars beyond the window frames"
+msgstr "Звёзды за оконными рамами"
+
+msgid "Moths and light from the windows"
+msgstr "Мотыльки и свет из окон"
+
+msgid "Glow of the surf"
+msgstr "Свечение прибоя"
+
+msgid "Blizzard and tower lights"
+msgstr "Метель и огни башен"
+
+msgid "Moonbeams and snowflakes"
+msgstr "Лунные лучи и снежинки"
+
+msgid "Lantern light on the snow"
+msgstr "Свет от фонарей на снегу"
+
+msgid "Lantern light and golden glints"
+msgstr "Свет фонаря и золотистые блики"
+
+msgid "Mute microphone"
+msgstr "Выключить микрофон"
+
+msgid "Unmute microphone"
+msgstr "Включить микрофон"
+
+msgid "Volume  {}%"
+msgstr "Громкость  {}%"
+
+msgid "Move the application's sound to the next device"
+msgstr "Перенести звук приложения на следующее устройство"
+
+msgid "Volume · {}"
+msgstr "Громкость · {}"
+
+msgid "Output"
+msgstr "Вывод"
+
+msgid "No output devices"
+msgstr "Нет устройств вывода"
+
+msgid "No application is playing sound yet"
+msgstr "Пока ни одно приложение не воспроизводит звук"
+
+msgid "No connection to the audio server"
+msgstr "Нет связи с аудиосервером"
+
+msgid "Use for recording"
+msgstr "Использовать для записи"
+
+msgid "Use for output"
+msgstr "Использовать для вывода"
+
+msgid "No active applications"
+msgstr "Нет активных приложений"
+
+# features/overlay/mod.rs
+msgid "Crosshair"
+msgstr "Прицел"
+
+msgid "Image"
+msgstr "Изображение"
+
+msgid "Screenshots and recording"
+msgstr "Снимки и запись"
+
+msgid "Notes"
+msgstr "Заметки"
+
+msgid "No load data"
+msgstr "Нет данных о нагрузке"
+
+msgid "Input"
+msgstr "Ввод"
+
+# features/overlay/frame.rs
+msgid "Center"
+msgstr "По центру"
+
+msgid "Accept clicks when pinned"
+msgstr "Принимать нажатия после закрепления"
+
+msgid "Pin"
+msgstr "Закрепить"
+
+msgid "Close"
+msgstr "Закрыть"
+
+msgid "Screenshot of the entire screen"
+msgstr "Снимок экрана"
+
+msgid "Choose audio for an area recording"
+msgstr "Выбрать звук для записи области"
+
+msgid "Choose audio for a screen recording"
+msgstr "Выбрать звук для записи экрана"
+
+msgid "Screenshot"
+msgstr "Снимок"
+
+msgid "Video"
+msgstr "Видео"
+
+msgid "Screen"
+msgstr "Экран"
+
+msgid "Open recordings"
+msgstr "Открыть записи"
+
+# features/overlay/resources.rs
+msgid "No data"
+msgstr "Нет данных"
+
+msgid "{} / {} GiB"
+msgstr "{} / {} ГиБ"
+
+msgid "CPU load"
+msgstr "Нагрузка процессора"
+
+msgid "Graphics card"
+msgstr "Видеокарта"
+
+msgid "Swap is off"
+msgstr "Подкачка отключена"
+
+msgid "60 s"
+msgstr "60 с"
+
+# features/overlay/fps.rs
+msgid "FPS limit"
+msgstr "Лимит FPS"
+
+msgid "Enter a whole number"
+msgstr "Введите целое число"
+
+# features/overlay/image.rs
+msgid "Choose an image in the settings,\nin the “Widgets” section"
+msgstr "Укажите картинку в настройках\nв разделе «Виджеты»"
+
+msgid "Could not download the image"
+msgstr "Не удалось загрузить изображение"
+
+# features/overlay/notes.rs
+msgid "Write a note…\nStart a line with “- ” to copy it quickly."
+msgstr "Напишите заметку…\nДля быстрого копирования начните строку с «- »."
+
+msgid "Saving…"
+msgstr "Сохраняю…"
+
+msgid "Saved"
+msgstr "Сохранено"
+
+msgid "Could not save"
+msgstr "Не удалось сохранить"
+
+msgid "Copy"
+msgstr "Копировать"
+
+# features/overview/mod.rs
+msgid "Search and commands"
+msgstr "Поиск и команды"
+
+msgid "Google Lens · the selected area will be sent to Google"
+msgstr "Google Lens · выбранная область будет отправлена в Google"
+
+msgid "Recognize music"
+msgstr "Распознать музыку"
+
+msgid "Stop recognition"
+msgstr "Остановить распознавание"
+
+msgid "Listening… Click the wave to cancel"
+msgstr "Слушаю… Нажми на волну для отмены"
+
+msgid "Could not recognize the track"
+msgstr "Не удалось распознать трек"
+
+msgid "Find an application or a window"
+msgstr "Найти приложение или окно"
+
+msgid "The National Bank of Kazakhstan did not respond"
+msgstr "Нацбанк РК не ответил"
+
+msgid "Loading today's rates…"
+msgstr "Загружаю курс на сегодня…"
+
+msgid "Nothing found"
+msgstr "Ничего не найдено"
+
+msgid "Action"
+msgstr "Действие"
+
+msgid "Command"
+msgstr "Команда"
+
+msgid "Math result"
+msgstr "Результат"
+
+msgid "Emoji"
+msgstr "Эмодзи"
+
+msgid "Web search"
+msgstr "Поиск в интернете"
+
+msgid "Currency"
+msgstr "Валюта"
+
+msgid "Run"
+msgstr "Запустить"
+
+msgctxt "verb"
+msgid "Focus"
+msgstr "Перейти"
+
+msgctxt "verb"
+msgid "Search"
+msgstr "Найти"
+
+msgid "Application actions"
+msgstr "Действия приложения"
+
+# features/overview/launcher.rs
+msgid "Desktops"
+msgstr "Столы"
+
+msgid "All windows"
+msgstr "Все окна"
+
+msgid "Clipboard"
+msgstr "Буфер"
+
+msgctxt "state"
+msgid "Open"
+msgstr "Открыто"
+
+# features/overview/search.rs
+msgid "Frequent"
+msgstr "Частые"
+
+msgid "All"
+msgstr "Все"
+
+msgid "Communication"
+msgstr "Общение"
+
+msgid "Internet"
+msgstr "Интернет"
+
+msgid "Development"
+msgstr "Разработка"
+
+msgid "Graphics"
+msgstr "Графика"
+
+msgid "Multimedia"
+msgstr "Мультимедиа"
+
+msgid "Games"
+msgstr "Игры"
+
+msgid "Office and study"
+msgstr "Офис и учёба"
+
+msgid "Utilities"
+msgstr "Утилиты"
+
+msgid "Other"
+msgstr "Другое"
+
+msgid "Desktop {} · {}"
+msgstr "Стол {} · {}"
+
+# features/agenda/dates.rs
+msgid "Monday"
+msgstr "Понедельник"
+
+msgid "Tuesday"
+msgstr "Вторник"
+
+msgid "Wednesday"
+msgstr "Среда"
+
+msgid "Thursday"
+msgstr "Четверг"
+
+msgid "Friday"
+msgstr "Пятница"
+
+msgid "Saturday"
+msgstr "Суббота"
+
+msgid "Sunday"
+msgstr "Воскресенье"
+
+msgid "Mon"
+msgstr "Пн"
+
+msgid "Tue"
+msgstr "Вт"
+
+msgid "Wed"
+msgstr "Ср"
+
+msgid "Thu"
+msgstr "Чт"
+
+msgid "Fri"
+msgstr "Пт"
+
+msgid "Sat"
+msgstr "Сб"
+
+msgid "Sun"
+msgstr "Вс"
+
+# The month inside a date, after the day: genitive.
+msgctxt "month, in a date"
+msgid "January"
+msgstr "января"
+
+msgctxt "month, in a date"
+msgid "February"
+msgstr "февраля"
+
+msgctxt "month, in a date"
+msgid "March"
+msgstr "марта"
+
+msgctxt "month, in a date"
+msgid "April"
+msgstr "апреля"
+
+msgctxt "month, in a date"
+msgid "May"
+msgstr "мая"
+
+msgctxt "month, in a date"
+msgid "June"
+msgstr "июня"
+
+msgctxt "month, in a date"
+msgid "July"
+msgstr "июля"
+
+msgctxt "month, in a date"
+msgid "August"
+msgstr "августа"
+
+msgctxt "month, in a date"
+msgid "September"
+msgstr "сентября"
+
+msgctxt "month, in a date"
+msgid "October"
+msgstr "октября"
+
+msgctxt "month, in a date"
+msgid "November"
+msgstr "ноября"
+
+msgctxt "month, in a date"
+msgid "December"
+msgstr "декабря"
+
+# The month as a heading, before the year: nominative.
+msgctxt "month, as a title"
+msgid "January"
+msgstr "Январь"
+
+msgctxt "month, as a title"
+msgid "February"
+msgstr "Февраль"
+
+msgctxt "month, as a title"
+msgid "March"
+msgstr "Март"
+
+msgctxt "month, as a title"
+msgid "April"
+msgstr "Апрель"
+
+msgctxt "month, as a title"
+msgid "May"
+msgstr "Май"
+
+msgctxt "month, as a title"
+msgid "June"
+msgstr "Июнь"
+
+msgctxt "month, as a title"
+msgid "July"
+msgstr "Июль"
+
+msgctxt "month, as a title"
+msgid "August"
+msgstr "Август"
+
+msgctxt "month, as a title"
+msgid "September"
+msgstr "Сентябрь"
+
+msgctxt "month, as a title"
+msgid "October"
+msgstr "Октябрь"
+
+msgctxt "month, as a title"
+msgid "November"
+msgstr "Ноябрь"
+
+msgctxt "month, as a title"
+msgid "December"
+msgstr "Декабрь"
+
+msgctxt "month, short"
+msgid "Jan"
+msgstr "янв"
+
+msgctxt "month, short"
+msgid "Feb"
+msgstr "фев"
+
+msgctxt "month, short"
+msgid "Mar"
+msgstr "мар"
+
+msgctxt "month, short"
+msgid "Apr"
+msgstr "апр"
+
+msgctxt "month, short"
+msgid "May"
+msgstr "мая"
+
+msgctxt "month, short"
+msgid "Jun"
+msgstr "июн"
+
+msgctxt "month, short"
+msgid "Jul"
+msgstr "июл"
+
+msgctxt "month, short"
+msgid "Aug"
+msgstr "авг"
+
+msgctxt "month, short"
+msgid "Sep"
+msgstr "сен"
+
+msgctxt "month, short"
+msgid "Oct"
+msgstr "окт"
+
+msgctxt "month, short"
+msgid "Nov"
+msgstr "ноя"
+
+msgctxt "month, short"
+msgid "Dec"
+msgstr "дек"
+
+# {0} is the day of the month, {1} the month's name, long or short.
+msgctxt "date: day and month"
+msgid "{1} {0}"
+msgstr "{0} {1}"
+
+msgid "Today"
+msgstr "Сегодня"
+
+msgid "Tomorrow"
+msgstr "Завтра"
+
+msgid "in {} min"
+msgstr "через {} мин"
+
+msgid "at {}"
+msgstr "в {}"
+
+# features/agenda/clock.rs
+# The weekday, the day with its month, the year.
+msgctxt "date: weekday, day and month, year"
+msgid "{}, {}, {}"
+msgstr "{}, {} {}"
+
+msgid "Refresh calendar and tasks"
+msgstr "Обновить календарь и задачи"
+
+msgid "Previous month"
+msgstr "Предыдущий месяц"
+
+msgid "Next month"
+msgstr "Следующий месяц"
+
+msgid "Events"
+msgstr "События"
+
+msgid "Tasks"
+msgstr "Задачи"
+
+msgid "Add a task  ·  Enter"
+msgstr "Добавить задачу  ·  Enter"
+
+msgid "Set up calendar"
+msgstr "Настроить календарь"
+
+msgid "Completed {}"
+msgstr "Выполнено {}"
+
+msgid "Refreshing…"
+msgstr "Обновляю…"
+
+msgid "Calendar unavailable"
+msgstr "Календарь недоступен"
+
+msgid "No meetings"
+msgstr "Встреч нет"
+
+msgid "Tasks unavailable"
+msgstr "Задачи недоступны"
+
+msgid "The task list is empty"
+msgstr "Список задач пуст"
+
+msgid "All day"
+msgstr "Весь день"
+
+msgid "until {}"
+msgstr "до {}"
+
+msgid "Complete"
+msgstr "Завершить"
+
+msgid "tomorrow"
+msgstr "завтра"
+
+# features/day.rs
+msgid "No calendar"
+msgstr "Нет календаря"
+
+msgid "Event now"
+msgstr "Событие сейчас"
+
+msgid "Task now"
+msgstr "Задача сейчас"
+
+msgid "Event in {} min"
+msgstr "Событие через {} мин"
+
+msgid "Task in {} min"
+msgstr "Задача через {} мин"
+
+msgid "My day · Ctrl+Super+D"
+msgstr "Мой день · Ctrl+Super+D"
+
+msgctxt "decimal separator"
+msgid "."
+msgstr ","
+
+msgctxt "number, thousands"
+msgid "{}K"
+msgstr "{} тыс."
+
+msgctxt "number, millions"
+msgid "{}M"
+msgstr "{} млн"
+
+msgid "Services"
+msgstr "Сервисы"
+
+msgid "All agents"
+msgstr "Все агенты"
+
+msgid "sessions over 7 days"
+msgstr "диалоги за 7 дней"
+
+msgid "output tokens over 7 days"
+msgstr "выходные токены за 7 дней"
+
+msgid "Show all agents"
+msgstr "Показать всех агентов"
+
+msgid "{} session"
+msgid_plural "{} sessions"
+msgstr[0] "{} диал."
+msgstr[1] "{} диал."
+msgstr[2] "{} диал."
+
+msgid "{} token"
+msgid_plural "{} tokens"
+msgstr[0] "{} ток."
+msgstr[1] "{} ток."
+msgstr[2] "{} ток."
+
+msgid "Agent"
+msgstr "Агент"
+
+msgid "7 days"
+msgstr "7 дней"
+
+msgid "Show all"
+msgstr "Показать всех"
+
+msgid "Show on the chart"
+msgstr "Показать на графике"
+
+# The agent's note, its count for the day and for the week, what a click does.
+msgid "{}\n{} · {} over 7 days\n{}"
+msgstr "{}\n{} · {} за 7 дней\n{}"
+
+msgid "Refresh quotas and statistics"
+msgstr "Обновить квоты и статистику"
+
+msgid "Remaining quota"
+msgstr "Остаток квот"
+
+msgid "Checking limits…"
+msgstr "Проверяю лимиты…"
+
+msgid "Gathering statistics…"
+msgstr "Собираю статистику…"
+
+msgid "Could not read the statistics. Press ↻ to retry."
+msgstr "Не удалось прочитать статистику. Нажми ↻ для повтора."
+
+# features/day/limits.rs
+msgid "Unlimited"
+msgstr "Безлимит"
+
+msgid "Credits · {}"
+msgstr "Кредиты · {}"
+
+msgid "Credits —"
+msgstr "Кредиты —"
+
+msgid "{} · active"
+msgstr "{} · активен"
+
+# {} is the command that signs in.
+msgid "Sign-in required ({})"
+msgstr "Нужен вход ({})"
+
+msgid "No data for this limit right now"
+msgstr "Сейчас данных об этом лимите нет"
+
+msgid "{} left · resets {} local time"
+msgstr "Осталось {} · сброс {} по местному времени"
+
+msgid "5 hours"
+msgstr "5 часов"
+
+msgid "Week"
+msgstr "Неделя"
+
+# features/weather
+msgctxt "weather"
+msgid "Clear"
+msgstr "Ясно"
+
+msgid "Clear night"
+msgstr "Ясная ночь"
+
+msgid "Mostly clear"
+msgstr "Малооблачно"
+
+msgid "Partly cloudy"
+msgstr "Переменная облачность"
+
+msgid "Overcast"
+msgstr "Пасмурно"
+
+msgid "Fog"
+msgstr "Туман"
+
+msgid "Drizzle"
+msgstr "Морось"
+
+msgid "Freezing drizzle"
+msgstr "Ледяная морось"
+
+msgid "Rain"
+msgstr "Дождь"
+
+msgid "Freezing rain"
+msgstr "Ледяной дождь"
+
+msgid "Snow"
+msgstr "Снег"
+
+msgid "Snow grains"
+msgstr "Снежная крупа"
+
+msgid "Rain showers"
+msgstr "Ливень"
+
+msgid "Snow showers"
+msgstr "Снегопад"
+
+msgid "Thunderstorm"
+msgstr "Гроза"
+
+msgid "Thunderstorm with hail"
+msgstr "Гроза с градом"
+
+msgid "No description"
+msgstr "Нет описания"
+
+msgid "Refresh forecast"
+msgstr "Обновить прогноз"
+
+msgid "{} · cached"
+msgstr "{} · из кэша"
+
+msgid "No connection. Refresh the forecast."
+msgstr "Нет связи. Обнови прогноз."
+
+msgid "Loading forecast…"
+msgstr "Загружаю прогноз…"
+
+msgid "{} · feels like {}"
+msgstr "{} · ощущается как {}"
+
+msgid "Today's low and high"
+msgstr "Минимум и максимум сегодня"
+
+msgid "Humidity"
+msgstr "Влажность"
+
+msgid "{} km/h"
+msgstr "{} км/ч"
+
+msgid "Wind"
+msgstr "Ветер"
+
+msgid "Preview"
+msgstr "Предпросмотр"
+
+msgid "Now"
+msgstr "Сейчас"
+
+msgid "Winter"
+msgstr "Зима"
+
+msgid "Spring"
+msgstr "Весна"
+
+msgid "Summer"
+msgstr "Лето"
+
+msgid "Autumn"
+msgstr "Осень"
+
+msgid "Notifications muted"
+msgstr "Уведомления заглушены"
+
+msgid "Notifications on"
+msgstr "Уведомления включены"
+
+msgid "Copy text"
+msgstr "Скопировать текст"
+
+msgid "Reply…"
+msgstr "Ответить…"
+
+msgid "Send reply"
+msgstr "Отправить ответ"
+
+msgid "{} min ago"
+msgstr "{} мин назад"
+
+msgid "{} h ago"
+msgstr "{} ч назад"
+
+msgid "Turn notifications on"
+msgstr "Включить уведомления"
+
+msgid "Do not disturb"
+msgstr "Не беспокоить"
+
+msgid "Clear history"
+msgstr "Очистить историю"
+
+# features/rail
+msgid "Wallpaper  ·  Ctrl+Super+T"
+msgstr "Обои  ·  Ctrl+Super+T"
+
+msgid "Applications  ·  Super+D\nRight click — styles"
+msgstr "Приложения  ·  Super+D\nПравая кнопка — темы"
+
+msgid "Calendar and tasks"
+msgstr "Календарь и задачи"
+
+msgid "Weather forecast"
+msgstr "Прогноз погоды"
+
+msgid "Player  ·  Super+M\nRight click — pause"
+msgstr "Плеер  ·  Super+M\nПравая кнопка — пауза"
+
+msgid "Controls and tray · right click — session"
+msgstr "Управление и трей · правая кнопка — сеанс"
+
+msgid "Volume · scroll to adjust\nRight click — mute"
+msgstr "Громкость · колесо для регулировки\nПравая кнопка — без звука"
+
+msgid "Notifications  ·  Super+N\nRight click — do not disturb"
+msgstr "Уведомления  ·  Super+N\nПравая кнопка — не беспокоить"
+
+msgid "System load  ·  Super+B"
+msgstr "Нагрузка  ·  Super+B"
+
+# The buttons that skip to the track before and after.
+msgctxt "track"
+msgid "Previous"
+msgstr "Назад"
+
+msgctxt "track"
+msgid "Next"
+msgstr "Вперёд"
+
+msgid "Playback"
+msgstr "Воспроизведение"
+
+msgid "Workspace overview"
+msgstr "Обзор рабочих столов"
+
+msgid "Empty workspace"
+msgstr "Свободный стол"
+
+# features/miku
+msgid "Calendar and events"
+msgstr "Календарь и события"
+
+msgid "Controls  ·  right click — session"
+msgstr "Управление  ·  правая кнопка — сеанс"
+
+msgid "Player  ·  Super+M"
+msgstr "Плеер  ·  Super+M"
+
+msgid "System monitor"
+msgstr "Системный монитор"
+
+msgid "Processor  {}%"
+msgstr "Процессор  {}%"
+
+msgid "Graphics card  {}%"
+msgstr "Видеокарта  {}%"
+
+msgid "Video memory  {} / {} MiB"
+msgstr "Видеопамять  {} / {} МиБ"
+
+msgid "Swap"
+msgstr "Подкачка"
+
+msgid "Local network"
+msgstr "Локальная сеть"
+
+msgid "No network"
+msgstr "Нет сети"
+
+msgid "\n↓ Download   ↑ Upload   ·   KB/s, MB/s, GB/s"
+msgstr "\n↓ Приём   ↑ Отдача   ·   КБ/с, МБ/с, ГБ/с"
+
+msgid "VPN  ·  active tunnels — {}"
+msgstr "VPN  ·  активных туннелей — {}"
+
+msgid "VPN  ·  profiles and connections"
+msgstr "VPN  ·  профили и подключения"

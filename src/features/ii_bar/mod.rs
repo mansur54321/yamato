@@ -257,7 +257,7 @@ fn left_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
         .hexpand(true)
         .max_width_chars(1)
         .ellipsize(pango::EllipsizeMode::End)
-        .label("Стол 1")
+        .label(t!("Desktop {}", 1))
         .build();
     let column = gtk::Box::builder()
         .spacing(8)
@@ -271,7 +271,7 @@ fn left_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     column.set_width_request(WINDOW_NAME_MIN);
 
     let area = gtk::Box::builder().css_classes(["ii-left-area"]).hexpand(true).build();
-    let hint = scroll_hint("light_mode", "Колесо меняет яркость");
+    let hint = scroll_hint("light_mode", t!("Scroll to change brightness"));
     area.append(&hint);
     area.append(&button);
     if !hidden("title") && monitor.geometry().width() >= 1120 { area.append(&column); }
@@ -296,7 +296,7 @@ fn left_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     super::workspaces::on_scroll_steps(&area, move |step| {
         let Some(screen) = s.get::<Screens>().zip(output.as_deref()).and_then(|(screens, o)| screens.for_output(o)) else { return };
         let now = screen.set_percent(screen.percent() - step * BRIGHTNESS_STEP);
-        s.osd().show("光", &format!("Яркость  {now}%"), Some(f64::from(now) / 100.0));
+        s.osd().show("光", &t!("Brightness  {}%", now), Some(f64::from(now) / 100.0));
     });
 
     if let Some(output) = monitor.connector() {
@@ -310,11 +310,11 @@ fn left_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
             let (next_app, next_title) = match niri::active_window_on(&state, &output) {
                 Some(w) => {
                     let class = w.app_id.as_deref().filter(|a| !a.is_empty()).map(str::to_owned);
-                    let fallback = format!("Стол {ws}");
+                    let fallback = t!("Desktop {}", ws);
                     let t = w.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(&fallback).to_owned();
                     (class, t)
                 }
-                None => (None, format!("Стол {ws}")),
+                None => (None, t!("Desktop {}", ws)),
             };
             if last_app.borrow().as_ref() != Some(&next_app) {
                 match next_app.as_deref() {
@@ -381,13 +381,13 @@ fn resources(shell: &Shell) -> gtk::Widget {
     row.connect_query_tooltip(move |_, _, _, _, tooltip| {
         let load = stats_tip.load();
         let m = load.mem;
-        tooltip.set_text(Some(&format!(
-            "Память {} / {}\nПодкачка {} / {}\nCPU {:.0}%",
+        tooltip.set_text(Some(&t!(
+            "Memory {} / {}\nSwap {} / {}\nCPU {}%",
             stats::size(m.used),
             stats::size(m.total),
             stats::size(m.swap_used),
             stats::size(m.swap_total),
-            load.cpu
+            format!("{:.0}", load.cpu)
         )));
         true
     });
@@ -554,7 +554,7 @@ fn clock_group(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Box {
     }
     if width >= 1000 { group.append(&mic_button(shell)); }
     let charge = battery(shell);
-    let power = gtk::Button::builder().child(&charge).tooltip_text("Питание").build();
+    let power = gtk::Button::builder().child(&charge).tooltip_text(t!("Power")).build();
     charge.bind_property("visible", &power, "visible").sync_create().build();
     util::set_pointer(&power);
     shell.anchor_panel("energy", &power);
@@ -622,7 +622,7 @@ fn battery(shell: &Shell) -> gtk::Widget {
             w if b.charging() => format!("\nCharging: {w:.1} W"),
             w => format!("\nDischarging: {w:.1} W"),
         };
-        tooltip.set_text(Some(&format!("Батарея {pct}% · {}{watts}", b.eta())));
+        tooltip.set_text(Some(&format!("{}{watts}", t!("Battery {}% · {}", pct, b.eta()))));
         true
     });
     let weak = pill.downgrade();
@@ -793,7 +793,7 @@ fn right_area(shell: &Shell, monitor: &gdk::Monitor) -> gtk::Widget {
     if !hidden("tray") { row.append(&tray); }
     if monitor.geometry().width() >= 1440 { row.append(&toys::bird(shell)); }
     row.append(&indicators);
-    let hint = scroll_hint("volume_up", "Колесо меняет громкость");
+    let hint = scroll_hint("volume_up", t!("Scroll to change volume"));
     let area = gtk::Box::builder().css_classes(["ii-right-area"]).hexpand(true).build();
     area.append(&row);
     area.append(&hint);
@@ -844,7 +844,7 @@ fn indicators(shell: &Shell) -> gtk::Box {
 
     let layout = gtk::Label::builder().css_classes(["ii-indicator", "ii-layout"]).visible(false).build();
     if !hidden("keyboard") {
-        let key = gtk::Button::builder().child(&layout).tooltip_text("Переключить раскладку").build();
+        let key = gtk::Button::builder().child(&layout).tooltip_text(t!("Switch keyboard layout")).build();
         layout.bind_property("visible", &key, "visible").sync_create().build();
         util::set_pointer(&key);
         let s = shell.clone();
@@ -890,7 +890,7 @@ fn notifications_indicator(shell: &Shell) -> gtk::Widget {
         .build();
     let overlay = gtk::Overlay::builder().child(&glyph).build();
     overlay.add_overlay(&badge);
-    let button = gtk::Button::builder().child(&overlay).tooltip_text("Уведомления").build();
+    let button = gtk::Button::builder().child(&overlay).tooltip_text(t!("Notifications")).build();
     let s = shell.clone();
     util::set_pointer(&button);
     util::on_press(&button, move || { let _ = s.toggle_panel("notifications"); });

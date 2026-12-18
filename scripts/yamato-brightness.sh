@@ -4,6 +4,8 @@
 # while the last one is still talking to the monitor is dropped, so a held key
 # cannot pile up.
 set -euo pipefail
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 
 case ${1:-} in
 up) sign=1 ;;
@@ -21,11 +23,12 @@ flock -n 9 || exit 0
 read -r _ _ _ value max < <(ddcutil getvcp 10 --brief)
 if [[ ! ${value:-} =~ ^[0-9]+$ || ! ${max:-} =~ ^[1-9][0-9]*$ ]]; then
     echo "yamato-brightness: ddcutil could not read VCP 10" >&2
-    notify-send -a yamato -i dialog-error "Яркость" "ddcutil не прочитал яркость"
+    notify-send -a yamato -i dialog-error "$(L "Brightness" "Яркость")" "$(L "ddcutil could not read the brightness" "ddcutil не прочитал яркость")"
     exit 1
 fi
 value=$((value + sign * ((max + 10) / 20)))
 ((value < 1)) && value=1
 ((value > max)) && value=$max
 ddcutil --noverify setvcp 10 "$value"
-"$HOME/.local/bin/yamato-msg" osd 光 "Яркость $((value * 100 / max))%" "$(awk -v v="$value" -v m="$max" 'BEGIN { printf "%.2f", v / m }')"
+"$HOME/.local/bin/yamato-msg" osd 光 "$(L "Brightness $((value * 100 / max))%" "Яркость $((value * 100 / max))%")" \
+    "$(awk -v v="$value" -v m="$max" 'BEGIN { printf "%.2f", v / m }')"

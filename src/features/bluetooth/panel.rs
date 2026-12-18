@@ -106,7 +106,7 @@ pub fn build(shell: &Shell) -> Panel {
             let weak = Rc::downgrade(&view);
             bt.set_powered(on, move |r| {
                 if let (Some(view), Err(e)) = (weak.upgrade(), r) {
-                    view.show_note(&format!("Питание · {e}"));
+                    view.show_note(&t!("Power · {}", e));
                     if view.open.get() {
                         view.render();
                     }
@@ -133,7 +133,7 @@ impl View {
         names.append(&title);
         names.append(&subtitle);
         let power = gtk::Switch::builder().valign(gtk::Align::Center).build();
-        power.set_tooltip_text(Some("Питание адаптера"));
+        power.set_tooltip_text(Some(t!("Adapter power")));
         let head = gtk::Box::builder().css_classes(["bt-head"]).build();
         head.append(&glyph);
         head.append(&names);
@@ -143,8 +143,8 @@ impl View {
         prompt_title.set_wrap(true);
         let prompt_code = label("", &["bt-prompt-code", "mono", "accent"]);
         let prompt_entry = gtk::Entry::builder().css_classes(["net-dns-entry", "bt-prompt-entry", "mono"]).visible(false).build();
-        let confirm = gtk::Button::builder().label("Подтвердить").css_classes(["chip", "bt-confirm"]).build();
-        let reject = gtk::Button::builder().label("Отклонить").css_classes(["chip", "bt-reject"]).build();
+        let confirm = gtk::Button::builder().label(t!("Confirm")).css_classes(["chip", "bt-confirm"]).build();
+        let reject = gtk::Button::builder().label(t!("Reject")).css_classes(["chip", "bt-reject"]).build();
         util::set_pointer(&confirm);
         util::set_pointer(&reject);
         if let Some(bt_c) = bt.clone() {
@@ -190,7 +190,7 @@ impl View {
         prompt_box.append(&prompt_actions);
 
         let known = list();
-        let known_section = section(&label("Мои устройства", &["section-title"]), &scrolled(&known));
+        let known_section = section(&label(t!("My devices"), &["section-title"]), &scrolled(&known));
         let nearby = list();
         let nearby_title = label("", &["section-title"]);
         let nearby_section = section(&nearby_title, &scrolled(&nearby));
@@ -246,7 +246,7 @@ impl View {
             .iter()
             .find(|d| d.path == p.device_path)
             .map(|d| d.name.as_str())
-            .unwrap_or("Устройство Bluetooth");
+            .unwrap_or(t!("Bluetooth device"));
         self.prompt_title.set_label(&format!("{dev}: {}", p.message));
         match &p.code {
             Some(c) => {
@@ -313,15 +313,15 @@ impl View {
         self.known_section.set_visible(state.powered && !known.is_empty());
         self.nearby_section.set_visible(state.powered);
         self.nearby_title.set_label(if state.discovering {
-            "Поиск поблизости…"
+            t!("Searching nearby…")
         } else {
-            "Поблизости"
+            t!("Nearby")
         });
         if state.powered && nearby.is_empty() {
             if state.discovering {
                 self.nearby.append(&crate::util::spinner());
             } else {
-                self.nearby.append(&label("Нет устройств поблизости", &["dim", "bt-empty"]));
+                self.nearby.append(&label(t!("No devices nearby"), &["dim", "bt-empty"]));
             }
         }
     }
@@ -375,11 +375,11 @@ impl View {
             .sensitive(!busy)
             .build();
         main.set_tooltip_text(Some(if device.connected {
-            "Отключить"
+            t!("Disconnect")
         } else if device.paired {
-            "Подключить"
+            t!("Connect")
         } else {
-            "Создать пару и подключить"
+            t!("Pair and connect")
         }));
         if device.connected {
             main.add_css_class("on");
@@ -401,18 +401,18 @@ impl View {
                 .focus_on_click(false)
                 .valign(gtk::Align::Center)
                 .sensitive(!busy)
-                .tooltip_text(if armed { "Нажми ещё раз, чтобы забыть" } else { "Забыть" })
+                .tooltip_text(if armed { t!("Click again to forget") } else { t!("Forget") })
                 .build();
             let (weak, d) = (Rc::downgrade(self), device.clone());
             forget.connect_clicked(move |_| {
                 let Some(view) = weak.upgrade() else { return };
                 if view.armed_forget.borrow().as_deref() == Some(d.path.as_str()) {
                     view.armed_forget.replace(None);
-                    view.run(&d, |bt, d, done| bt.forget(d, done), "Забыть");
+                    view.run(&d, |bt, d, done| bt.forget(d, done), t!("Forget"));
                 } else {
                     let path = d.path.clone();
                     view.armed_forget.replace(Some(path.clone()));
-                    view.show_note(&format!("Нажми на корзину ещё раз, чтобы забыть {}", d.name));
+                    view.show_note(&t!("Click the trash can again to forget {}", d.name));
                     view.render();
                     let w = Rc::downgrade(&view);
                     glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
@@ -435,11 +435,11 @@ impl View {
 
     fn act(self: &Rc<Self>, device: &Device) {
         if device.connected {
-            self.run(device, |bt, d, done| bt.disconnect(d, done), "Отключить");
+            self.run(device, |bt, d, done| bt.disconnect(d, done), t!("Disconnect"));
         } else if device.paired {
-            self.run(device, |bt, d, done| bt.connect(d, done), "Подключить");
+            self.run(device, |bt, d, done| bt.connect(d, done), t!("Connect"));
         } else {
-            self.run(device, |bt, d, done| bt.pair(d, done), "Создать пару");
+            self.run(device, |bt, d, done| bt.pair(d, done), t!("Pair"));
         }
     }
 
@@ -481,24 +481,24 @@ impl View {
 
 fn subtitle(state: &State) -> String {
     if !state.available {
-        return "Адаптер не найден".into();
+        return t!("No adapter found").into();
     }
     if !state.powered {
-        return "Выключен".into();
+        return tc!("bluetooth", "Off").into();
     }
     let connected: Vec<_> = state.devices.iter().filter(|d| d.connected).map(|d| d.name.as_str()).collect();
     match connected.as_slice() {
-        [] => "Включён · нет подключений".into(),
-        [one] => format!("Подключено · {one}"),
-        many => format!("Подключено устройств · {}", many.len()),
+        [] => t!("On · no connections").into(),
+        [one] => t!("Connected · {}", one),
+        many => t!("Devices connected · {}", many.len()),
     }
 }
 
 fn detail(device: &Device, busy: bool) -> String {
     if busy {
-        return if device.connected { "Отключение…" } else if device.paired { "Подключение…" } else { "Сопряжение…" }.into();
+        return if device.connected { t!("Disconnecting…") } else if device.paired { t!("Connecting…") } else { t!("Pairing…") }.into();
     }
-    let mut parts = vec![if device.connected { "Подключено" } else if device.paired { "Пара создана" } else { "Нет пары" }.to_owned()];
+    let mut parts = vec![if device.connected { t!("Connected") } else if device.paired { t!("Paired") } else { t!("Not paired") }.to_owned()];
     if let Some(b) = device.battery {
         parts.push(format!("{b}%"));
     }

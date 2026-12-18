@@ -426,7 +426,7 @@ impl View {
             None
         };
         art.set_overflow(gtk::Overflow::Hidden);
-        art.set_tooltip_text(Some("Открыть приложение плеера"));
+        art.set_tooltip_text(Some(t!("Open the player application")));
         util::set_pointer(&art);
         let raise_click = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
         let m_raise = media.clone();
@@ -491,11 +491,11 @@ impl View {
             }
             button
         };
-        let shuffle = button("⇄", "shuffle", "media-shuffle", "Перемешать");
-        let prev = button(PREV, "skip_previous", "media-prev", "Предыдущий трек");
-        let play = button(PLAY, "play_arrow", "media-play", "Воспроизвести");
-        let next = button(NEXT, "skip_next", "media-next", "Следующий трек");
-        let loop_btn = button("↻", "repeat", "media-loop", "Повтор");
+        let shuffle = button("⇄", "shuffle", "media-shuffle", t!("Shuffle"));
+        let prev = button(PREV, "skip_previous", "media-prev", t!("Previous track"));
+        let play = button(PLAY, "play_arrow", "media-play", t!("Play"));
+        let next = button(NEXT, "skip_next", "media-next", t!("Next track"));
+        let loop_btn = button("↻", "repeat", "media-loop", t!("Repeat"));
         shuffle.set_visible(false);
         loop_btn.set_visible(false);
         for b in [&shuffle, &prev, &play, &next, &loop_btn] {
@@ -520,7 +520,7 @@ impl View {
             let top = gtk::Box::builder().css_classes(["studio-caption"]).spacing(8).build();
             top.append(&info);
             let close = gtk::Button::builder().css_classes(["studio-close"]).child(&util::icon("keyboard_arrow_down"))
-                .tooltip_text("Свернуть").valign(gtk::Align::Start).halign(gtk::Align::End).build();
+                .tooltip_text(t!("Collapse")).valign(gtk::Align::Start).halign(gtk::Align::End).build();
             util::set_pointer(&close);
             let s = shell.clone();
             close.connect_clicked(move |_| { let _ = s.close_panel("media"); });
@@ -604,7 +604,7 @@ impl View {
             }
         }
         let empty = gtk::Label::builder()
-            .label("Включи музыку или видео, чтобы управлять воспроизведением")
+            .label(t!("Play music or a video to control playback"))
             .wrap(true).max_width_chars(38).justify(gtk::Justification::Center)
             .css_classes(["media-empty", "dim"])
             .build();
@@ -747,7 +747,7 @@ impl View {
             self.play.remove_css_class(class);
         }
         if !self.ii {
-            self.play.set_tooltip_text(Some(if playing { "Пауза" } else { "Воспроизвести" }));
+            self.play.set_tooltip_text(Some(if playing { t!("Pause") } else { t!("Play") }));
         }
         self.spectrum.set_reveal_child((playing || self.studio) && self.cava.widget().is_visible());
         self.cava.set_running(self.open.get() && playing);

@@ -32,13 +32,13 @@ use state::State;
 
 /// The taskbar, in this order.
 const KINDS: [Kind; 7] = [
-    Kind { id: "crosshair", title: "Прицел", icon: "point_scan", min: (0, 0), resizable: false, center_button: true, clickable: false, card: false },
+    Kind { id: "crosshair", title: m!("Crosshair"), icon: "point_scan", min: (0, 0), resizable: false, center_button: true, clickable: false, card: false },
     Kind { id: "fpsLimiter", title: "MangoHud FPS", icon: "animation", min: (275, 100), resizable: true, center_button: false, clickable: true, card: true },
-    Kind { id: "floatingImage", title: "Изображение", icon: "imagesmode", min: (0, 0), resizable: false, center_button: false, clickable: false, card: true },
-    Kind { id: "recorder", title: "Снимки и запись", icon: "screen_record", min: (310, 130), resizable: true, center_button: false, clickable: true, card: true },
-    Kind { id: "resources", title: "Нагрузка", icon: "browse_activity", min: (300, 200), resizable: true, center_button: false, clickable: true, card: true },
-    Kind { id: "notes", title: "Заметки", icon: "note_stack", min: (300, 200), resizable: true, center_button: true, clickable: true, card: true },
-    Kind { id: "volumeMixer", title: "Микшер", icon: "volume_up", min: (300, 380), resizable: true, center_button: false, clickable: true, card: true },
+    Kind { id: "floatingImage", title: m!("Image"), icon: "imagesmode", min: (0, 0), resizable: false, center_button: false, clickable: false, card: true },
+    Kind { id: "recorder", title: m!("Screenshots and recording"), icon: "screen_record", min: (310, 130), resizable: true, center_button: false, clickable: true, card: true },
+    Kind { id: "resources", title: m!("System load"), icon: "browse_activity", min: (300, 200), resizable: true, center_button: false, clickable: true, card: true },
+    Kind { id: "notes", title: m!("Notes"), icon: "note_stack", min: (300, 200), resizable: true, center_button: true, clickable: true, card: true },
+    Kind { id: "volumeMixer", title: m!("Mixer"), icon: "volume_up", min: (300, 380), resizable: true, center_button: false, clickable: true, card: true },
 ];
 
 /// The closing fade, before the window or the unpinned widgets go.
@@ -303,7 +303,7 @@ impl Overlay {
         for kind in &KINDS {
             let button = gtk::Button::builder()
                 .child(&util::icon(kind.icon))
-                .tooltip_text(kind.title)
+                .tooltip_text(crate::i18n::tr(kind.title))
                 .focus_on_click(false)
                 .css_classes(["overlay-toggle"])
                 .build();
@@ -768,15 +768,15 @@ impl Overlay {
                     let pages = (0..resources::TABS.len()).map(|tab| resources::page(&stats, tab)).collect();
                     self.tabbed(&resources::TABS, pages, |s| &mut s.resources_tab)
                 }
-                None => hint("Нет данных о нагрузке"),
+                None => hint(t!("No load data")),
             },
             "notes" => notes::build(&self.closed),
             "volumeMixer" => match self.shell.get::<Audio>() {
                 Some(audio) => {
                     let pages = vec![audio::overlay_page(&audio, false), audio::overlay_page(&audio, true)];
-                    self.tabbed(&[("media_output", "Вывод"), ("mic", "Ввод")], pages, |s| &mut s.mixer_tab)
+                    self.tabbed(&[("media_output", t!("Output")), ("mic", t!("Input"))], pages, |s| &mut s.mixer_tab)
                 }
-                None => hint("Нет связи с аудиосервером"),
+                None => hint(t!("No connection to the audio server")),
             },
             _ => hint(id),
         }

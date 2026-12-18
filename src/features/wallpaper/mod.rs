@@ -159,8 +159,8 @@ fn build(shell: &Shell) -> Panel {
 
     // Left: "Pick a wallpaper" and the quick folders.
     let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(false).css_classes(["wps-side"]).build();
-    side.append(&gtk::Label::builder().label("Обои").xalign(0.0).css_classes(["wps-title"]).build());
-    let live = gtk::Button::builder().label("Живой фон").css_classes(["wps-place", "wps-live"]).build();
+    side.append(&gtk::Label::builder().label(t!("Wallpaper")).xalign(0.0).css_classes(["wps-title"]).build());
+    let live = gtk::Button::builder().label(t!("Live background")).css_classes(["wps-place", "wps-live"]).build();
     side.append(&live);
     let places_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wps-places"]).build();
     side.append(&gtk::ScrolledWindow::builder().child(&places_box).vexpand(true)
@@ -189,7 +189,7 @@ fn build(shell: &Shell) -> Panel {
     address_stack.add_named(&address, Some("entry"));
     address_bar.append(&address_stack);
     let edit = icon_button("edit", "wps-address-button");
-    edit.set_tooltip_text(Some("Изменить путь"));
+    edit.set_tooltip_text(Some(t!("Edit the path")));
     address_bar.append(&edit);
     main.append(&address_bar);
 
@@ -222,19 +222,19 @@ fn build(shell: &Shell) -> Panel {
         .css_classes(["wps-toolbar"])
         .build();
     let picker = icon_button("open_in_new", "wps-tool");
-    picker.set_tooltip_text(Some("Выбрать файл"));
+    picker.set_tooltip_text(Some(t!("Choose a file")));
     let random = icon_button("ifl", "wps-tool");
-    random.set_tooltip_text(Some("Случайные обои из этой папки"));
+    random.set_tooltip_text(Some(t!("Random wallpaper from this folder")));
     let inspect = icon_button("fullscreen", "wps-tool");
-    inspect.set_tooltip_text(Some("Предпросмотр · пробел или правая кнопка"));
+    inspect.set_tooltip_text(Some(t!("Preview · Space or right click")));
     let konachan = icon_button("cloud_download", "wps-tool");
-    konachan.set_tooltip_text(Some("Случайные обои с Konachan"));
+    konachan.set_tooltip_text(Some(t!("Random wallpaper from Konachan")));
     let mode_button = icon_button("dark_mode", "wps-tool");
-    mode_button.set_tooltip_text(Some("Светлая или тёмная палитра ii"));
+    mode_button.set_tooltip_text(Some(t!("Light or dark ii palette")));
     let mode = mode_button.child().and_downcast::<gtk::Label>().expect("icon label");
-    let search = gtk::Entry::builder().placeholder_text("Найти обои").css_classes(["wps-search"]).build();
+    let search = gtk::Entry::builder().placeholder_text(t!("Search wallpapers")).css_classes(["wps-search"]).build();
     let close = icon_button("close", "wps-tool");
-    close.set_tooltip_text(Some("Закрыть галерею"));
+    close.set_tooltip_text(Some(t!("Close the gallery")));
     for w in [picker.upcast_ref::<gtk::Widget>(), random.upcast_ref(), konachan.upcast_ref(), mode_button.upcast_ref(), inspect.upcast_ref(), search.upcast_ref(), close.upcast_ref()] {
         toolbar.append(w);
     }
@@ -261,10 +261,10 @@ fn build(shell: &Shell) -> Panel {
     let leave = icon_button("grid_view", "wps-tool");
     let prev = icon_button("chevron_left", "wps-tool");
     let next = icon_button("chevron_right", "wps-tool");
-    let apply = gtk::Button::builder().label("Применить").css_classes(["chip", "wps-apply"]).build();
-    leave.set_tooltip_text(Some("Вернуться к галерее · Esc"));
-    prev.set_tooltip_text(Some("Назад · ←"));
-    next.set_tooltip_text(Some("Вперёд · →"));
+    let apply = gtk::Button::builder().label(t!("Apply")).css_classes(["chip", "wps-apply"]).build();
+    leave.set_tooltip_text(Some(t!("Back to the gallery · Esc")));
+    prev.set_tooltip_text(Some(t!("Previous · ←")));
+    next.set_tooltip_text(Some(t!("Next · →")));
     for w in [leave.upcast_ref::<gtk::Widget>(), prev.upcast_ref(), caption.upcast_ref(), next.upcast_ref(), apply.upcast_ref()] {
         strip.append(w);
     }
@@ -481,9 +481,9 @@ fn build(shell: &Shell) -> Panel {
     });
     let focus = gtk::EventControllerFocus::new();
     let s = search.clone();
-    focus.connect_enter(move |_| s.set_placeholder_text(Some("Найти обои")));
+    focus.connect_enter(move |_| s.set_placeholder_text(Some(t!("Search wallpapers"))));
     let s = search.clone();
-    focus.connect_leave(move |_| s.set_placeholder_text(Some("Нажмите / для поиска")));
+    focus.connect_leave(move |_| s.set_placeholder_text(Some(t!("Press / to search"))));
     search.add_controller(focus);
 
     // ii's key map, ahead of the entries.
@@ -671,7 +671,7 @@ impl State {
             let entries = gio::spawn_blocking(move || list(&dir)).await.ok().flatten();
             let Some(s) = weak.upgrade().filter(|s| s.load_gen.get() == generation) else { return };
             let Some(entries) = entries else {
-                s.empty.set_label("Не удалось прочитать папку. Выбери другую.");
+                s.empty.set_label(t!("Could not read the folder. Pick another one."));
                 s.empty.set_visible(true);
                 return;
             };
@@ -697,9 +697,9 @@ impl State {
         let current = shown.iter().position(|e| e.path == *self.wallpaper.borrow()).unwrap_or(0) as u32;
         self.current.set(current);
         self.empty.set_label(if query.is_empty() {
-            "В этой папке нет изображений"
+            t!("No images in this folder")
         } else {
-            "Ничего не нашлось. Esc очистит поиск."
+            t!("Nothing found. Esc clears the search.")
         });
         self.empty.set_visible(shown.is_empty());
         self.shown.replace(shown);
@@ -719,7 +719,7 @@ impl State {
         let crumb = self.crumb.borrow().clone();
         let dir = self.dir.borrow().clone();
         let (parts, current) = if let Some(name) = album_name(&dir) {
-            (vec![("Темы".into(), crate::style::styles_dir()), (name, dir)], 1)
+            (vec![(t!("Styles").into(), crate::style::styles_dir()), (name, dir)], 1)
         } else {
             (crumb_parts(&crumb), crumb_parts(&dir).len() - 1)
         };
@@ -839,8 +839,8 @@ impl State {
             item.name.set_label(&entry.name);
         }
         item.root.set_tooltip_text(if entry.is_dir { None } else if responsive {
-            Some("Реагирует на звук · Пробел для просмотра")
-        } else { Some("Пробел или правая кнопка для просмотра") });
+            Some(t!("Reacts to sound · Space to preview"))
+        } else { Some(t!("Space or right click to preview")) });
         item.picture.set_visible(!entry.is_dir);
         item.folder.set_visible(entry.is_dir);
         if entry.is_dir {
@@ -977,7 +977,7 @@ impl State {
         self.spectrum.set_child(gtk::Widget::NONE);
         let name = if album_name(&self.dir.borrow()).is_some() { title(&entry.name) } else { &entry.name };
         if let Some(motif) = super::media::frequency::motif(Path::new(&entry.path)) {
-            self.caption.set_label(&format!("{name}  ·  {motif}  ·  В такт музыке"));
+            self.caption.set_label(&t!("{}  ·  {}  ·  In time with the music", name, motif));
         } else {
             self.caption.set_label(name);
         }
@@ -1015,7 +1015,7 @@ impl State {
                     }
                 }
                 if !s.apply_preview.is_sensitive() {
-                    s.caption.set_label("Не удалось открыть изображение");
+                    s.caption.set_label(t!("Could not open the image"));
                 }
                 s.decoding.set(false);
                 return;
@@ -1204,13 +1204,13 @@ fn colors_path() -> PathBuf {
 fn places() -> Vec<(&'static str, &'static str, Option<PathBuf>)> {
     let special = |d| glib::user_special_dir(d);
     let mut places = vec![
-        ("home", "Домашняя", Some(glib::home_dir())),
-        ("docs", "Документы", special(glib::UserDirectory::Documents)),
-        ("download", "Загрузки", special(glib::UserDirectory::Downloads)),
-        ("image", "Изображения", Some(pictures())),
-        ("movie", "Видео", special(glib::UserDirectory::Videos)),
+        ("home", tc!("folder", "Home"), Some(glib::home_dir())),
+        ("docs", t!("Documents"), special(glib::UserDirectory::Documents)),
+        ("download", t!("Downloads"), special(glib::UserDirectory::Downloads)),
+        ("image", t!("Pictures"), Some(pictures())),
+        ("movie", t!("Videos"), special(glib::UserDirectory::Videos)),
         ("", "---", None),
-        ("wallpaper", "Мои обои", Some(default_dir())),
+        ("wallpaper", t!("My wallpapers"), Some(default_dir())),
     ];
     for (name, label) in [("akane", "Akane"), ("dmc", "DMC"), ("fuyu", "Fuyu"), ("ii", "ii"),
         ("kami", "Kami"), ("miku", "Miku"), ("nagi", "Nagi"), ("shinigami", "Shinigami"),
@@ -1266,8 +1266,8 @@ pub(super) fn cover(shell: &Shell) -> gtk::Picture {
 
 pub(super) fn title(name: &str) -> &str {
     match name {
-        "room.jpg" => "Зимний вечер",
-        "street.jpg" => "Снежная улица",
+        "room.jpg" => t!("Winter evening"),
+        "street.jpg" => t!("Snowy street"),
         _ => name.split_once(" - ").map_or(name, |(label, _)| label),
     }
 }

@@ -2,6 +2,8 @@
 # Toggle a recording of the selected area or the focused output. The recorder
 # owns its file until it handles SIGINT, including when the shell restarts.
 set -euo pipefail
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 umask 077
 
 usage() {
@@ -26,7 +28,7 @@ selector=$run/yamato-record.select
 log=$run/yamato-record.log
 
 notify() {
-    notify-send -a Yamato -i "$1" "Запись экрана" "$2" 2>/dev/null || :
+    notify-send -a Yamato -i "$1" "$(L "Screen recording" "Запись экрана")" "$2" 2>/dev/null || :
 }
 
 fail() {
@@ -81,15 +83,15 @@ if active; then
         [[ -e /proc/$pid/exe ]] || break
         sleep .1
     done
-    if active; then fail "Не удалось остановить запись. Подробности в $log"; fi
+    if active; then fail "$(L "Could not stop the recording. Details in $log" "Не удалось остановить запись. Подробности в $log")"; fi
     rm -f -- "$pidfile"
     bar stop
-    [[ -s $file ]] || fail "Запись пуста. Подробности в $log"
+    [[ -s $file ]] || fail "$(L "The recording is empty. Details in $log" "Запись пуста. Подробности в $log")"
     if command -v ffprobe >/dev/null; then
         streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$file" 2>>"$log") || streams=
-        [[ $streams == *video* ]] || fail "Не удалось прочитать видео. Файл оставлен в $file"
+        [[ $streams == *video* ]] || fail "$(L "Could not read the video. The file is kept at $file" "Не удалось прочитать видео. Файл оставлен в $file")"
         if [[ $expected != none && $streams != *audio* ]]; then
-            notify dialog-warning "Видео сохранено без звука: $file"
+            notify dialog-warning "$(L "Video saved without sound: $file" "Видео сохранено без звука: $file")"
             exit 1
         fi
     fi
@@ -102,19 +104,19 @@ if active; then
             rm -f -- "$tmp"
         fi
     fi
-    notify media-record "Сохранено: $file"
+    notify media-record "$(L "Saved: $file" "Сохранено: $file")"
     exit 0
 fi
 if [[ -e $pidfile ]]; then
     rm -f -- "$pidfile"
     bar stop
-    notify dialog-warning "Предыдущая запись прервалась. Подробности в $log"
+    notify dialog-warning "$(L "The previous recording was interrupted. Details in $log" "Предыдущая запись прервалась. Подробности в $log")"
     exit 1
 fi
 if [[ $mode == stop ]]; then bar stop; exit 0; fi
 
 if [[ $mode == region ]]; then
-    command -v slurp >/dev/null || fail "Не найден slurp"
+    command -v slurp >/dev/null || fail "$(L "slurp not found" "Не найден slurp")"
     tmp=$(mktemp "$run/yamato-area.XXXXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
     slurp -f '%w %h %x %y' >"$tmp" 9>&- &
@@ -129,38 +131,39 @@ if [[ $mode == region ]]; then
     (( rc == 0 )) || exit 0
     geometry=$(<"$tmp")
     rm -f -- "$tmp"; trap - EXIT
-    [[ $geometry =~ ^[0-9]+\ [0-9]+\ -?[0-9]+\ -?[0-9]+$ ]] || fail "Некорректная область"
+    [[ $geometry =~ ^[0-9]+\ [0-9]+\ -?[0-9]+\ -?[0-9]+$ ]] || fail "$(L "Invalid region" "Некорректная область")"
     read -r w h x y <<< "$geometry"
     # H.264 4:2:0 requires even sides, always round inward.
     w=$((w - w % 2)); h=$((h - h % 2))
-    (( w >= 2 && h >= 2 )) || fail "Слишком маленькая область"
-    target="Область $w×$h"
+    (( w >= 2 && h >= 2 )) || fail "$(L "The region is too small" "Слишком маленькая область")"
+    target="$(L "Region $w×$h" "Область $w×$h")"
 else
     if [[ -n ${NIRI_SOCKET:-} ]]; then
         output=$(niri msg --json focused-output | jq -er '.name // empty') || output=
     else
         output=$(hyprctl -j monitors | jq -er 'first(.[] | select(.focused) | .name)') || output=
     fi
-    [[ -n $output ]] || fail "Не найден активный монитор"
-    target="Весь экран $output"
+    [[ -n $output ]] || fail "$(L "No active monitor found" "Не найден активный монитор")"
+    target="$(L "Full screen $output" "Весь экран $output")"
 fi
 
 base=$(xdg-user-dir VIDEOS 2>/dev/null || :)
 dir=${base:-$HOME/Videos}/Recordings
-mkdir -p "$dir" || fail "Не удалось открыть $dir"
+mkdir -p "$dir" || fail "$(L "Could not open $dir" "Не удалось открыть $dir")"
 file=$dir/recording_$(date +%Y-%m-%d_%H-%M-%S_%3N)
 if [[ $mode == region ]]; then file+=.mp4; else file+=.mkv; fi
-[[ ! -e $file ]] || fail "Файл уже существует: $file"
+[[ ! -e $file ]] || fail "$(L "File already exists: $file" "Файл уже существует: $file")"
 
 case $sound in
-    none)   title="без звука" ;;
-    system) title="системный звук"; source=default_output ;;
-    mic)    title="микрофон"; source=default_input ;;
-    both)   title="звук системы и микрофон"; source='default_output|default_input' ;;
+    none)   title="$(L "no sound" "без звука")" ;;
+    system) title="$(L "system sound" "системный звук")"; source=default_output ;;
+    mic)    title="$(L "microphone" "микрофон")"; source=default_input ;;
+    both)   title="$(L "system sound and microphone" "звук системы и микрофон")"; source='default_output|default_input' ;;
 esac
 if [[ $sound == mic || $sound == both ]]; then
     mic=$(pactl get-default-source 2>/dev/null || :)
-    [[ -n $mic && $mic != *.monitor ]] || fail "Нет микрофона. Выберите устройство ввода или запись без микрофона."
+    [[ -n $mic && $mic != *.monitor ]] || fail "$(L "No microphone. Choose an input device or record without the microphone." \
+        "Нет микрофона. Выберите устройство ввода или запись без микрофона.")"
 fi
 
 # wf-recorder accepts one audio device. For mixed sound, a temporary private
@@ -188,7 +191,7 @@ if command -v gpu-screen-recorder >/dev/null && [[ ${YAMATO_TEST:-0} != 1 ]]; th
     args+=(-o "$file")
 else
     recorder=wf-recorder
-    command -v "$recorder" >/dev/null || fail "Не найден рекордер"
+    command -v "$recorder" >/dev/null || fail "$(L "No recorder found" "Не найден рекордер")"
     if [[ $mode == region ]]; then args=(-g "$x,$y ${w}x${h}"); else args=(-o "$output"); fi
     # A still desktop may never send a damage event. Recording it must still
     # produce frames for the full duration, including over a narration.
@@ -196,7 +199,7 @@ else
     if [[ $sound != none ]]; then
         if [[ $sound != mic ]]; then
             sink=$(pactl get-default-sink 2>/dev/null || :)
-            [[ -n $sink ]] || fail "Нет устройства вывода звука"
+            [[ -n $sink ]] || fail "$(L "No audio output device" "Нет устройства вывода звука")"
         fi
         case $sound in
             mic) device=$mic ;;
@@ -204,11 +207,11 @@ else
             both)
                 trap cleanup_mix EXIT
                 mix=yamato_record_$$
-                id=$(pactl load-module module-null-sink "sink_name=$mix" rate=48000 channels=2) || fail "Не удалось создать микшер"
+                id=$(pactl load-module module-null-sink "sink_name=$mix" rate=48000 channels=2) || fail "$(L "Could not create the mixer" "Не удалось создать микшер")"
                 modules+=("$id")
                 for input in "$sink.monitor" "$mic"; do
                     id=$(pactl load-module module-loopback "source=$input" "sink=$mix" latency_msec=20 \
-                        source_dont_move=true sink_dont_move=true) || fail "Не удалось подключить звук"
+                        source_dont_move=true sink_dont_move=true) || fail "$(L "Could not connect the sound" "Не удалось подключить звук")"
                     modules=("$id" "${modules[@]}")
                 done
                 device=$mix.monitor
@@ -236,7 +239,7 @@ capture() {
     if flock -n 9 && [[ -f $pidfile && $(head -n1 "$pidfile") == "$pid" ]]; then
         rm -f -- "$pidfile"
         bar stop
-        notify dialog-warning "Запись прервалась. Подробности в $log"
+        notify dialog-warning "$(L "The recording was interrupted. Details in $log" "Запись прервалась. Подробности в $log")"
     fi
 }
 capture </dev/null >"$log" 2>&1 &
@@ -247,7 +250,7 @@ trap - EXIT
 sleep .4
 if ! active; then
     rm -f -- "$pidfile"
-    fail "$recorder не запустился. Подробности в $log"
+    fail "$(L "$recorder did not start. Details in $log" "$recorder не запустился. Подробности в $log")"
 fi
 bar start
 exec 9>&-

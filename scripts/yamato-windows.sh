@@ -2,6 +2,8 @@
 # Window switcher in fuzzel: every window as "workspace · class · title", Enter
 # focuses it. Stands in for the quickshell overview (Super+Tab).
 set -euo pipefail
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 
 if pids=$(pidof fuzzel); then
     read -ra pids <<<"$pids"
@@ -26,7 +28,7 @@ else
 fi
 [[ -n $list ]] || exit 0
 
-args=(--dmenu --index --prompt "окна  ")
+args=(--dmenu --index --prompt "$(L "windows  " "окна  ")")
 cfg=$HOME/.config/yamato/current/fuzzel.ini
 [[ -f $cfg ]] && args+=(--config "$cfg")
 i=$(cut -f2- <<<"$list" | fuzzel "${args[@]}") || exit 0

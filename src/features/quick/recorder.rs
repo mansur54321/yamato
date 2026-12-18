@@ -11,12 +11,12 @@ use gtk::{glib, prelude::*};
 use std::{cell::Cell, rc::Rc};
 
 const TARGETS: [(&str, &str, &str); 2] =
-    [("full", "desktop_windows", "Весь экран"), ("region", "screenshot_region", "Область")];
+    [("full", "desktop_windows", m!("Entire screen")), ("region", "screenshot_region", m!("Area"))];
 const SOUND: [(&str, &str, &str); 4] = [
-    ("none", "volume_off", "Без звука"),
-    ("system", "volume_up", "Звук системы"),
-    ("mic", "mic", "Микрофон"),
-    ("both", "spatial_audio", "Система и микрофон"),
+    ("none", "volume_off", m!("No sound")),
+    ("system", "volume_up", m!("System sound")),
+    ("mic", "mic", m!("Microphone")),
+    ("both", "spatial_audio", m!("System and microphone")),
 ];
 
 pub(super) fn init(shell: &Shell, rec: &Rc<Recording>) {
@@ -36,6 +36,7 @@ pub(super) fn init(shell: &Shell, rec: &Rc<Recording>) {
 
 fn choices<const N: usize>(items: [(&str, &str, &str); N]) -> [gtk::ToggleButton; N] {
     let buttons = items.map(|(_, glyph, label)| {
+        let label = crate::i18n::tr(label);
         let row = gtk::Box::builder().spacing(9).build();
         row.append(&util::icon(glyph));
         row.append(&gtk::Label::new(Some(label)));
@@ -56,12 +57,12 @@ fn build(shell: &Shell, rec: &Rc<Recording>, desired: &Rc<Cell<Option<usize>>>) 
     let header = gtk::Box::builder().spacing(10).build();
     header.append(&util::icon("videocam"));
     let title =
-        gtk::Label::builder().label("Запись экрана").hexpand(true).xalign(0.).css_classes(["panel-title"]).build();
+        gtk::Label::builder().label(t!("Screen recording")).hexpand(true).xalign(0.).css_classes(["panel-title"]).build();
     header.append(&title);
     let close = gtk::Button::builder()
         .child(&util::icon("close"))
         .css_classes(["icon-button"])
-        .tooltip_text("Закрыть · Esc")
+        .tooltip_text(t!("Close · Esc"))
         .build();
     util::set_pointer(&close);
     header.append(&close);
@@ -74,7 +75,7 @@ fn build(shell: &Shell, rec: &Rc<Recording>, desired: &Rc<Cell<Option<usize>>>) 
     }
     targets[0].set_active(true);
     options.append(&row);
-    options.append(&gtk::Label::builder().label("Звук").xalign(0.).css_classes(["section-title"]).build());
+    options.append(&gtk::Label::builder().label(t!("Sound")).xalign(0.).css_classes(["section-title"]).build());
     let sounds = choices(SOUND);
     let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(6).column_spacing(6).build();
     for (i, b) in sounds.iter().enumerate() {
@@ -107,16 +108,16 @@ fn build(shell: &Shell, rec: &Rc<Recording>, desired: &Rc<Cell<Option<usize>>>) 
             let active = status.active();
             options.set_visible(!active);
             if active {
-                title.set_label(&format!("Идёт запись  ·  {}", status.elapsed_text()));
+                title.set_label(&t!("Recording  ·  {}", status.elapsed_text()));
             } else {
-                title.set_label("Запись экрана");
+                title.set_label(t!("Screen recording"));
             }
             let text = if active {
-                "Остановить и сохранить"
+                t!("Stop and save")
             } else if region.is_active() {
-                "Выбрать область"
+                t!("Select area")
             } else {
-                "Начать запись"
+                t!("Start recording")
             };
             icon.set_label(if active { "stop" } else { "fiber_manual_record" });
             label.set_label(text);

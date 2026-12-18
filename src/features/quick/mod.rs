@@ -170,12 +170,12 @@ impl Toggle {
 }
 
 fn on_off(on: bool) -> &'static str {
-    if on { "Включено" } else { "Выключено" }
+    if on { t!("On") } else { t!("Off") }
 }
 
 fn wifi(t: Rc<Toggle>, shell: &Shell) {
     let Some(network) = shell.get::<crate::features::network::Network>() else {
-        t.set(false, "Нет связи");
+        t.set(false, t!("No connection"));
         t.button.set_sensitive(false);
         return;
     };
@@ -184,13 +184,13 @@ fn wifi(t: Rc<Toggle>, shell: &Shell) {
         let Some(t) = weak.upgrade() else { return glib::ControlFlow::Break };
         if !s.available {
             t.button.set_sensitive(false);
-            t.set(false, "Нет связи");
+            t.set(false, t!("No connection"));
         } else {
             let on = s.wireless_enabled.unwrap_or(false);
             let hw = s.wireless_hw_enabled.unwrap_or(true);
             t.button.set_sensitive(hw);
             t.button.set_visible(hw || on);
-            t.set(on && hw, if hw { on_off(on) } else { "Заблокировано" });
+            t.set(on && hw, if hw { on_off(on) } else { t!("Blocked") });
         }
         glib::ControlFlow::Continue
     };
@@ -219,7 +219,7 @@ fn wifi(t: Rc<Toggle>, shell: &Shell) {
 fn bluetooth(t: Rc<Toggle>, shell: &Shell) {
     let Some(bt) = shell.get::<crate::features::bluetooth::Bluetooth>() else {
         t.button.set_sensitive(false);
-        return t.set(false, "Нет адаптера");
+        return t.set(false, t!("No adapter"));
     };
     let weak = Rc::downgrade(&t);
     let render = move |state: &crate::features::bluetooth::State| {
@@ -227,7 +227,7 @@ fn bluetooth(t: Rc<Toggle>, shell: &Shell) {
         t.button.set_sensitive(state.available);
         t.button.set_visible(state.available);
         if !state.available {
-            t.set(false, "Нет адаптера");
+            t.set(false, t!("No adapter"));
         } else {
             t.set(state.powered, on_off(state.powered));
         }
@@ -258,7 +258,7 @@ fn bluetooth(t: Rc<Toggle>, shell: &Shell) {
 fn mic(t: Rc<Toggle>, shell: &Shell) {
     let Some(audio) = shell.get::<Audio>() else {
         t.button.set_sensitive(false);
-        return t.set(false, "Нет входа");
+        return t.set(false, t!("No input"));
     };
     let a = audio.clone();
     t.button.connect_clicked(move |_| {
@@ -273,7 +273,7 @@ fn mic(t: Rc<Toggle>, shell: &Shell) {
         t.button.set_visible(state.source.is_some());
         match &state.source {
             Some(src) => t.set(!src.mute, on_off(!src.mute)),
-            None => t.set(false, "Нет входа"),
+            None => t.set(false, t!("No input")),
         }
         glib::ControlFlow::Continue
     };
@@ -294,7 +294,7 @@ fn mic(t: Rc<Toggle>, shell: &Shell) {
 }
 
 fn awake(t: Rc<Toggle>) {
-    t.set(false, "Выключено");
+    t.set(false, t!("Off"));
     let weak = Rc::downgrade(&t);
     let toggle = crate::features::sidebar_right::toggles::idle_action(move |on, hint| {
         if let Some(t) = weak.upgrade() { t.set(on, hint); }
@@ -309,10 +309,10 @@ fn warp(t: Rc<Toggle>) -> Rc<dyn Fn()> {
         run(&["warp-cli", "--accept-tos", "status"], move |ok, out| {
             let Some(t) = weak.upgrade() else { return };
             if !ok || out.contains("daemon") {
-                t.set(false, "Нет связи");
+                t.set(false, t!("No connection"));
             } else {
                 let on = out.contains("Connected");
-                t.set(on, if on { "Подключён" } else { "Отключён" });
+                t.set(on, if on { tc!("vpn", "Connected") } else { tc!("vpn", "Disconnected") });
             }
         });
     });
@@ -427,7 +427,7 @@ pub fn recording(shell: &Shell, _monitor: &gtk::gdk::Monitor) -> gtk::Widget {
     let button = gtk::Button::builder()
         .css_classes(["module", "recording"])
         .child(&row)
-        .tooltip_text("Остановить и сохранить запись")
+        .tooltip_text(t!("Stop and save the recording"))
         .visible(false)
         .build();
     util::set_pointer(&button);

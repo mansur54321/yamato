@@ -196,14 +196,14 @@ fn build(shell: &Shell) -> Panel {
     icon.add_css_class("ov-search-icon");
     icon.set_valign(gtk::Align::Center);
     let entry = gtk::Entry::builder()
-        .placeholder_text("Поиск и команды")
+        .placeholder_text(t!("Search and commands"))
         .hexpand(true)
         .css_classes(["ov-entry"])
         .valign(gtk::Align::Center)
         .build();
     entry.set_width_request(WIDTH_COLLAPSED as i32);
-    let lens = icon_button("image_search", "Google Lens · выбранная область будет отправлена в Google");
-    let music = icon_button("music_cast", "Распознать музыку");
+    let lens = icon_button("image_search", t!("Google Lens · the selected area will be sent to Google"));
+    let music = icon_button("music_cast", t!("Recognize music"));
     let bar = gtk::Box::builder().css_classes(["ov-bar"]).spacing(6).build();
     bar.append(&icon);
     bar.append(&entry);
@@ -583,7 +583,7 @@ impl State {
         let math = self.math.borrow();
         let scripts = self.scripts.borrow();
         let rates = self.rates.borrow();
-        let rates_note = if self.rates_failed.get() { "Нацбанк РК не ответил" } else { "Загружаю курс на сегодня…" };
+        let rates_note = if self.rates_failed.get() { t!("The National Bank of Kazakhstan did not respond") } else { t!("Loading today's rates…") };
         let src = search::Sources {
             apps: &apps,
             windows: &windows,
@@ -642,7 +642,7 @@ impl State {
         }
         if shown && total == 0 {
             let empty = gtk::Label::builder()
-                .label("Ничего не найдено")
+                .label(t!("Nothing found"))
                 .css_classes(["dim", "ov-empty"])
                 .margin_top(14)
                 .margin_bottom(14)
@@ -752,8 +752,8 @@ impl State {
             .build();
         if !item.kind.is_empty() && item.kind != "App" {
             let kind = match item.kind.as_str() {
-                "Action" => "Действие", "Command" => "Команда", "Math result" => "Результат",
-                "Emoji" => "Эмодзи", "Web search" => "Поиск в интернете", "Currency" => "Валюта",
+                "Action" => t!("Action"), "Command" => t!("Command"), "Math result" => t!("Math result"),
+                "Emoji" => t!("Emoji"), "Web search" => t!("Web search"), "Currency" => t!("Currency"),
                 other => other,
             };
             text.append(&label(kind, &["ov-item-type"]));
@@ -783,15 +783,15 @@ impl State {
 
         if !item.verb.is_empty() {
             let action = match item.verb.as_str() {
-                "Run" => "Запустить", "Open" => "Открыть", "Copy" => "Копировать",
-                "Focus" => "Перейти", "Search" => "Найти", other => other,
+                "Run" => t!("Run"), "Open" => t!("Open"), "Copy" => t!("Copy"),
+                "Focus" => tc!("verb", "Focus"), "Search" => tc!("verb", "Search"), other => other,
             };
             let verb = label(action, &["ov-verb"]);
             verb.set_valign(gtk::Align::Center);
             body.append(&verb);
         }
         if !item.actions.is_empty() && matches!(&item.run, Run::App(..)) {
-            let button = icon_button("more_horiz", "Действия приложения");
+            let button = icon_button("more_horiz", t!("Application actions"));
             let (actions, weak) = (item.actions.clone(), Rc::downgrade(self));
             button.connect_clicked(move |b| {
                 if let Some(state) = weak.upgrade() { state.application_menu(b, &actions); }
@@ -1310,9 +1310,9 @@ impl State {
     fn show_songrec(&self, result: Option<&str>) {
         let busy = self.songrec.borrow().is_some();
         let hint = if busy {
-            "Остановить распознавание"
+            t!("Stop recognition")
         } else {
-            "Распознать музыку"
+            t!("Recognize music")
         };
         if busy {
             let bars = gtk::Box::builder().spacing(2).halign(gtk::Align::Center)
@@ -1328,13 +1328,13 @@ impl State {
         self.music.set_tooltip_text(Some(hint));
         self.music.update_property(&[gtk::accessible::Property::Label(hint)]);
         self.entry.set_placeholder_text(Some(if busy {
-            "Слушаю… Нажми на волну для отмены"
+            t!("Listening… Click the wave to cancel")
         } else if let Some(result) = result {
             result
         } else if launcher::enabled(&self.shell) {
-            "Найти приложение или окно"
+            t!("Find an application or a window")
         } else {
-            "Поиск и команды"
+            t!("Search and commands")
         }));
     }
 
@@ -1347,7 +1347,7 @@ impl State {
         let proc = match gio::Subprocess::newv(&["yamato-songrec".as_ref()], gio::SubprocessFlags::STDOUT_PIPE) {
             Ok(p) => p,
             Err(e) => {
-                self.shell.notify("Не удалось распознать трек", &format!("yamato-songrec: {e}"));
+                self.shell.notify(t!("Could not recognize the track"), &format!("yamato-songrec: {e}"));
                 return;
             }
         };
@@ -1362,7 +1362,7 @@ impl State {
             s.songrec.take();
             let title = output.ok().and_then(|(out, _)| out);
             let text = title.as_deref().map(str::trim).filter(|v| !v.is_empty());
-            s.show_songrec(text.or(Some("Не удалось распознать трек")));
+            s.show_songrec(text.or(Some(t!("Could not recognize the track"))));
         });
     }
 }

@@ -68,7 +68,7 @@ fn show_style(shell: &Shell, badge: &PopBin, emblem: &gtk::Label) {
     let name = shell.style().current();
     let title = non_empty(&meta.title).unwrap_or(&name);
     let tip = match &meta.pair {
-        Some(pair) => format!("{title}\nТемы  ·  Super+Alt+W\nСредняя кнопка — {pair}"),
+        Some(pair) => t!("{}\nStyles  ·  Super+Alt+W\nMiddle click — {}", title, pair),
         None => title.to_owned(),
     };
     badge.set_tooltip_text(Some(&tip));

@@ -17,6 +17,8 @@
 #   yamato-lock-info wave                 live spectrum wave from yamato-msg
 #   yamato-lock-info frames DIR [MS]      ASCII animation frames from DIR/*.txt
 set -u
+# shellcheck source=scripts/i18n.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/i18n.sh" 2>/dev/null || L() { printf '%s' "$1"; }
 LC_ALL=C.UTF-8
 
 frame=${XDG_RUNTIME_DIR:-/tmp}/yamato-lock-cava
@@ -184,7 +186,7 @@ EOF
 type)
     notes=(
         "present day. present time."
-        "все соединены."
+        "$(L "everyone is connected." "все соединены.")"
         "close the world. open the next."
     )
     file=${2:-}
@@ -451,7 +453,7 @@ companion)
             if ((music)); then
                 (( (ms / 450) % 2 )) && note=' ♪' || note=' ♫'
             elif ((ms % 43000 > 40500)); then
-                note=' угу~'
+                note="$(L " hoo~" " угу~")"
             fi
             add "   ,___,$note"
             add "   ($eyes)"
@@ -528,7 +530,7 @@ companion)
             if ((music)); then
                 (( (ms / 420) % 2 )) && { talk=' ♪'; eyes='^.^'; } || talk=' ♫'
             elif ((ms % 47000 > 44000)); then
-                talk=' мрр~'
+                talk="$(L " purr~" " мрр~")"
             fi
             add "  $ears$talk"
             add " ( $eyes )"
@@ -547,14 +549,16 @@ status)
     parts=()
     wjson=${XDG_CACHE_HOME:-$HOME/.cache}/yamato/weather.json
     if [[ -r $wjson ]] && command -v jq >/dev/null; then
-        wline=$(jq -r '
+        wline=$(jq -r --arg clear "$(L "clear" "ясно")" --arg cloudy "$(L "cloudy" "облачно")" \
+            --arg fog "$(L "fog" "туман")" --arg rain "$(L "rain" "дождь")" \
+            --arg snow "$(L "snow" "снег")" --arg storm "$(L "thunderstorm" "гроза")" '
             def desc($c):
-                if $c == 0 then "ясно"
-                elif $c <= 3 then "облачно"
-                elif $c == 45 or $c == 48 then "туман"
-                elif ($c >= 51 and $c <= 67) or ($c >= 80 and $c <= 82) then "дождь"
-                elif ($c >= 71 and $c <= 77) or ($c == 85 or $c == 86) then "снег"
-                elif $c >= 95 then "гроза"
+                if $c == 0 then $clear
+                elif $c <= 3 then $cloudy
+                elif $c == 45 or $c == 48 then $fog
+                elif ($c >= 51 and $c <= 67) or ($c >= 80 and $c <= 82) then $rain
+                elif ($c >= 71 and $c <= 77) or ($c == 85 or $c == 86) then $snow
+                elif $c >= 95 then $storm
                 else "" end;
             if .temp != null then
                 "\(.temp | round)°C" + (desc(.code // -1) | if . != "" then " · " + . else "" end)
@@ -576,15 +580,15 @@ status)
     printf -v hr '%(%H)T' -1
     hr=$((10#$hr))
     if ((hr >= 0 && hr < 5)); then
-        mood="глубокая ночь"
+        mood="$(L "late night" "глубокая ночь")"
     elif ((hr < 11)); then
-        mood="утро"
+        mood="$(L "morning" "утро")"
     elif ((hr < 17)); then
-        mood="день"
+        mood="$(L "day" "день")"
     elif ((hr < 22)); then
-        mood="вечер"
+        mood="$(L "evening" "вечер")"
     else
-        mood="ночь"
+        mood="$(L "night" "ночь")"
     fi
     parts+=("$mood")
     out=$(printf ' · %s' "${parts[@]}")

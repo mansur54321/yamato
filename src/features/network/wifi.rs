@@ -51,7 +51,7 @@ impl Wifi {
             .child(&util::icon("refresh"))
             .css_classes(["icon-button"])
             .focus_on_click(false)
-            .tooltip_text("Обновить")
+            .tooltip_text(t!("Refresh"))
             .build();
         let title = gtk::Label::builder()
             .label("Wi-Fi")
@@ -170,7 +170,7 @@ impl Wifi {
                     if ok {
                         wifi.aps.replace(parse_list(&out));
                     } else {
-                        wifi.show_note(&format!("Поиск сетей · {}", first_line(&out)));
+                        wifi.show_note(&t!("Network scan · {}", first_line(&out)));
                     }
                     wifi.render();
                 });
@@ -207,7 +207,7 @@ impl Wifi {
         }
         let aps = self.aps.borrow().clone();
         if self.power.is_active() && aps.is_empty() {
-            self.list.append(&gtk::Label::builder().label("Поблизости нет сетей").xalign(0.0).css_classes(["dim"]).build());
+            self.list.append(&gtk::Label::builder().label(t!("No networks nearby")).xalign(0.0).css_classes(["dim"]).build());
         }
         for ap in &aps {
             self.list.append(&self.row(ap));
@@ -243,7 +243,7 @@ impl Wifi {
             .css_classes(["net-wifi-row"])
             .focus_on_click(false)
             .sensitive(self.busy.borrow().is_none())
-            .tooltip_text(if ap.in_use { "Отключить" } else { "Подключить" })
+            .tooltip_text(if ap.in_use { t!("Disconnect") } else { t!("Connect") })
             .build();
         if ap.in_use {
             button.add_css_class("on");
@@ -259,7 +259,7 @@ impl Wifi {
         row.append(&button);
         if self.asking.borrow().as_deref() == Some(ap.ssid.as_str()) {
             let entry = gtk::PasswordEntry::builder()
-                .placeholder_text("Пароль")
+                .placeholder_text(t!("Password"))
                 .show_peek_icon(true)
                 .activates_default(false)
                 .css_classes(["net-dns-entry", "net-wifi-password"])
@@ -472,11 +472,11 @@ fn first_line(out: &str) -> String {
 
 fn detail(ap: &Ap, busy: bool) -> String {
     if busy {
-        return if ap.in_use { "Отключение…" } else { "Подключение…" }.into();
+        return if ap.in_use { t!("Disconnecting…") } else { t!("Connecting…") }.into();
     }
     let security = if ap.security.is_empty() { "Open" } else { ap.security.as_str() };
     if ap.in_use {
-        format!("Подключено · {security} · {}%", ap.signal)
+        t!("Connected · {} · {}%", security, ap.signal)
     } else {
         format!("{security} · {}%", ap.signal)
     }

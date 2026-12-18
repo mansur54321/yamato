@@ -14,7 +14,7 @@ use crate::{app::Shell, util};
 pub(super) fn resources(shell: &Shell, width: i32) -> gtk::Button {
     let compact = width < 1880;
     let row = gtk::Box::builder().css_classes(["mi-load"]).build();
-    let button = action(shell, "system", "Системный монитор", &row);
+    let button = action(shell, "system", t!("System monitor"), &row);
     button.add_css_class("mi-telemetry");
     if width < 850 {
         row.append(&util::icon("monitoring"));
@@ -49,16 +49,17 @@ pub(super) fn resources(shell: &Shell, width: i32) -> gtk::Button {
     button.set_has_tooltip(true);
     button.connect_query_tooltip(move |_, _, _, _, tip| {
         let sample = stats_tip.load();
-        let mut lines = vec![format!("Процессор  {:.0}%", sample.cpu)];
+        let mut lines = vec![t!("Processor  {}%", format!("{:.0}", sample.cpu))];
         if let Some(gpu) = sample.gpu {
             let temp = sample.gpu_temp.map_or(String::new(), |t| format!("  ·  {t:.0} °C"));
-            lines.push(format!("Видеокарта  {gpu:.0}%{temp}"));
+            lines.push(t!("Graphics card  {}%", format!("{gpu:.0}")) + &temp);
         }
         if let Some((used, total)) = sample.vram_mib {
-            lines.push(format!("Видеопамять  {used} / {total} МиБ"));
+            lines.push(t!("Video memory  {} / {} MiB", used, total));
         }
         let mem = sample.mem;
-        for (name, used, total) in [("Память", mem.used, mem.total), ("Подкачка", mem.swap_used, mem.swap_total)]
+        for (name, used, total) in
+            [(t!("Memory"), mem.used, mem.total), (t!("Swap"), mem.swap_used, mem.swap_total)]
         {
             if total > 0 {
                 lines.push(format!("{name}  {} / {}", system::stats::size(used), system::stats::size(total)));
@@ -98,7 +99,7 @@ pub(super) fn network(shell: &Shell, width: i32) -> gtk::Button {
     let row = gtk::Box::builder().css_classes(["mi-link"]).build();
     let glyph = util::icon("language");
     row.append(&glyph);
-    let button = action(shell, "network", "Сеть", &row);
+    let button = action(shell, "network", t!("Network"), &row);
     button.add_css_class("mi-telemetry");
     if width >= 850 {
         let rates = gtk::Box::builder()
@@ -122,16 +123,16 @@ pub(super) fn network(shell: &Shell, width: i32) -> gtk::Button {
         net.subscribe(move |state| {
             let Some(button) = weak.upgrade() else { return glib::ControlFlow::Break };
             let kind = match (state.status(), state.primary.as_ref().map(|p| &p.link)) {
-                (Status::Connecting, _) => "Подключение",
-                (Status::Limited, _) => "Локальная сеть",
-                (Status::Offline, _) => "Нет сети",
+                (Status::Connecting, _) => t!("Connecting"),
+                (Status::Limited, _) => t!("Local network"),
+                (Status::Offline, _) => t!("No network"),
                 (_, Some(Link::Wifi { .. })) => "Wi-Fi",
                 (_, Some(Link::Wired { .. })) => "Ethernet",
-                _ => "Интернет",
+                _ => t!("Internet"),
             };
             glyph.set_label(network::link_icon(state));
             let rates =
-                if width >= 850 { "\n↓ Приём   ↑ Отдача   ·   КБ/с, МБ/с, ГБ/с" } else { "" };
+                if width >= 850 { t!("\n↓ Download   ↑ Upload   ·   KB/s, MB/s, GB/s") } else { "" };
             button.set_tooltip_text(Some(&format!("{kind}{rates}")));
             glib::ControlFlow::Continue
         });
@@ -149,9 +150,9 @@ pub(super) fn vpn(shell: &Shell) -> gtk::Button {
             let count = state.tunnels().count();
             icon.set_label(if count > 0 { "shield_lock" } else { "shield" });
             let tip = if count > 0 {
-                format!("VPN  ·  активных туннелей — {count}")
+                t!("VPN  ·  active tunnels — {}", count)
             } else {
-                "VPN  ·  профили и подключения".to_owned()
+                t!("VPN  ·  profiles and connections").to_owned()
             };
             button.set_tooltip_text(Some(&tip));
             glib::ControlFlow::Continue

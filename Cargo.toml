@@ -3,8 +3,12 @@ name = "yamato"
 version = "0.1.0"
 edition = "2024"
 default-run = "yamato"
-description = "Native niri shell: thin bar, panels, styles"
+description = "A native Wayland desktop shell for niri and Hyprland: bar, panels, launcher, notifications and switchable styles"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/mansur54321/yamato"
+readme = "README.md"
+keywords = ["wayland", "shell", "gtk4", "niri", "hyprland"]
+categories = ["gui"]
 
 [dependencies]
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_24"] }

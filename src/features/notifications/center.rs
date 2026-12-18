@@ -46,7 +46,7 @@ fn build(shell: &Shell, service: &Rc<Notifications>) -> Panel {
     }
     let quiet = gtk::Button::builder().css_classes(["icon-button", "notif-quiet"]).build();
     let symbol = crate::util::icon("notifications_off");
-    let text = gtk::Label::new(Some("Тишина"));
+    let text = gtk::Label::new(Some(t!("Quiet")));
     let row = gtk::Box::builder().spacing(5).halign(gtk::Align::Center).build();
     row.append(&symbol);
     row.append(&text);
@@ -54,7 +54,7 @@ fn build(shell: &Shell, service: &Rc<Notifications>) -> Panel {
     let weak = quiet.downgrade();
     let refresh = move |on: &bool| {
         let Some(button) = weak.upgrade() else { return glib::ControlFlow::Break };
-        let hint = if *on { "Включить уведомления" } else { "Не беспокоить" };
+        let hint = if *on { t!("Turn notifications on") } else { t!("Do not disturb") };
         symbol.set_label(if *on { "check" } else { "notifications_off" });
         button.set_tooltip_text(Some(hint));
         button.update_property(&[gtk::accessible::Property::Label(hint)]);
@@ -68,13 +68,13 @@ fn build(shell: &Shell, service: &Rc<Notifications>) -> Panel {
     crate::util::set_pointer(&quiet);
 
     let title = gtk::Label::builder()
-        .label("Уведомления")
+        .label(t!("Notifications"))
         .css_classes(["panel-title"])
         .xalign(0.0)
         .hexpand(true)
         .build();
     let clear = gtk::Button::builder().child(&crate::util::icon("delete_sweep"))
-        .tooltip_text("Очистить историю").css_classes(["icon-button", "notif-clear"]).build();
+        .tooltip_text(t!("Clear history")).css_classes(["icon-button", "notif-clear"]).build();
     let total = gtk::Label::builder().css_classes(["notif-total"]).build();
     let head = gtk::Box::builder().css_classes(["notif-center-head"]).build();
     head.append(&title);
@@ -101,7 +101,7 @@ fn build(shell: &Shell, service: &Rc<Notifications>) -> Panel {
     let bell = crate::util::icon("notifications");
     bell.add_css_class("notif-rest");
     empty.append(&bell);
-    empty.append(&gtk::Label::builder().label("Нет уведомлений").css_classes(["dim"]).build());
+    empty.append(&gtk::Label::builder().label(t!("No notifications")).css_classes(["dim"]).build());
 
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
