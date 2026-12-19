@@ -164,7 +164,7 @@ All paths are relative to `~/.config/yamato/`.
 | `config.toml.bak` | the settings window | The file as it was before the last save. |
 | `services.toml` | you | Links on the day panel, see [below](#servicestoml). |
 | `styles/` | `scripts/install.sh` (a link to the repository's `styles/`) | The styles, see [styles](styles.md). `YAMATO_STYLES` overrides the location. |
-| `current/` | the shell, on every style switch | The current style's files for other programs: `niri.kdl`, `hyprland.lua`, `kitty-colors.conf`, `fuzzel.ini`, `hyprlock.conf`. See [styles](styles.md#files-exported-to-other-programs). |
+| `current/` | the shell, on every style switch | The current style's files for other programs: `niri.kdl`, `hyprland.lua`, `kitty-colors.conf`, `fuzzel.ini`, `hyprlock.conf`, `paperlock.conf`. See [styles](styles.md#files-exported-to-other-programs). |
 | `on-style` | `scripts/install.sh` (copied once), then you | Hook run after a style switch, see [below](#the-on-style-hook). |
 | `hypridle.conf` | `scripts/install.sh` (copied once), then you | hypridle configuration for the session. |
 | `kitty/kitty.conf` | `scripts/install.sh` (a link) | kitty configuration that adds the style's colours to your own. |

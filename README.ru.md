@@ -123,6 +123,23 @@ yamato рисует всё, что находится вокруг окон: в�
   </tr>
 </table>
 
+### Живые обои
+
+Картинка из альбома темы не стоит на месте: шелл рисует поверх неё свой свет, и он идёт за музыкой. Некоторые темы добавляют собственную сцену.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/live-miku.webp" alt="Miku: обои Frequency движутся под музыку"><br><sub><b>Miku</b>: ветер в волосах, дыхание и спектр вдоль горизонта</sub></td>
+    <td width="50%"><img src="assets/readme/live-dmc.webp" alt="DMC: волна света бежит по крыльям"><br><sub><b>DMC</b>: волна от центра к концам крыльев</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/live-fuyu.webp" alt="Fuyu: гирлянда, снег и свеча"><br><sub><b>Fuyu</b>: гирлянда под панелью, снег, свеча и мягкие огни</sub></td>
+    <td width="50%"><img src="assets/readme/live-kami.webp" alt="Kami: бумажные листы сдвигаются при смене рабочего стола"><br><sub><b>Kami</b>: бумажные листы сдвигаются при смене рабочего стола, задачи приколоты записками</sub></td>
+  </tr>
+</table>
+
+<sub>Записано с выдуманным спектром; на рабочем столе свет идёт за тем, что играет.</sub>
+
 ### Экраны блокировки
 
 <table>
@@ -133,6 +150,10 @@ yamato рисует всё, что находится вокруг окон: в�
   <tr>
     <td width="50%"><img src="assets/readme/lock-dmc.jpg" alt="Экран блокировки DMC"><br><sub><b>DMC</b></sub></td>
     <td width="50%"><img src="assets/readme/lock-miku.jpg" alt="Экран блокировки Miku"><br><sub><b>Miku</b></sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/lock-kami.jpg" alt="Экран блокировки Kami: Paperlock"><br><sub><b>Kami</b>: Paperlock, часы пишущей машинки, кот на строке пароля и ASCII-листы, которые меняются сами</sub></td>
+    <td width="50%"><img src="assets/readme/lock-yoru.jpg" alt="Экран блокировки Yoru: тёмный Paperlock"><br><sub><b>Yoru</b>: тот же экран мелом по грифельной доске</sub></td>
   </tr>
 </table>
 

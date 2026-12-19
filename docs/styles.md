@@ -28,7 +28,7 @@ Rules for names: the directory name is the style's name. It must not be empty, s
 
 At start the shell applies the style saved in `~/.local/state/yamato/style`, else `yuki`, else the first style that loads.
 
-Next to the style directories, `styles/` holds shared files: `base.css` (the base stylesheet, see [CSS](#css)), `lock-caps.conf`, `lock-extras.conf`, `lock-glass.conf` and `lock-player.conf` (hyprlock fragments that the styles' `hyprlock.conf` files source), and `YamatoDial.ttf` (the clock font, installed by `scripts/install.sh`).
+Next to the style directories, `styles/` holds shared files: `base.css` (the base stylesheet, see [CSS](#css)), `lock-caps.conf`, `lock-extras.conf`, `lock-glass.conf`, `lock-paper.conf` and `lock-player.conf` (hyprlock fragments that the styles' lock files source), and `YamatoDial.ttf` (the clock font, installed by `scripts/install.sh`).
 
 ## Bundled styles
 
@@ -38,15 +38,15 @@ Next to the style directories, `styles/` holds shared files: `base.css` (the bas
 | `dmc` | DMC | 魔 | bar | Graphite, bone and one muted crimson; square corners, capitals and red rules. | fuzzel, hyprlock |
 | `fuyu` | 冬 Fuyu | 冬 | bar | A winter evening indoors: cocoa glass, cream text and candle amber, with a garland under the bar, snow and drifting lights. Pair of `yuki`. | hyprland, kitty, fuzzel, hyprlock |
 | `ii` | ii | ✦ | ii bar | The look of quickshell illogical-impulse: Material 3 colours, read from its generated palette when present. | fuzzel, hyprlock |
-| `kami` | 紙 Kami | 紙 | ii bar | Ink on paper: square corners, one ink; a live wallpaper of ASCII landscapes on parallax sheets and a small ASCII cat in the bar. Pair of `yoru`. | hyprland, kitty, fuzzel, hyprlock, `apps.sh` |
+| `kami` | 紙 Kami | 紙 | ii bar | Ink on paper: square corners, one ink; a live wallpaper of ASCII landscapes on parallax sheets and a small ASCII cat in the bar. Pair of `yoru`. | hyprland, kitty, fuzzel, hyprlock, paperlock, `apps.sh` |
 | `miku` | 初音ミク Miku | 初音ミク | split | Teal, night blue and coral taken from the wallpaper; three floating groups at the top with a clock and player on the desktop, glass transitions. | niri, hyprland, kitty, fuzzel, hyprlock |
 | `nagi` | 凪 Nagi | 凪 | bar | Pine ink, jade water, warm paper and a vermilion seal; nearly opaque surfaces. | niri, hyprland, kitty, fuzzel, hyprlock |
 | `shinigami` | 死神 Shinigami | 死 | bar | Black glass, notebook white, apple red and gold; a live scene of video slides with a turning ASCII apple and falling feathers. | hyprland, kitty, fuzzel, hyprlock |
 | `sumi` | 墨 Sumi | 墨 | bar | Monochrome ink: opaque, flat surfaces, no blur and no shadows, restrained motion. The smallest style. | fuzzel, hyprlock |
-| `yoru` | 夜 Yoru | 夜 | ii bar | Chalk on slate, the night twin of `kami`; shares its sheets and most of its CSS through links. Pair of `kami`. | hyprland, kitty, fuzzel, hyprlock, `apps.sh` |
+| `yoru` | 夜 Yoru | 夜 | ii bar | Chalk on slate, the night twin of `kami`; shares its sheets and most of its CSS through links. Pair of `kami`. | hyprland, kitty, fuzzel, hyprlock, paperlock, `apps.sh` |
 | `yuki` | 雪 Yuki | 雪 | bar | Winter night: ice blue and lantern amber on frosted glass. The default style. | niri, hyprland, kitty, fuzzel, hyprlock |
 
-"Ships" lists the optional files for other programs (`niri.kdl`, `hyprland.lua`, `kitty.conf`, `fuzzel.ini`, `hyprlock.conf`). Every bundled style also has a `walls/` album of four pictures, lock-screen lines (`notes.txt`, `rules.txt` for `shinigami`) and an `ART.md` with the sources of its pictures.
+"Ships" lists the optional files for other programs (`niri.kdl`, `hyprland.lua`, `kitty.conf`, `fuzzel.ini`, `hyprlock.conf`, `paperlock.conf`). Every bundled style also has a `walls/` album of four pictures, lock-screen lines (`notes.txt`, `rules.txt` for `shinigami`) and an `ART.md` with the sources of its pictures.
 
 ## Files of a style
 
@@ -60,6 +60,7 @@ Next to the style directories, `styles/` holds shared files: `base.css` (the bas
 | `kitty.conf` | no | kitty colours. Exported as `kitty-colors.conf`. |
 | `fuzzel.ini` | no | fuzzel look, for the pickers of the helper scripts. Exported. |
 | `hyprlock.conf` | no | The lock screen. Exported. |
+| `paperlock.conf` | no | A second lock screen for a style with paper sheets, used while they are the background, see [Optional extras](#optional-extras). Exported. |
 | `walls/` | no | The style's wallpaper album, see [Wallpapers](#wallpapers). |
 | `notes.txt`, `notes.<lang>.txt` | no | Lines the lock screen types out, see [Optional extras](#optional-extras). |
 | `rules.txt`, `rules.<lang>.txt` | no | The same, used when there is no `notes.txt`. |
@@ -231,6 +232,7 @@ On every switch the shell rewrites `~/.config/yamato/current/` from the style. A
 | `kitty.conf` | `current/kitty-colors.conf` | kitty, through the include in `~/.config/yamato/kitty/kitty.conf`. Running kitty windows that were started with that configuration are recoloured at once; with an empty file they reload their own configuration instead. |
 | `fuzzel.ini` | `current/fuzzel.ini` | The helper scripts that open fuzzel (`yamato-launcher`, `yamato-emoji`, `yamato-windows`, `yamato-wallpaper pick`) pass it to fuzzel with `--config`. |
 | `hyprlock.conf` | `current/hyprlock.conf` | `yamato-lock`, which falls back to `~/.config/hypr/hyprlock.conf` when it is empty. |
+| `paperlock.conf` | `current/paperlock.conf` | `yamato-lock`, which takes it instead of `hyprlock.conf` while the style's live sheets are the background. |
 
 These files should describe the look only (colours, gaps, borders, blur, animations): input, outputs, binds and autostart belong to your own compositor configuration.
 
@@ -238,8 +240,8 @@ These files should describe the look only (colours, gaps, borders, blur, animati
 
 | Token | Where | Replaced with |
 |---|---|---|
-| `@STYLE_DIR@` | the five exported files | The absolute path of the style directory. Use it to refer to the style's pictures and fonts, or to the shared files next to it: `source = @STYLE_DIR@/../lock-extras.conf`. |
-| `@[English\|Русский]@` | the five exported files | The first part is used for English, the second for Russian (the [interface language](configuration.md#general)). The pair is split at the first `\|` and must be on one line; anything that is not such a closed pair is left as written. |
+| `@STYLE_DIR@` | the exported files | The absolute path of the style directory. Use it to refer to the style's pictures and fonts, or to the shared files next to it: `source = @STYLE_DIR@/../lock-extras.conf`. |
+| `@[English\|Русский]@` | the exported files | The first part is used for English, the second for Russian (the [interface language](configuration.md#general)). The pair is split at the first `\|` and must be on one line; anything that is not such a closed pair is left as written. |
 | `@STYLE_URI@` | the style's CSS | The `file://` URI of the style directory, for `url()`: `background: url("@STYLE_URI@/mark.png")`. |
 
 Example from a `hyprlock.conf`:
@@ -260,13 +262,15 @@ path = @STYLE_DIR@/wallpaper.jpg
 
 Audio-reactive wallpapers: the shell draws lights that move with the music over the pictures of the bundled albums. The effect is written per picture in the source (`src/features/media/frequency/`), matched by the file's path under the styles directory, so it exists only for the bundled prints; pictures you add are shown as they are. It needs `cava`, see [integrations](integrations.md).
 
-Sheets for the paper live wallpaper (used by `kami` and `yoru`): the `sheets` directory holds pairs `<scene>.far.png` (paper and sky) and `<scene>.near.png` (land on transparency), drawn for a 1920x1200 screen and wider than it, so that they slide sideways as the workspace changes. Scene names start with `day-` or `night-`; night scenes are shown from 20:00 to 06:00 and the scene changes every ten minutes. `styles/kami/gen_wall.py` generates such sheets; a subdirectory `sheets/<W>x<H>/` holds sheets drawn for one screen size. The inverted, night rendering of the sheets is tied to the style named `yoru`.
+Sheets for the paper live wallpaper (used by `kami` and `yoru`): the `sheets` directory holds pairs `<scene>.far.png` (paper and sky) and `<scene>.near.png` (land on transparency), drawn for a 1920x1200 screen and wider than it, so that they slide sideways as the workspace changes. Scene names start with `day-` or `night-`; night scenes are shown from 20:00 to 06:00 and the scene changes every ten minutes. `styles/kami/gen_wall.py` generates such sheets; a subdirectory `sheets/<W>x<H>/` holds sheets drawn for one screen size. The inverted, night rendering of the sheets is tied to the style named `yoru`. A file `titles` in the directory names the scenes for Paperlock's caption, one `scene<Tab>title` per line; `titles.<lang>` beside it is preferred when `<lang>` is the interface language.
 
 ## Optional extras
 
 **Lock-screen lines.** The shared hyprlock fragments show a typewriter line through `yamato-lock-info type`. It takes the lines from the current style's `notes.txt`, or `rules.txt` when there is no `notes.txt`; a file `notes.<lang>.txt` (or `rules.<lang>.txt`) beside it is preferred when `<lang>` is the interface language, for example `notes.ru.txt`. One line of text per line of the file; empty lines and lines starting with `#` are skipped.
 
 **Shared hyprlock fragments.** A style's `hyprlock.conf` can source `lock-extras.conf` (Caps Lock notice, the typewriter line, agenda countdown, status line, player), `lock-glass.conf` (a complete glass layout), `lock-player.conf` or `lock-caps.conf` from the styles directory after setting the `$lk_*` variables those files document in their headers.
+
+**Paperlock.** `kami` and `yoru` ship a second lock screen, `paperlock.conf`: ink on paper, a typewriter clock, a cat on the password line, birds by day and bats by night, and the style's own sheets behind them. `yamato-lock` takes it while the sheets are the style's background and `hyprlock.conf` when another wallpaper is chosen. The file sets the colours (`$ink`, `$pencil`, `$blank`, `$patch`), the two texts of the password field and `$styles`, then sources the shared layout `lock-paper.conf`; `yamato-paperlock` (`scripts/yamato-paperlock.sh`) fills its labels. Under Hyprland's see-through lock the live sheets stay behind it; otherwise the script lays the two layers of a scene over each other with ImageMagick (once, kept in `~/.cache/yamato/paperlock/`) and gives hyprlock another sheet every few minutes. Without ImageMagick the background is a blank sheet.
 
 **Dressing other applications.** `kami` and `yoru` ship `apps.sh` with `apps.env`, `gtk.css` and a KDE colour scheme (`*.colors`): `apps.sh on` saves the current GTK theme, `gtk.css`, colour scheme, icon theme and Qt colour scheme and applies the style's; `apps.sh off` puts the saved ones back. It also rewrites the theme setting of some terminal applications, so read the script before enabling it. The shell never runs it. The shipped `on-style` hook contains the call, commented out, because it changes settings outside the shell.
 

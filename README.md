@@ -123,6 +123,23 @@ Switch with `Super+Alt+W` or `yamato-msg style <name>`.
   </tr>
 </table>
 
+### Live wallpapers
+
+A picture from a style's album is not left still: the shell draws its own light over it, and that light follows the music. Some styles add a scene of their own.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/live-miku.webp" alt="Miku: the Frequency wallpaper moving with the music"><br><sub><b>Miku</b>: wind in the hair, breath and a spectrum along the horizon</sub></td>
+    <td width="50%"><img src="assets/readme/live-dmc.webp" alt="DMC: a wave of light running along the wings"><br><sub><b>DMC</b>: a wave from the center to the wing tips</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/live-fuyu.webp" alt="Fuyu: a garland, snow and a candle"><br><sub><b>Fuyu</b>: a garland under the bar, snow, a candle and soft lights</sub></td>
+    <td width="50%"><img src="assets/readme/live-kami.webp" alt="Kami: paper sheets sliding as the workspace changes"><br><sub><b>Kami</b>: paper sheets that slide as you change workspace, with tasks pinned as notes</sub></td>
+  </tr>
+</table>
+
+<sub>Recorded with a made-up spectrum; on a desktop the light follows whatever is playing.</sub>
+
 ### Lock screens
 
 <table>
@@ -133,6 +150,10 @@ Switch with `Super+Alt+W` or `yamato-msg style <name>`.
   <tr>
     <td width="50%"><img src="assets/readme/lock-dmc.jpg" alt="DMC lock screen"><br><sub><b>DMC</b></sub></td>
     <td width="50%"><img src="assets/readme/lock-miku.jpg" alt="Miku lock screen"><br><sub><b>Miku</b></sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/lock-kami.jpg" alt="Kami lock screen: Paperlock"><br><sub><b>Kami</b>: Paperlock, a typewriter clock, a cat on the password line and ASCII sheets that change by themselves</sub></td>
+    <td width="50%"><img src="assets/readme/lock-yoru.jpg" alt="Yoru lock screen: Paperlock in the dark"><br><sub><b>Yoru</b>: the same lock in chalk on slate</sub></td>
   </tr>
 </table>
 

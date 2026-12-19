@@ -18,7 +18,6 @@ config=${XDG_CONFIG_HOME:-$HOME/.config}
 fallback=$config/hypr/hyprlock.conf
 cfg=$config/yamato/current/hyprlock.conf
 [[ -s $cfg ]] || cfg=$fallback
-style=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/yamato/style" 2>/dev/null) || style=
 
 hypr_dispatch() {
     local lua_expr=$1 legacy_cmd=$2 out
@@ -39,22 +38,41 @@ fi
 
 bg_mode=$(timeout 0.5 yamato-msg background 2>/dev/null) || bg_mode=
 
-# Paperlock owns kami/yoru when using yamato-paper (live) or static paper sheets.
-paper=$config/hypr/hyprlock/paper
+# Paperlock: the lock a paper style (kami, yoru) ships for its own sheets, used
+# while those sheets are the background. With another wallpaper the style's
+# hyprlock.conf is taken, as for every other style.
+paper_cfg=$config/yamato/current/paperlock.conf
 use_paperlock=0
-if [[ $style == kami || $style == yoru ]] &&
-    [[ -z $bg_mode || $bg_mode == live ]] &&
-    [[ -r $paper/$style.conf && -x $paper/bin/bg.sh && -s $fallback ]] &&
-    grep -Fq 'hyprlock/paper/theme.conf' "$fallback"; then
-    if [[ ! -e $paper/theme.conf || -L $paper/theme.conf ]]; then
-        if [[ $(readlink "$paper/theme.conf" || :) != "$style.conf" ]]; then
-            ln -sfn "$style.conf" "$paper/theme.conf" || true
-        fi
-        if "$paper/bin/bg.sh" >/dev/null && [[ -r $paper/current.png ]]; then
-            cfg=$fallback
-            use_paperlock=1
-        fi
+if [[ -s $paper_cfg && ( -z $bg_mode || $bg_mode == live ) ]]; then
+    cfg=$paper_cfg
+    use_paperlock=1
+fi
+
+# Short names of the keyboard layouts for Paperlock's stamp (hyprlock's
+# $LAYOUT[...]), in the compositor's order: "EN,RU".
+paper_layouts() {
+    local names=
+    if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+        names=$(hyprctl getoption input:kb_layout -j 2>/dev/null | jq -r '.str // empty' 2>/dev/null) || names=
+    elif [[ -n ${NIRI_SOCKET:-} ]]; then
+        names=$(niri msg -j keyboard-layouts 2>/dev/null | jq -r '.names | map(.[0:2]) | join(",")' 2>/dev/null) || names=
     fi
+    names=${names^^}
+    names=${names//US/EN}
+    [[ $names =~ ^[A-Z]{2}(,[A-Z]{2})*$ ]] || names=EN
+    printf '%s' "$names"
+}
+
+# The first monitor's size, for sheets drawn for it (styles/kami/sheets/<W>x<H>).
+if ((use_paperlock)); then
+    paper_size=
+    if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+        paper_size=$(hyprctl monitors -j 2>/dev/null | jq -r '.[0] | "\(.width)x\(.height)"' 2>/dev/null) || paper_size=
+    elif [[ -n ${NIRI_SOCKET:-} ]]; then
+        paper_size=$(niri msg -j outputs 2>/dev/null \
+            | jq -r '[.[] | select(.current_mode != null) | .modes[.current_mode] | "\(.width)x\(.height)"] | first // empty' 2>/dev/null) || paper_size=
+    fi
+    export YAMATO_PAPER_SIZE=$paper_size
 fi
 
 saved_monitors=()
@@ -224,16 +242,14 @@ EOF
         [[ -n $wallpaper && -r $wallpaper ]] && echo "\$lock_wallpaper = ${wallpaper//#/##}" >> "$tmp"
         printf '$lock_scrim = rgba(00000000)\n' >> "$tmp"
         if ((use_paperlock)); then
-            cat > "$bg_tmp" <<'EOF'
-background {
-    monitor =
-    path = $paper/current.png
-    color = $blank
-    reload_time = 1
-    reload_cmd = $paper/bin/bg.sh
-    crossfade_time = 2.5
-}
-EOF
+            # The first sheet now, the next ones from hyprlock's own timer.
+            local sheet
+            sheet=$(yamato-paperlock bg 2>/dev/null) || sheet=
+            {
+                printf 'background {\n    monitor =\n'
+                [[ -r $sheet ]] && printf '    path = %s\n' "${sheet//#/##}"
+                printf '    color = $blank\n    reload_time = 1\n    reload_cmd = yamato-paperlock bg\n    crossfade_time = 2.5\n}\n'
+            } > "$bg_tmp"
         else
             cat > "$bg_tmp" <<'EOF'
 background {
@@ -248,13 +264,14 @@ background {
 EOF
         fi
     fi
+    ((use_paperlock)) && printf '$paper_layouts = %s\n' "$(paper_layouts)" >> "$tmp"
     mv -f "$tmp" "$out"
     mv -f "$bg_tmp" "$bg_out"
 }
 
 lock_vars || true
 
-# Start cava-run so audio spectrum and paperlock's music-reactive cat stay live while locked.
+# Start cava-run so the audio spectrum and Paperlock's music-loving cat stay live while locked.
 yamato-lock-info cava-run &
 
 # Keep Hyprlang from expanding environment prefixes of the native labels.

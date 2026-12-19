@@ -24,11 +24,13 @@ const DEFAULT_STYLE: &str = "yuki";
 
 /// Files a style may ship and their names in `current/`. `@STYLE_DIR@` in them is
 /// replaced with the style's absolute path.
-const EXPORTS: [(&str, &str); 5] = [
+const EXPORTS: [(&str, &str); 6] = [
     ("niri.kdl", "niri.kdl"),
     ("kitty.conf", "kitty-colors.conf"),
     ("fuzzel.ini", "fuzzel.ini"),
     ("hyprlock.conf", "hyprlock.conf"),
+    // The paper styles' lock for their own sheets; yamato-lock picks between the two.
+    ("paperlock.conf", "paperlock.conf"),
     ("hyprland.lua", "hyprland.lua"),
 ];
 

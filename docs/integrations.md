@@ -286,6 +286,7 @@ The spectrum of the player cards, the volume mixer's meter, the music-reactive w
 - Before locking it calls `yamato-msg lock on` (hides the shell's chrome and popups) and `lock off` after unlocking.
 - It writes `~/.cache/yamato/lock-colors.conf` and `lock-bg.conf`, which the styles' lock files `source`. The background is the current wallpaper as reported by `yamato-msg background`, else by `awww query`.
 - On Hyprland with `misc:session_lock_xray = true` (needs `hyprctl` and `jq`) it moves every monitor to an empty workspace, verifies that no window is visible and only then lets a live wallpaper show through; otherwise the background is opaque.
+- A style with paper sheets (`kami`, `yoru`) also ships `paperlock.conf`. While those sheets are the background, `yamato-lock` runs `~/.config/yamato/current/paperlock.conf` instead; `yamato-paperlock` (`scripts/yamato-paperlock.sh`) draws its clock, sky and cat and, when the live sheets cannot show through, puts a still sheet together with ImageMagick (`magick`; without it the background is blank paper). See [styles](styles.md#optional-extras).
 - `yamato-lock-info` (`scripts/yamato-lock-info.sh`) fills the labels: player and buttons (`playerctl`), spectrum (`cava`), weather (`jq`, from the weather cache), battery, Caps Lock, and the style's `notes.txt`. A label whose tool is missing stays empty.
 
 `hypridle` turns the session's lock signal into `yamato-lock`. The session files start it with `~/.config/yamato/hypridle.conf`, which `install.sh` copies once from `session/hypridle.conf` and never overwrites: lock after 300 s, lock before sleep; the display-off listeners are commented out. See [../session/README.md](../session/README.md).
@@ -305,7 +306,7 @@ After every confirmed style switch yamato also runs `~/.config/yamato/on-style <
 
 ## Terminal and launcher theming
 
-On every style switch yamato copies the style's files into `~/.config/yamato/current/`: `niri.kdl`, `kitty-colors.conf`, `fuzzel.ini`, `hyprlock.conf`, `hyprland.lua`. A file the style lacks is written empty.
+On every style switch yamato copies the style's files into `~/.config/yamato/current/`: `niri.kdl`, `kitty-colors.conf`, `fuzzel.ini`, `hyprlock.conf`, `paperlock.conf`, `hyprland.lua`. A file the style lacks is written empty.
 
 - **kitty.** The session sets `KITTY_CONFIG_DIRECTORY=~/.config/yamato/kitty`. The `kitty.conf` there includes your own `~/.config/kitty/kitty.conf`, then `current/kitty-colors.conf`, and opens a remote-control socket `$XDG_RUNTIME_DIR/yamato-kitty-<pid>` (`allow_remote_control socket-only`). On a switch yamato runs `kitten @ set-colors --all --configured` on every such socket, or `load-config` when the style has no kitty colours. A kitty started without that config directory, or any other terminal, is not recoloured.
 - **fuzzel.** `yamato-launcher`, `yamato-windows`, `yamato-emoji` and `yamato-wallpaper pick` pass `--config ~/.config/yamato/current/fuzzel.ini` when that file is not empty; otherwise fuzzel uses its own configuration.

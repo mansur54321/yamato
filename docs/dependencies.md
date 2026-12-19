@@ -137,7 +137,8 @@ Every program below is looked up when its feature is used. The helper scripts ar
 | Command or service | Arch package | Feature | Called from |
 |---|---|---|---|
 | `awww` | `awww` | Sets and reads the wallpaper (`awww img`, `awww query`), only when the command is installed | `src/style.rs`, `yamato-wallpaper.sh`, `yamato-lock.sh` |
-| `hyprlock` | `hyprlock` | Lock screens of the styles | `yamato-lock.sh`, `yamato-suspend.sh`, `styles/*/hyprlock.conf`, `styles/lock-*.conf` |
+| `hyprlock` | `hyprlock` | Lock screens of the styles | `yamato-lock.sh`, `yamato-suspend.sh`, `styles/*/hyprlock.conf`, `styles/*/paperlock.conf`, `styles/lock-*.conf` |
+| `magick` | `imagemagick` | Paperlock's still sheet (kami, yoru) when the live sheets do not show through the lock; without it the sheet is blank | `yamato-paperlock.sh` |
 | `playerctl` | `playerctl` | Track line and player buttons on the lock screen | `yamato-lock-info.sh` |
 | `cava` | `cava` | Spectrum on the lock screen | `yamato-lock-info.sh` (`cava-run`) |
 | `curl`, `md5sum`, `find` | `curl`, `coreutils`, `findutils` | `yamato-wallpaper konachan`: a random picture from konachan.net | `yamato-wallpaper.sh`, `features/wallpaper/mod.rs` |
@@ -218,7 +219,7 @@ Some features only appear when a file of another project exists. They are descri
 | `/usr/local/libexec/wifi-vpn/status.py`, `/usr/local/bin/wifi-vpn-power-off`, `/usr/local/bin/wifi-vpn-profiles` | `wifi-vpn` backend of the VPN panel | `features/network/vpn.rs`, `features/ii_bar/vpn.rs`, `scripts/wifi-vpn/` |
 | `~/.local/share/afk-update/` and the unit `afk-pacman-update.service` | Updates chip | `features/ii_bar/afk.rs` |
 | `~/.config/quickshell/ii/scripts/colors/switchwall.sh`, `~/.config/illogical-impulse/`, `~/.local/state/quickshell/user/` | Dark mode and accent colour outside kami and yoru, user actions of the search, the quick-toggle layout and the wallpaper path kept in that project's config; its generated colours and its local to-do list are read when the files exist | `features/sidebar_right/toggles.rs`, `features/overview/mod.rs`, `features/wallpaper/mod.rs`, `features/agenda/todoist.rs`, `src/style.rs`, `yamato-wallpaper.sh`, `yamato-lock.sh` |
-| `~/.config/hypr/hyprlock/paper/`, `live-wallpaper.service` | Alternative lock for kami and yoru; restart of a wallpaper service | `yamato-lock.sh`, `yamato-wallpaper.sh` |
+| `live-wallpaper.service` | Restart of a wallpaper service | `yamato-wallpaper.sh` |
 
 ## D-Bus services
 
@@ -246,7 +247,7 @@ Families are named in CSS, where most declarations list fallbacks (for example `
 | Noto Serif CJK JP | Default display font (`--font-display` in `styles/base.css`); `session.css`; lock screens of dmc, fuyu, nagi, shinigami, sumi, yuki | `noto-fonts-cjk` |
 | Noto Serif | Fallback display font of akane and nagi; shinigami's lock screen (Italic) | `noto-fonts` |
 | JetBrainsMono Nerd Font | Default monospace font (`--font-mono`); characters of the scene (`features/scene/glyphs.rs`); `$lk_mono` of most lock screens | `ttf-jetbrains-mono-nerd` |
-| IBM Plex Mono | All text of kami and yoru; monospace font of akane, miku, nagi; `paper.css`, `settings.css`, `overlay.css`, `desktop.css`; `styles/lock-glass.conf` | `ttf-ibm-plex` |
+| IBM Plex Mono | All text of kami and yoru; monospace font of akane, miku, nagi; `paper.css`, `settings.css`, `overlay.css`, `desktop.css`; `styles/lock-glass.conf`, `styles/lock-paper.conf` | `ttf-ibm-plex` |
 | Material Symbols Rounded | Every icon of the shell (`--font-icon`); player buttons of the lock screens (`styles/lock-player.conf`, `styles/lock-glass.conf`) | `ttf-material-symbols-variable` |
 | Material Symbols Sharp | `--font-icon` of dmc, kami, yoru | `ttf-material-symbols-variable` |
 | PixelMplus12 | `--font-pixel` (class `.pixel`) in `styles/base.css` | |
