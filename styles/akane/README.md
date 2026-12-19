@@ -1,29 +1,29 @@
 # 茜 Akane
 
-Включить тему можно командой `yamato-msg style akane`. Рабочий стол, плеер и вертикальная панель входят в одну тему. При переходе на другую тему её панель выбирается автоматически.
+Turn the style on with `yamato-msg style akane`. The desktop, the player and the vertical bar belong to one style. When you switch to another style, its bar is chosen automatically.
 
-| Элемент | Действие |
+| Element | Action |
 |---|---|
-| Птица вверху | Открывает приложения. Правая кнопка открывает темы |
-| Часы и погода | Календарь и прогноз |
-| Картинка под погодой | Галерея обоев |
-| Номера столов | Клик или колесо меняют стол. Правая кнопка открывает обзор |
-| Наушники или эквалайзер | Открывает плеер. Правая кнопка ставит на паузу или продолжает воспроизведение |
-| Три шкалы | Сверху вниз показаны CPU, GPU при наличии датчика и память. Клик открывает график за минуту |
-| Раскладка | Переключает язык ввода |
-| Сеть | Открывает сетевую панель. Правая кнопка открывает VPN |
-| Динамик | Клик открывает микшер, колесо регулирует громкость, правая кнопка выключает и возвращает звук |
-| Колокольчик | Уведомления и таймер. Правая кнопка переключает режим «Не беспокоить» |
-| Нижняя кнопка | Центр управления, системный трей и настройки. Правая кнопка открывает меню сеанса |
+| Bird at the top | Opens the applications. The right button opens the styles |
+| Clock and weather | Calendar and forecast |
+| Picture under the weather | Wallpaper gallery |
+| Workspace numbers | A click or the wheel changes the workspace. The right button opens the overview |
+| Headphones or equaliser | Opens the player. The right button pauses or resumes playback |
+| Three gauges | From top to bottom: CPU, GPU if there is a sensor, and memory. A click opens the graph for the last minute |
+| Layout | Switches the input language |
+| Network | Opens the network panel. The right button opens VPN |
+| Speaker | A click opens the mixer, the wheel adjusts the volume, the right button mutes and unmutes the sound |
+| Bell | Notifications and the timer. The right button toggles "Do not disturb" |
+| Bottom button | Control centre, system tray and settings. The right button opens the session menu |
 
-На этом компьютере `Super+D` открывает поиск приложений, `Super+Tab` показывает рабочие столы, `Super+J` скрывает и возвращает панель с часами. В галерее `Ctrl+Super+T` нажми пробел для предпросмотра, листай стрелками, нажми Enter для применения или Esc для возврата.
+With the bundled key bindings, `Super+D` opens the application search, `Super+Tab` shows the workspaces, and `Super+J` hides and brings back the bar with the clock. In the gallery (`Ctrl+Super+T`), press Space to preview, browse with the arrow keys, press Enter to apply or Esc to go back.
 
-## Проверка плавности
+## Checking smoothness
 
-`yamato-msg frames test` запускает короткий блик на маркере текущего стола. Через три секунды `yamato-msg frames` выводит отдельно данные о кадрах GTK и подтверждениях показа от композитора. Замер не меняет рабочий стол. Для 200 Гц интервал между кадрами составляет 5 мс. Значение p95 показывает, в какой интервал уложились 95% кадров. Результат относится только к выбранному экрану и проверенной анимации.
+`yamato-msg frames test` runs a short glint on the marker of the current workspace. Three seconds later, `yamato-msg frames` prints the GTK frame data and the compositor's presentation confirmations separately. The measurement does not change the desktop. At 200 Hz the interval between frames is 5 ms. The p95 value shows the interval that 95% of the frames fit into. The result applies only to the selected screen and the animation that was tested.
 
-[Художники и источники обоев](ART.md)
+[Wallpaper artists and sources](ART.md)
 
-## Плеер на рабочем столе
+## Desktop player
 
-Щелчок по названию трека или обложке разворачивает плеер. Кнопка со стрелкой вниз или Esc сворачивает его. Спектр под обложкой можно отключить в разделе «Звук и музыка».
+A click on the track title or the cover expands the player. The button with the down arrow or Esc collapses it. The spectrum under the cover can be turned off in the "Sound and music" section.

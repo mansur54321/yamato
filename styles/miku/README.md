@@ -1,88 +1,88 @@
 # 初音ミク Miku
 
-Тему можно включить командой `yamato-msg style miku`. Положение часов и цвета зависят от иллюстрации. Цифры меняются по одной. Когда плеер передаёт название трека через MPRIS, под часами появляются обложка, кнопки управления и шкала времени. Если обложки нет, видна виниловая пластинка.
+Turn the style on with `yamato-msg style miku`. The position of the clock and the colours depend on the illustration. The digits change one at a time. When the player reports a track title over MPRIS, the cover, the control buttons and a progress bar appear under the clock. If there is no cover, a vinyl record is shown.
 
-## Живые обои
+## Live wallpapers
 
-Все 44 иллюстрации в 11 альбомах реагируют на звук с основного выхода, включая музыку из браузера. В галерее выбери картинку и нажми **Пробел**. Стрелки меняют обои в предпросмотре. Под картинкой указано, какие детали оживают. Применённый фон запоминается для текущей темы.
+All 44 illustrations in 11 albums react to the sound on the main output, including music from the browser. In the gallery, pick a picture and press **Space**. The arrow keys change the wallpaper in the preview. The line under the picture says which details come alive. The background you apply is remembered for the current style.
 
-| Обои Miku | Что происходит под музыку |
+| Miku wallpaper | What happens to the music |
 |---|---|
-| Частота | Бас зажигает зелёные полосы. При сильном ударе по прядям скользит мягкий блик. Внутри наушника 42 деления показывают спектр CAVA, а пять дуг и колец вращаются в разные стороны. На верхних частотах вспыхивает кристалл наплечника |
-| Белый шум | Свет проходит по розовому ободку наушника, ленте и знаку 01 |
-| Первый звук | Звезда вспыхивает на низких частотах. По розовым дугам пробегают блики |
-| Созвездие | Свет движется по орбитам, мерцают звёзды и их отражение |
+| Frequency | Bass lights up the green stripes. On a hard hit a soft glint slides along the strands of hair. Inside the headphone, 42 ticks show the CAVA spectrum, and five arcs and rings turn in different directions. On the high frequencies the crystal on the shoulder piece flares up |
+| White Noise | Light runs along the pink rim of the headphone, the ribbon and the 01 mark |
+| First Sound | The star flares up on the low frequencies. Glints run along the pink arcs |
+| Constellation | Light moves along the orbits, the stars and their reflection twinkle |
 
-Даже в тишине на «Частоте» медленно вращаются кольца, ветер перебирает пряди, а Мику дышит и моргает. Когда она переводит взгляд, голова чуть поворачивается следом. Иногда Мику слегка улыбается. За волосами спектр CAVA затихает до тонкой линии горизонта. Оригинал на диске не меняется. Если окна занимают от 90% экрана, обои обновляются реже. При 200 Гц это около 50 кадров в секунду. За полностью перекрытым рабочим столом отрисовка приостанавливается. Игровой режим Hyprland убирает эффекты с рабочего стола. Если системный GameMode сохраняет состояние в `$XDG_RUNTIME_DIR/gamemode-hypr-state`, Yamato также отслеживает запуск и выход из игры.
+Even in silence, on Frequency the rings turn slowly, the wind stirs the strands of hair, and Miku breathes and blinks. When she shifts her gaze, her head turns slightly after it. Sometimes Miku smiles a little. Behind the hair the CAVA spectrum dies down to a thin horizon line. The original on disk is not changed. If windows cover 90% of the screen or more, the wallpaper is updated less often. At 200 Hz that is about 50 frames per second. Behind a fully covered desktop, drawing is paused. Hyprland's game mode removes the effects from the desktop. If the system GameMode keeps its state in `$XDG_RUNTIME_DIR/gamemode-hypr-state`, Yamato also tracks when a game starts and exits.
 
-Обои, плеер и предпросмотр используют один процесс CAVA. Когда звук останавливается, у обоев есть три секунды на затухание и смену трека. Команда `yamato-msg media spectrum` показывает текущий спектр. Для замера частоты кадров при видимых обоях и включённой музыке выполни `yamato-msg frames spectrum`, затем через три секунды `yamato-msg frames`. Поле `presented` учитывает кадры, показ которых подтвердил композитор.
+The wallpaper, the player and the preview share one CAVA process. When the sound stops, the wallpaper has three seconds for the fade-out and a track change. The `yamato-msg media spectrum` command shows the current spectrum. To measure the frame rate with the wallpaper visible and music playing, run `yamato-msg frames spectrum`, then `yamato-msg frames` three seconds later. The `presented` field counts the frames whose presentation the compositor confirmed.
 
-## Выбор темы
+## Choosing a style
 
-Нажми **Super+Alt+W**, щёлкни правой кнопкой по бирюзовым наушникам или выполни `yamato-msg toggle styles`.
+Press **Super+Alt+W**, right-click the turquoise headphones, or run `yamato-msg toggle styles`.
 
-| Управление | Результат |
+| Control | Result |
 |---|---|
-| ← → или ↑ ↓, колесо, перетаскивание либо щелчок по боковой миниатюре | Показать соседнюю тему |
-| Home и End | Перейти в начало или конец списка |
-| Удержание пробела | Посмотреть рабочий стол без карусели |
-| Enter или щелчок по средней миниатюре | Применить выбранную тему |
-| Esc или щелчок по фону | Вернуться к исходному оформлению |
+| ← → or ↑ ↓, the wheel, dragging, or a click on a side thumbnail | Show the neighbouring style |
+| Home and End | Go to the start or the end of the list |
+| Holding Space | Look at the desktop without the carousel |
+| Enter or a click on the middle thumbnail | Apply the selected style |
+| Esc or a click on the background | Return to the original look |
 
-Галочка отмечает сохранённую тему. В режиме просмотра видны фон, панель, рабочие столы и виджеты. Карусель воспроизводит живую сцену выбранной темы без звука. Для переключения на статичную иллюстрацию открой галерею. Оформление приложений, настройки композитора и внешние скрипты меняются при подтверждении новой темы. Если снова выбрать текущую тему, сохранятся обои, установленные вручную.
+A check mark shows the saved style. In preview mode the background, the bar, the workspaces and the widgets are visible. The carousel plays the live scene of the selected style without sound. To switch to a static illustration, open the gallery. The look of applications, the compositor settings and external scripts change when you confirm the new style. If you choose the current style again, a wallpaper you set by hand is kept.
 
-## Верхняя панель и рабочий стол
+## Top bar and desktop
 
-Первые десять столов по порядку названы Miku, Rin, Luka, Teto, Len, Gumi, Neru, Kaito, Meiko и IA. У 01 мятная метка, у 04 коралловая. Наведи указатель на имя, чтобы увидеть его на японском. Номера столов и сочетания клавиш сохраняются.
+The first ten workspaces are named, in order, Miku, Rin, Luka, Teto, Len, Gumi, Neru, Kaito, Meiko and IA. 01 has a mint mark, 04 a coral one. Hover over a name to see it in Japanese. The workspace numbers and the key bindings stay the same.
 
-| Место | Управление |
+| Place | Control |
 |---|---|
-| Наушники слева | Открывает меню приложений, как Super+D. Page Up и Page Down меняют категорию. Правая кнопка на наушниках открывает темы |
-| Поле поиска | Считает выражения вроде `2+2`. Значок картинки запускает поиск выделенной области в Google Lens. Значок ноты распознаёт звук системы. Повторное нажатие на волну отменяет распознавание |
-| Super+Tab | Открывает обзор по центру под номерами рабочих столов |
-| Значки окон | Переводят фокус на окна текущего стола. На пустом столе вместо них доступна галерея обоев |
-| Название трека | Открывает плеер. Правая кнопка управляет паузой, колесо переключает треки |
-| CPU, GPU, RAM | Щелчок открывает системный монитор. В подсказке видны память, подкачка и доступные датчики видеокарты. На широких экранах графики показывают нагрузку за последнюю минуту |
-| Имя слева от номеров | Открывает обзор рабочих столов |
-| Столы в центре | При наведении видны номера столов. Нажатие или колесо меняют стол. Правая кнопка открывает обзор |
-| Сеть и скорость | ↓ показывает приём, ↑ показывает отдачу. K, M и G обозначают килобайты, мегабайты и гигабайты в секунду. Щелчок открывает сеть. VPN открывается через отдельный щит или «Управление» |
-| Щит | Открывает профили VPN. Замок на щите означает, что активен хотя бы один туннель |
-| Динамик | Колесо регулирует громкость, правая кнопка выключает и возвращает звук |
-| AFK Update | Показывает состояние обновлений системы, ход установки и журнал. Включается в настройках панели |
-| +N в трее | Показывает только скрытые значки |
-| Колокольчик | Открывает историю уведомлений, как Super+N. Правая кнопка переключает режим «Не беспокоить» |
-| Часы | Дата и время открывают календарь |
-| Крайняя кнопка справа | Открывает управление звуком, яркостью, режимами и таймером. На вкладке «Инструменты» находятся обои, темы, запись экрана и распознавание текста. Правая кнопка открывает меню сеанса |
-| Обложка или название под часами | Открывает плеер. По шкале времени можно щёлкнуть или перетащить ползунок, если источник разрешает перемотку |
+| Headphones on the left | Opens the application menu, like Super+D. Page Up and Page Down change the category. The right button on the headphones opens the styles |
+| Search field | Evaluates expressions such as `2+2`. The picture icon searches for a selected area in Google Lens. The note icon recognises the system sound. Pressing the wave again cancels the recognition |
+| Super+Tab | Opens the overview in the centre, under the workspace numbers |
+| Window icons | Move the focus to the windows of the current workspace. On an empty workspace the wallpaper gallery is available instead |
+| Track title | Opens the player. The right button toggles pause, the wheel switches tracks |
+| CPU, GPU, RAM | A click opens the system monitor. The tooltip shows memory, swap and the available graphics card sensors. On wide screens the graphs show the load over the last minute |
+| Name to the left of the numbers | Opens the workspace overview |
+| Workspaces in the centre | Hovering shows the workspace numbers. A click or the wheel changes the workspace. The right button opens the overview |
+| Network and speed | ↓ shows download, ↑ shows upload. K, M and G stand for kilobytes, megabytes and gigabytes per second. A click opens the network. VPN opens from its own shield or from "Controls" |
+| Shield | Opens the VPN profiles. A lock on the shield means that at least one tunnel is active |
+| Speaker | The wheel adjusts the volume, the right button mutes and unmutes the sound |
+| AFK Update | Shows the state of system updates, the installation progress and the log. It is turned on in the bar settings |
+| +N in the tray | Shows only the hidden icons |
+| Bell | Opens the notification history, like Super+N. The right button toggles "Do not disturb" |
+| Clock | The date and the time open the calendar |
+| Rightmost button | Opens the controls for sound, brightness, modes and the timer. The "Tools" tab holds wallpapers, styles, screen recording and text recognition. The right button opens the session menu |
+| Cover or title under the clock | Opens the player. You can click the progress bar or drag its slider if the source allows seeking |
 
-На узких экранах показатели располагаются в две строки, а полный трей доступен через «Управление». В игровом режиме окна Yamato открываются и закрываются сразу, эффекты подсветки и визуализация музыки приостанавливаются. Часы, системные показатели и кнопки остаются доступны. После выхода из игры возвращаются анимации выбранной темы.
+On narrow screens the indicators are laid out in two rows, and the full tray is available through "Controls". In game mode Yamato's windows open and close at once, and the glow effects and the music visualisation are paused. The clock, the system indicators and the buttons stay available. After you leave the game, the animations of the selected style come back.
 
-На панелях с переключателем парных тем средняя кнопка выбирает вторую тему пары.
+On bars with a switch between paired styles, the middle button selects the second style of the pair.
 
-Галерею открывает **Ctrl+Super+T**. В любом сеансе работает `yamato-msg toggle wallpaper`.
+**Ctrl+Super+T** opens the gallery. `yamato-msg toggle wallpaper` works in any session.
 
-[Иллюстрации и авторы](ART.md)
+[Illustrations and artists](ART.md)
 
-## Мой день
+## My day
 
-Окно открывает **Ctrl+Super+D** или кнопка рядом с наушниками. Слева видны кредиты Codex и остатки квот Codex и Claude. Под процентом указано местное время сброса. Прочерк означает, что клиент не вернул этот лимит. Номера профилей Claude соответствуют `cswap list`. Кнопка ↻ заново запрашивает данные у клиентов, не меняя активный профиль. Пока окно закрыто, опроса нет.
+**Ctrl+Super+D** or the button next to the headphones opens the window. On the left are the Codex credits and what is left of the Codex and Claude quotas. The local reset time is shown under the percentage. A dash means that the client did not return this limit. The Claude profile numbers match `cswap list`. The ↻ button asks the clients for the data again without changing the active profile. While the window is closed, nothing is polled.
 
-Прямые ссылки берутся из `~/.config/yamato/services.toml`. У каждого сервиса в `[[services]]` заданы `name`, `hint`, `icon`, `url`. Для Prometheus используется подключение через Grafana Explore.
+Direct links are taken from `~/.config/yamato/services.toml`. Each service in `[[services]]` has `name`, `hint`, `icon` and `url`. For Prometheus, the connection through Grafana Explore is used.
 
-Справа показаны выходные токены за семь местных календарных дней. Щелчок по столбцу выбирает день, по имени — агента. Стрелка возврата снимает фильтр. Antigravity учитывает токены ответов и рассуждений по метаданным шагов. Если в локальных базах нет этих счётчиков, отдельно показывается число диалогов. Сборщик сохраняет агрегаты в кэше Yamato.
+On the right are the output tokens for seven local calendar days. A click on a bar selects the day, a click on a name selects the agent. The back arrow clears the filter. Antigravity counts response and reasoning tokens from the step metadata. If the local databases do not have these counters, the number of conversations is shown separately. The collector keeps the aggregates in Yamato's cache.
 
-## Погода и поиск
+## Weather and search
 
-В «Настройки → Погода» можно посмотреть зиму, весну, лето и осень. Кнопка «Сейчас» возвращает сезон города. Данные прогноза и обои во время просмотра остаются прежними.
+In "Settings → Weather" you can look at winter, spring, summer and autumn. The "Now" button brings back the city's season. The forecast data and the wallpaper stay the same during the preview.
 
-При наборе текста список плавно меняет размер. Стрелки и Enter сразу действуют на новые результаты.
+As you type, the list changes its size smoothly. The arrow keys and Enter act on the new results at once.
 
-## Запись экрана
+## Screen recording
 
-**Ctrl+Alt+R** открывает выбор экрана или области и звука. **Super+Shift+R** записывает область без звука, **Super+Alt+R** — монитор со звуком системы, **Super+Alt+Shift+R** добавляет микрофон. Нажми повторно для остановки или нажми на счётчик времени.
+**Ctrl+Alt+R** opens the choice of a screen or an area and of the sound. **Super+Shift+R** records an area without sound, **Super+Alt+R** records a monitor with the system sound, **Super+Alt+Shift+R** adds the microphone. Press again to stop, or click the time counter.
 
-## Настройки
+## Settings
 
-В Hyprland нажми **Super+I**. Во всех сеансах доступна команда `yamato-msg toggle settings`. На странице «Оформление» наведи курсор на миниатюру, чтобы посмотреть обои. Щелчок сразу применит выбранный фон. В разделе «Панель» переключаются часы и плеер на рабочем столе. В разделе «Звук и музыка» пункт «Спектр под обложкой» управляет плеером и значком музыки в панели. «Частота» работает независимо от этого переключателя. Настройки сохраняются кнопкой «Применить» или сочетанием **Ctrl+S**.
+In Hyprland, press **Super+I**. In every session the `yamato-msg toggle settings` command is available. On the "Appearance" page, hover over a thumbnail to look at the wallpaper. A click applies the selected background at once. The "Bar" section toggles the clock and the player on the desktop. In the "Sound and music" section, "Spectrum under the cover" controls the player and the music icon in the bar. Frequency works independently of this switch. Save the settings with the "Apply" button or with **Ctrl+S**.
 
-Щелчок по обложке или названию раскрывает подробный плеер. Стрелка вниз и Esc возвращают компактный вид. При доступной перемотке ← и → перемещают позицию на пять секунд, а с Shift переключают треки.
+A click on the cover or the title expands the detailed player. The down arrow and Esc bring back the compact view. When seeking is available, ← and → move the position by five seconds, and with Shift they switch tracks.

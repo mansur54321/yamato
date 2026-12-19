@@ -235,8 +235,11 @@ pub struct Sources<'a> {
     pub clips: &'a [String],
     pub emojis: &'a [&'static str],
     pub math: &'a str,
-    /// Today's tenge rates for `$<amount>`; `None` while loading or after a failure.
+    /// Today's rates for `$<amount>`; `None` while loading or after a failure.
     pub rates: Option<&'a super::rates::Rates>,
+    /// The currency `$<amount>` is converted to and from, and the others shown.
+    pub home: &'a str,
+    pub currencies: &'a [String],
     /// What to say instead of conversions when `rates` is `None`.
     pub rates_note: &'a str,
     /// User scripts: (action name, path).
@@ -414,11 +417,11 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     let starts_web = query.starts_with(WEB);
 
     let mut out = Vec::new();
-    // `$` and a number: the amount in dollars, euros and yuan as tenge, and as
-    // tenge in each of them; the usual actions follow below.
+    // `$` and a number: the amount in each of the other currencies as the home
+    // one, and in the home one as each of them; the usual actions follow below.
     let amount = super::rates::amount(query);
     if let Some(amount) = amount {
-        out.extend(currency_items(amount, src.rates, src.rates_note));
+        out.extend(currency_items(amount, src));
     }
     if starts_number || starts_math {
         out.push(math.clone());
@@ -485,13 +488,14 @@ pub fn query(query: &str, src: &Sources) -> Vec<Item> {
     out
 }
 
-/// The converter's rows for `amount`: three currencies to tenge, then tenge to each.
-pub fn currency_items(amount: f64, rates: Option<&super::rates::Rates>, note: &str) -> Vec<Item> {
-    use super::rates::{format, CURRENCIES};
-    let Some(rates) = rates else {
-        return vec![Item::new(note, "Currency", "", Icon::Material("currency_exchange"), Run::Copy(String::new()))];
-    };
-    let kind = format!("Currency · NBK {}", rates.date);
+/// The converter's rows for `amount`: each currency to the home one, then the home
+/// one to each. A currency the bank does not list has no row.
+fn currency_items(amount: f64, src: &Sources) -> Vec<Item> {
+    use super::rates::{format, money};
+    let note = |text: &str| vec![Item::new(text, "Currency", "", Icon::Material("currency_exchange"), Run::Copy(String::new()))];
+    let Some(rates) = src.rates else { return note(src.rates_note) };
+    let home = src.home;
+    let kind = t!("Currency · NBK {}", rates.date);
     let row = |text: String, value: f64| {
         let mut item = Item::new(text, &kind, "Copy", Icon::Material("currency_exchange"), Run::Copy(format(value).replace('\u{202f}', "")));
         item.mono = true;
@@ -499,13 +503,17 @@ pub fn currency_items(amount: f64, rates: Option<&super::rates::Rates>, note: &s
     };
     let amount_text = format(amount);
     let mut out = Vec::new();
-    for (code, sign) in CURRENCIES {
-        let kzt = amount * rates.kzt[code];
-        out.push(row(format!("{sign}{amount_text} {code} = {} ₸", format(kzt)), kzt));
+    let others = || src.currencies.iter().filter(|code| *code != home);
+    for (code, rate) in others().filter_map(|code| Some((code, rates.rate(code, home)?))) {
+        let value = amount * rate;
+        out.push(row(format!("{} = {}", money(code, &amount_text), money(home, &format(value))), value));
     }
-    for (code, sign) in CURRENCIES {
-        let value = amount / rates.kzt[code];
-        out.push(row(format!("{amount_text} ₸ = {sign}{} {code}", format(value)), value));
+    for (code, rate) in others().filter_map(|code| Some((code, rates.rate(home, code)?))) {
+        let value = amount * rate;
+        out.push(row(format!("{} = {}", money(home, &amount_text), money(code, &format(value))), value));
+    }
+    if out.is_empty() {
+        return note(&t!("No rate for {} in the bank's list", home));
     }
     out
 }
@@ -635,7 +643,7 @@ mod tests {
     use super::*;
 
     fn src<'a>(clips: &'a [String], emojis: &'a [&'static str], frec: &'a HashMap<String, u32>) -> Sources<'a> {
-        Sources { apps: &[], windows: &[], frecency: frec, clips, emojis, math: "4", rates: None, rates_note: "", scripts: &[] }
+        Sources { apps: &[], windows: &[], frecency: frec, clips, emojis, math: "4", rates: None, rates_note: "", home: "KZT", currencies: &[], scripts: &[] }
     }
 
     fn kinds(items: &[Item]) -> Vec<String> {
@@ -650,7 +658,8 @@ mod tests {
             date: "06.12.2026".into(),
             kzt: [("USD", 500.0), ("EUR", 550.0), ("CNY", 70.0)].map(|(k, v)| (k.to_owned(), v)).into_iter().collect(),
         };
-        let with = Sources { rates: Some(&rates), ..s };
+        let codes = ["USD", "EUR", "CNY"].map(String::from);
+        let with = Sources { rates: Some(&rates), currencies: &codes, ..s };
         let items = query("$100", &with);
         let names: Vec<&str> = items.iter().take(6).map(|i| i.name.as_str()).collect();
         assert_eq!(names[0], "$100 USD = 50\u{202f}000 ₸");
@@ -659,6 +668,10 @@ mod tests {
         assert_eq!(names[4], "100 ₸ = €0.1818 EUR");
         assert_eq!(kinds(&items[6..]), ["Web search"]);
         assert!(!wants_math("$100"));
+        // Any other home currency: the same rows through the tenge, without itself.
+        let dollars = Sources { home: "USD", ..with };
+        let names: Vec<String> = query("$110", &dollars).into_iter().take(4).map(|i| i.name).collect();
+        assert_eq!(names, ["€110 EUR = $121 USD", "¥110 CNY = $15.40 USD", "$110 USD = €100 EUR", "$110 USD = ¥785.71 CNY"]);
         // Without rates a single row says why; `$ls` stays a command.
         assert_eq!(query("$100", &s)[0].kind, "Currency");
         assert_eq!(kinds(&query("$ls", &s)), ["Command", "Web search"]);

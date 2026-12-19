@@ -3,8 +3,8 @@
 # folder and then ~/Pictures/Wallpapers. `pick` chooses one in
 # fuzzel instead. `set [PATH] [--mode dark|light]` applies PATH (yamato's
 # wallpaper panel, Ctrl+Super+T); without PATH ii's switcher asks for a file.
-# Without awww (the laptop) the path goes to the illogical-impulse config that
-# live-wallpaper.service reads, and that restarts. `konachan [--mode …]` downloads
+# Without awww the path goes to the illogical-impulse config, when there is one,
+# and its live-wallpaper.service restarts. `konachan [--mode …]` downloads
 # a random safe-rated picture at least the size of the largest monitor from
 # konachan.net into ~/Pictures/Wallpapers/konachan (the last 10 are kept).
 set -euo pipefail
@@ -36,8 +36,8 @@ save_ii_wallpaper() {
     fi
 }
 
-# The laptop's on-style hook restarts its wallpaper service immediately
-# after this. Previewing a theme never invokes the hook.
+# For an on-style hook that restarts a wallpaper service right after this.
+# Previewing a style never runs the hook.
 if [[ ${1:-} == sync-theme ]]; then
     [[ -n $style && $style == "${2:-}" ]] || exit 0
     image=$(yamato-msg background still)

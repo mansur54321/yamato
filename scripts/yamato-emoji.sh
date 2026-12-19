@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Emoji picker, the copy mode of Hyprland's Super+Period fallback: pick an emoji
 # in fuzzel and it lands in the clipboard. The list below comes from
-# ~/.config/hypr/hyprland/scripts/fuzzel-emoji.sh (end-4/dots-hyprland).
+# fuzzel-emoji.sh of end-4/dots-hyprland (GPL-3.0).
 set -euo pipefail
 
 main() {

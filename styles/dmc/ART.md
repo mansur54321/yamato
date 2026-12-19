@@ -1,10 +1,10 @@
-# Dmc · обои
+# Dmc · wallpapers
 
-Названия файлов даны для навигации. Даты соответствуют публикации оригинала на сайте.
+The file titles are only for navigation. The dates are when the original was published on the source site.
 
-| Работа | Размер | Дата | Источник |
+| Work | Size | Date | Source |
 |---|---|---|---|
-| Крылья | 2560×1080 | 2019-03-18 | [Wallhaven mdzmg9](https://wallhaven.cc/w/mdzmg9) |
-| Неоновый город | 6399×3600 | 2019-03-03 | [Wallhaven 73911e](https://wallhaven.cc/w/73911e) |
-| Неро | 3840×2160 | 2018-06-16 | [Wallhaven wyoqjq](https://wallhaven.cc/w/wyoqjq) |
-| Красный горизонт | 3840×2160 | 2019-03-06 | [Wallhaven 3935xy](https://wallhaven.cc/w/3935xy) |
+| Wings | 2560×1080 | 2019-03-18 | [Wallhaven mdzmg9](https://wallhaven.cc/w/mdzmg9) |
+| Neon City | 6399×3600 | 2019-03-03 | [Wallhaven 73911e](https://wallhaven.cc/w/73911e) |
+| Nero | 3840×2160 | 2018-06-16 | [Wallhaven wyoqjq](https://wallhaven.cc/w/wyoqjq) |
+| Red Horizon | 3840×2160 | 2019-03-06 | [Wallhaven 3935xy](https://wallhaven.cc/w/3935xy) |

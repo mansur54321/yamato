@@ -10,7 +10,6 @@
 # upload is 2160p, but measured it holds no more than about 720p (scaled down
 # to that and back up it differs by 55 dB PSNR); 1080p keeps all of it, and
 # the card scales it to the screen at a quarter less CPU than 1440p.
-# The 1440p clip made before 08.12.2026: ~/.cache/yamato/shinigami/opening-1440-20261208.mp4
 # The clip is not in the repository; this script makes it again.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

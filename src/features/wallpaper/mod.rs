@@ -1268,7 +1268,8 @@ pub(super) fn title(name: &str) -> &str {
     match name {
         "room.jpg" => t!("Winter evening"),
         "street.jpg" => t!("Snowy street"),
-        _ => name.split_once(" - ").map_or(name, |(label, _)| label),
+        // A bundled print is named in the catalog; any other file shows its own name.
+        _ => crate::i18n::tr_ctx("wallpaper", name.split_once(" - ").map_or(name, |(label, _)| label)),
     }
 }
 

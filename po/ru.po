@@ -535,6 +535,12 @@ msgstr "Язык"
 msgid "auto, en or ru. Applies after a restart"
 msgstr "auto, en или ru. Применяется после перезапуска"
 
+msgid "Home currency"
+msgstr "Домашняя валюта"
+
+msgid "For $100 in the search: auto, or a code such as USD or EUR"
+msgstr "Для $100 в поиске: auto или код, например USD или EUR"
+
 msgid "Clock and player"
 msgstr "Часы и плеер"
 
@@ -1721,6 +1727,12 @@ msgstr "Нацбанк РК не ответил"
 msgid "Loading today's rates…"
 msgstr "Загружаю курс на сегодня…"
 
+msgid "No rate for {} in the bank's list"
+msgstr "В списке банка нет курса {}"
+
+msgid "Currency · NBK {}"
+msgstr "Валюта · НБ РК {}"
+
 msgid "Nothing found"
 msgstr "Ничего не найдено"
 
@@ -2401,3 +2413,339 @@ msgstr "VPN  ·  активных туннелей — {}"
 
 msgid "VPN  ·  profiles and connections"
 msgstr "VPN  ·  профили и подключения"
+
+# styles/*/walls: the bundled wallpapers, named by the part of the file name
+# before " - ".
+msgctxt "wallpaper"
+msgid "Above the Clouds"
+msgstr "Выше облаков"
+
+msgctxt "wallpaper"
+msgid "Apple"
+msgstr "Яблоко"
+
+msgctxt "wallpaper"
+msgid "Behind the Glass"
+msgstr "За стеклом"
+
+msgctxt "wallpaper"
+msgid "Black Notebook"
+msgstr "Чёрная тетрадь"
+
+msgctxt "wallpaper"
+msgid "City Lines"
+msgstr "Линии города"
+
+msgctxt "wallpaper"
+msgid "Constellation"
+msgstr "Созвездие"
+
+msgctxt "wallpaper"
+msgid "Crossing in the Rain"
+msgstr "Переход под дождём"
+
+msgctxt "wallpaper"
+msgid "Double"
+msgstr "Двойник"
+
+msgctxt "wallpaper"
+msgid "Far Shore"
+msgstr "Дальний берег"
+
+msgctxt "wallpaper"
+msgid "First Night of the Year"
+msgstr "Первая ночь года"
+
+msgctxt "wallpaper"
+msgid "First Sound"
+msgstr "Первый звук"
+
+msgctxt "wallpaper"
+msgid "Flooded Garden"
+msgstr "Затопленный сад"
+
+msgctxt "wallpaper"
+msgid "Forest at Midnight"
+msgstr "Лес в полночь"
+
+msgctxt "wallpaper"
+msgid "Frequency"
+msgstr "Частота"
+
+msgctxt "wallpaper"
+msgid "Island in the Sky"
+msgstr "Остров в небе"
+
+msgctxt "wallpaper"
+msgid "Lantern in the Snow"
+msgstr "Фонарь в снегу"
+
+msgctxt "wallpaper"
+msgid "Last Train"
+msgstr "Последний поезд"
+
+msgctxt "wallpaper"
+msgid "Maple Outside the Window"
+msgstr "Клён за окном"
+
+msgctxt "wallpaper"
+msgid "Milky Way"
+msgstr "Млечный путь"
+
+msgctxt "wallpaper"
+msgid "Neon City"
+msgstr "Неоновый город"
+
+msgctxt "wallpaper"
+msgid "Nero"
+msgstr "Неро"
+
+msgctxt "wallpaper"
+msgid "Night Flight"
+msgstr "Ночной полёт"
+
+msgctxt "wallpaper"
+msgid "Piano by the Window"
+msgstr "Рояль у окна"
+
+msgctxt "wallpaper"
+msgid "Quiet Shore"
+msgstr "Тихий берег"
+
+msgctxt "wallpaper"
+msgid "Red City"
+msgstr "Красный город"
+
+msgctxt "wallpaper"
+msgid "Red Horizon"
+msgstr "Красный горизонт"
+
+msgctxt "wallpaper"
+msgid "Shadow"
+msgstr "Тень"
+
+msgctxt "wallpaper"
+msgid "Shrine at Dusk"
+msgstr "Храм в сумерках"
+
+msgctxt "wallpaper"
+msgid "Sleeping City"
+msgstr "Спящий город"
+
+msgctxt "wallpaper"
+msgid "Spring on Paper"
+msgstr "Весна на бумаге"
+
+msgctxt "wallpaper"
+msgid "Starry Lake"
+msgstr "Звёздное озеро"
+
+msgctxt "wallpaper"
+msgid "Station"
+msgstr "Станция"
+
+msgctxt "wallpaper"
+msgid "Summer Tram"
+msgstr "Летний трамвай"
+
+msgctxt "wallpaper"
+msgid "Tower at Sunset"
+msgstr "Башня на закате"
+
+msgctxt "wallpaper"
+msgid "Under the Tree"
+msgstr "Под деревом"
+
+msgctxt "wallpaper"
+msgid "Valley"
+msgstr "Долина"
+
+msgctxt "wallpaper"
+msgid "Volcano"
+msgstr "Вулкан"
+
+msgctxt "wallpaper"
+msgid "Warm Light"
+msgstr "Тёплый свет"
+
+msgctxt "wallpaper"
+msgid "White City"
+msgstr "Белый город"
+
+msgctxt "wallpaper"
+msgid "White Noise"
+msgstr "Белый шум"
+
+msgctxt "wallpaper"
+msgid "Window to the Universe"
+msgstr "Окно во Вселенную"
+
+msgctxt "wallpaper"
+msgid "Wings"
+msgstr "Крылья"
+
+# session/niri/*.kdl: the shortcut titles (hotkey-overlay-title) of the packaged
+# niri files, as the shortcuts sheet shows them.
+msgctxt "shortcut"
+msgid "All shortcuts"
+msgstr "Все сочетания"
+
+msgctxt "shortcut"
+msgid "Applications and search"
+msgstr "Меню приложений"
+
+msgctxt "shortcut"
+msgid "Browser"
+msgstr "Браузер"
+
+msgctxt "shortcut"
+msgid "Calendar and tasks"
+msgstr "Календарь"
+
+msgctxt "shortcut"
+msgid "Clipboard history (Super+. for emoji)"
+msgstr "Буфер обмена (Super+. — эмодзи)"
+
+msgctxt "shortcut"
+msgid "Close the window"
+msgstr "Закрыть окно"
+
+msgctxt "shortcut"
+msgid "Column left / right"
+msgstr "Колонку влево / вправо"
+
+msgctxt "shortcut"
+msgid "Column narrower / wider"
+msgstr "Колонка уже / шире"
+
+msgctxt "shortcut"
+msgid "Files"
+msgstr "Файлы"
+
+msgctxt "shortcut"
+msgid "Floating / tiled"
+msgstr "Плавающее / плитка"
+
+msgctxt "shortcut"
+msgid "Focus: floating / tiled"
+msgstr "Фокус: плавающие / плитка"
+
+msgctxt "shortcut"
+msgid "Focus left / right"
+msgstr "Фокус влево / вправо"
+
+msgctxt "shortcut"
+msgid "Focus up / down (or the next workspace)"
+msgstr "Фокус вверх / вниз (иначе — рабочий стол)"
+
+msgctxt "shortcut"
+msgid "Fullscreen (with Alt: inside the window)"
+msgstr "Полный экран (с Alt — в окне)"
+
+msgctxt "shortcut"
+msgid "Kill the focused window"
+msgstr "Убить окно"
+
+msgctxt "shortcut"
+msgid "Lock"
+msgstr "Заблокировать"
+
+msgctxt "shortcut"
+msgid "Media player"
+msgstr "Плеер"
+
+msgctxt "shortcut"
+msgid "My day"
+msgstr "Мой день"
+
+msgctxt "shortcut"
+msgid "Notifications"
+msgstr "Уведомления"
+
+msgctxt "shortcut"
+msgid "Overview"
+msgstr "Обзор"
+
+msgctxt "shortcut"
+msgid "Previous / next workspace"
+msgstr "Предыдущий / следующий стол"
+
+msgctxt "shortcut"
+msgid "Record a region without sound"
+msgstr "Запись области без звука"
+
+msgctxt "shortcut"
+msgid "Recording: choose region and sound"
+msgstr "Запись · выбор области и звука"
+
+msgctxt "shortcut"
+msgid "Record the screen with system sound"
+msgstr "Запись экрана со звуком системы"
+
+msgctxt "shortcut"
+msgid "Record the screen with system sound and microphone"
+msgstr "Запись экрана с системой и микрофоном"
+
+msgctxt "shortcut"
+msgid "Screenshot of a region"
+msgstr "Снимок области"
+
+msgctxt "shortcut"
+msgid "Screenshot to the clipboard (with Ctrl: to a file)"
+msgstr "Снимок экрана в буфер (с Ctrl — в файл)"
+
+msgctxt "shortcut"
+msgid "Session menu"
+msgstr "Меню сеанса"
+
+msgctxt "shortcut"
+msgid "Show or hide the bar"
+msgstr "Показать или скрыть панель"
+
+msgctxt "shortcut"
+msgid "Style picker"
+msgstr "Выбор темы"
+
+msgctxt "shortcut"
+msgid "System monitor"
+msgstr "Системный монитор"
+
+msgctxt "shortcut"
+msgid "Terminal"
+msgstr "Терминал"
+
+msgctxt "shortcut"
+msgid "Text from the screen (A for Google Lens)"
+msgstr "Распознать текст (A — Google Lens)"
+
+msgctxt "shortcut"
+msgid "Wallpaper gallery"
+msgstr "Галерея обоев"
+
+msgctxt "shortcut"
+msgid "Widget overlay"
+msgstr "Игровой оверлей"
+
+msgctxt "shortcut"
+msgid "Window into the column on the left / right"
+msgstr "Окно в колонку слева / справа"
+
+msgctxt "shortcut"
+msgid "Window to the previous / next workspace"
+msgstr "Окно на предыдущий / следующий стол"
+
+msgctxt "shortcut"
+msgid "Window to workspace 1…10"
+msgstr "Окно на стол 1…10"
+
+msgctxt "shortcut"
+msgid "Window up / down"
+msgstr "Окно вверх / вниз"
+
+msgctxt "shortcut"
+msgid "Workspace 1…10"
+msgstr "Рабочий стол 1…10"
+
+msgctxt "shortcut"
+msgid "Yamato settings"
+msgstr "Настройки Yamato"

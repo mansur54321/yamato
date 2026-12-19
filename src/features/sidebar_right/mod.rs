@@ -236,7 +236,7 @@ fn reload(shell: &Shell) {
     {
         log::warn!("sidebar_right: hyprctl reload: {e}");
     }
-    // Its own unit: under Hyprland that is yamato-desktop.service, and restarting
+    // Its own unit: under Hyprland that is yamato-hyprland.service, and restarting
     // yamato.service there would start a second shell.
     if !util::restart_self() {
         log::warn!("sidebar_right: not in a systemd unit, not restarting");

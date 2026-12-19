@@ -365,10 +365,10 @@ enum Print { Frequency, Porcelain, Sound, Stars, Other }
 
 fn print(path: &Path) -> Print {
     match path.file_name().and_then(|n| n.to_str()) {
-        Some("Частота - 204407.png") => Print::Frequency,
-        Some("Белый шум - 302716.jpg") => Print::Porcelain,
-        Some("Первый звук - 209351.png") => Print::Sound,
-        Some("Созвездие - 289198.jpg") => Print::Stars,
+        Some("Frequency - 204407.png") => Print::Frequency,
+        Some("White Noise - 302716.jpg") => Print::Porcelain,
+        Some("First Sound - 209351.png") => Print::Sound,
+        Some("Constellation - 289198.jpg") => Print::Stars,
         _ => Print::Other,
     }
 }

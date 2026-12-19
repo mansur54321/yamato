@@ -1,5 +1,5 @@
-//! Spring animations on the GTK frame clock, i.e. at the monitor's refresh rate
-//! (200 Hz on DP-1). A spring only holds a tick callback while it moves, so idle
+//! Spring animations on the GTK frame clock, i.e. at the monitor's refresh rate.
+//! A spring only holds a tick callback while it moves, so idle
 //! UI renders nothing.
 
 use std::cell::{Cell, RefCell};

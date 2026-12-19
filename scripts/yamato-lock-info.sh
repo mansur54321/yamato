@@ -199,6 +199,8 @@ type)
             file=$styles_dir/$cur_style/rules.txt
         fi
     fi
+    # notes.ru.txt beside notes.txt holds the same lines in the interface language.
+    [[ -n ${YAMATO_LANG:-} && -r ${file%.txt}.$YAMATO_LANG.txt ]] && file=${file%.txt}.$YAMATO_LANG.txt
     if [[ -r $file ]]; then
         mapfile -t own < <(grep -v '^[[:space:]]*\(#\|$\)' "$file")
         ((${#own[@]})) && notes=("${own[@]}")

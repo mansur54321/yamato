@@ -1,10 +1,10 @@
-# Ii · обои
+# Ii · wallpapers
 
-Названия файлов даны для навигации. Даты соответствуют публикации оригинала на сайте.
+The file titles are only for navigation. The dates are when the original was published on the source site.
 
-| Работа | Размер | Дата | Источник |
+| Work | Size | Date | Source |
 |---|---|---|---|
-| Последний поезд | 3840×2160 | 2019-06-27 | [Konachan #284905](https://konachan.net/post/show/284905) |
-| Станция | 3840×2160 | 2019-11-06 | [Konachan #293553](https://konachan.net/post/show/293553) |
-| Летний трамвай | 4720×2333 | 2020-10-26 | [Konachan #317847](https://konachan.net/post/show/317847) |
-| Остров в небе | 3000×1800 | 2013-09-19 | [Konachan #168494](https://konachan.net/post/show/168494) |
+| Last Train | 3840×2160 | 2019-06-27 | [Konachan #284905](https://konachan.net/post/show/284905) |
+| Station | 3840×2160 | 2019-11-06 | [Konachan #293553](https://konachan.net/post/show/293553) |
+| Summer Tram | 4720×2333 | 2020-10-26 | [Konachan #317847](https://konachan.net/post/show/317847) |
+| Island in the Sky | 3000×1800 | 2013-09-19 | [Konachan #168494](https://konachan.net/post/show/168494) |

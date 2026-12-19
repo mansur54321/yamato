@@ -1,5 +1,5 @@
 -- 雪 Yuki: the look of Hyprland only (no input, monitors, binds or autostart),
--- the same picture niri.kdl draws on the laptop. A thin ice ring on the focused
+-- the same picture niri.kdl draws under niri. A thin ice ring on the focused
 -- window, soft cool shadows and frosted glass under the bar and the panels.
 hl.config({
     general = {

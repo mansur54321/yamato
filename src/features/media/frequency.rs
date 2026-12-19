@@ -27,7 +27,7 @@ use crate::features::audio::pulse::{Audio, AudioState};
 use crate::features::winter;
 use crate::style;
 
-const FILE: &str = "miku/walls/Частота - 204407.png";
+const FILE: &str = "miku/walls/Frequency - 204407.png";
 const W: usize = 4090;
 const H: usize = 2182;
 const TOP: usize = 1261;
@@ -656,7 +656,9 @@ impl Wall {
             let path = style::styles_dir().join(design.file);
             let width = (size.0 * size.2).clamp(800, 1800);
             let (w, h, bytes) = gio::spawn_blocking(move || {
-                let image = Pixbuf::from_file_at_scale(path, width, -1, true).ok()?;
+                let image = Pixbuf::from_file_at_scale(&path, width, -1, true)
+                    .map_err(|e| log::warn!("frequency: {}: {e}", path.display()))
+                    .ok()?;
                 let (w, h) = (image.width(), image.height());
                 let data = image.read_pixel_bytes();
                 let mut pixels = Vec::with_capacity((w * h) as usize);

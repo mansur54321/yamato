@@ -957,7 +957,7 @@ mod tests {
 
     #[test]
     fn rows_fill_without_holes() {
-        // The laptop's: network, bluetooth, night light, then seven small ones.
+        // Network, bluetooth, night light, then seven small ones.
         let sizes = [2, 2, 2, 1, 1, 1, 1, 1, 1, 1];
         let placed = pack(&sizes, 5, true);
         assert_eq!(&placed[..4], &[(0, 0, 2), (2, 0, 2), (0, 1, 2), (4, 0, 1)]);

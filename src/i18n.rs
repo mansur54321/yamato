@@ -466,6 +466,23 @@ msgstr "две "
                 });
             }
         }
+        // The bundled wallpapers: "Title - source id.ext", the title shown in the gallery.
+        let styles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("styles");
+        for style in std::fs::read_dir(styles).unwrap().flatten() {
+            for wall in std::fs::read_dir(style.path().join("walls")).into_iter().flatten().flatten() {
+                if let Some((title, _)) = wall.file_name().to_string_lossy().split_once(" - ") {
+                    keys.insert(format!("wallpaper{CONTEXT}{title}"));
+                }
+            }
+        }
+        // The shortcut titles of the packaged niri files, shown on the shortcuts sheet.
+        let niri = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("session/niri");
+        for file in ["yamato.kdl", "config.kdl"] {
+            let text = std::fs::read_to_string(niri.join(file)).unwrap();
+            for part in text.split("hotkey-overlay-title=\"").skip(1) {
+                keys.insert(format!("shortcut{CONTEXT}{}", part.split('"').next().unwrap()));
+            }
+        }
         for (lang, _) in CATALOGS {
             let catalog = catalog(lang).unwrap();
             let missing: Vec<_> = keys.iter().filter(|k| !catalog.text.contains_key(*k)).collect();

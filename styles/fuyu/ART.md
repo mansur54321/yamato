@@ -1,10 +1,10 @@
-# Fuyu · обои
+# Fuyu · wallpapers
 
-Названия файлов даны для навигации. Даты соответствуют публикации оригинала на сайте.
+The file titles are only for navigation. The dates are when the original was published on the source site.
 
-| Работа | Размер | Дата | Источник |
+| Work | Size | Date | Source |
 |---|---|---|---|
-| Тёплый свет | 3200×1800 | 2016-02-02 | [Konachan #214422](https://konachan.net/post/show/214422) |
-| Клён за окном | 3236×2000 | 2017-08-26 | [Konachan #248890](https://konachan.net/post/show/248890) |
+| Warm Light | 3200×1800 | 2016-02-02 | [Konachan #214422](https://konachan.net/post/show/214422) |
+| Maple Outside the Window | 3236×2000 | 2017-08-26 | [Konachan #248890](https://konachan.net/post/show/248890) |
 
-В подборку также входят файлы `room.jpg` и `street.jpg` из исходного набора Fuyu. Их авторство не установлено, исходные файлы оставлены без изменений.
+The set also includes `room.jpg` and `street.jpg`, generated for this style with Google Gemini; the prompts and scripts are in [gen/](gen/README.md).

@@ -300,7 +300,8 @@ fn niri_columns(text: &str) -> Vec<Section> {
         if !rest.starts_with('"') { continue; }
         let Some(title) = quoted_strings(rest).into_iter().next().filter(|t| !t.is_empty()) else { continue };
         let Some(combo) = prefix.split_whitespace().next() else { continue };
-        let Some(binding) = lua_combo_to_bind(combo, &title) else { continue };
+        // The packaged titles are in the catalog; a user's own title shows as written.
+        let Some(binding) = lua_combo_to_bind(combo, crate::i18n::tr_ctx("shortcut", &title)) else { continue };
         if line.contains("yamato-") { shell.push(binding); }
         else if line.contains("spawn") { apps.push(binding); }
         else { desktop.push(binding); }
@@ -758,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn laptop_global_shortcuts_are_visible_but_vm_shortcuts_are_not() {
+    fn global_shortcuts_are_visible_but_vm_shortcuts_are_not() {
         let lua = r#"hl.bind("ALT + SUPER + W", hl.dsp.exec_cmd("yamato-msg toggle styles"), { description = "Темы" })"#;
         let cols = active_columns(r#"[
             {"key":"W","modmask":72,"description":"Темы","arg":"649","submap":"global"},

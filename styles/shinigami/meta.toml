@@ -1,7 +1,7 @@
 # 死神 Shinigami · use the bundled scene or choose a print in the picker.
 title = "死神 Shinigami"
 emblem = "死"
-wallpaper = "walls/Яблоко - nkjxmq.jpg"
+wallpaper = "walls/Apple - nkjxmq.jpg"
 transition = "fade"
 transition_duration = 1.0
 radius = 4.0

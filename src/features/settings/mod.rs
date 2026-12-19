@@ -83,6 +83,14 @@ fn groups() -> Vec<(&'static str, Vec<Field>)> {
                     text("auto"),
                 ),
                 f(
+                    "search",
+                    "currency",
+                    t!("Home currency"),
+                    t!("For $100 in the search: auto, or a code such as USD or EUR"),
+                    Text,
+                    text("auto"),
+                ),
+                f(
                     "bar",
                     "desktop",
                     t!("Clock and player"),

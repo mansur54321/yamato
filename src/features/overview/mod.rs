@@ -583,6 +583,7 @@ impl State {
         let math = self.math.borrow();
         let scripts = self.scripts.borrow();
         let rates = self.rates.borrow();
+        let (home, currencies) = rates::currencies();
         let rates_note = if self.rates_failed.get() { t!("The National Bank of Kazakhstan did not respond") } else { t!("Loading today's rates…") };
         let src = search::Sources {
             apps: &apps,
@@ -593,6 +594,8 @@ impl State {
             math: &math,
             rates: rates.as_ref(),
             rates_note,
+            home: &home,
+            currencies: &currencies,
             scripts: &scripts,
         };
         search::query(text, &src)

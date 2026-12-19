@@ -3,8 +3,9 @@
 # version). `apps.sh on` saves the current look, then puts on paper: adw-gtk3 +
 # gtk.css for GTK, the style's colour scheme for Qt/KDE, its grey icon theme,
 # prefer-light or prefer-dark (browsers, Electron, libadwaita follow it), the
-# kami theme for opencode and Claude Code's palette-only theme. `apps.sh off` puts the saved look back. The laptop's
-# on-style hook calls it. The style directory's apps.env names its pieces.
+# kami theme for opencode and Claude Code's palette-only theme. `apps.sh off`
+# puts the saved look back. The on-style hook calls it once you uncomment the
+# lines there. The style directory's apps.env names its pieces.
 set -u
 here=$(dirname "${BASH_SOURCE[0]}")
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}

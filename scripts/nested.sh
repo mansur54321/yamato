@@ -20,7 +20,7 @@
 #   nested.sh session <script>   run a whole script under one lock (see below)
 #
 # `session` sources the given bash script with the functions msg/niri/shot/run/stop/
-# bus/keys/pointer available and the lock held, so agents can run a full scenario
+# bus/keys/pointer available and the lock held, so a test can run a full scenario
 # atomically. Synthetic input reaches only the nested niri, never the host.
 #
 # With YAMATO_PRIVATE_BUS=1, `run` puts yamato on a private session bus (unit

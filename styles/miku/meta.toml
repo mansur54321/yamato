@@ -1,7 +1,7 @@
 title = "初音ミク Miku"
 emblem = "初音ミク"
 split = true
-wallpaper = "walls/Созвездие - 289198.jpg"
+wallpaper = "walls/Constellation - 289198.jpg"
 transition = "fade"
 transition_duration = 0.55
 radius = 17.0

@@ -4,7 +4,7 @@ title = "ii"
 # picker and in any style without Material Symbols.
 emblem = "✦"
 ii_bar = true
-wallpaper = "walls/Последний поезд - 284905.png"
+wallpaper = "walls/Last Train - 284905.png"
 radius = 23.0
 bar_radius = 17.0
 material = "~/.local/state/quickshell/user/generated/colors.json"

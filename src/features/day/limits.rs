@@ -158,7 +158,7 @@ fn parse_claude_oauth_usage(data: &Value, plan: String) -> Account {
     Account { title: "Claude".into(), note: t!("{} · active", plan), active: true, hours, week }
 }
 
-/// Fallback when `cswap` is not installed (e.g. single-account laptop): reads
+/// Fallback when `cswap` is not installed (a single account): reads
 /// Claude Code's own `~/.claude/.credentials.json` and queries Anthropic's OAuth usage endpoint.
 fn read_claude_direct() -> Option<Account> {
     let creds_path = PathBuf::from(std::env::var_os("HOME")?).join(".claude/.credentials.json");

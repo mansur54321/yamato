@@ -230,7 +230,7 @@ mod tests {
     fn local_seasons_cross_calendar_year() {
         let north = [Winter, Winter, Spring, Spring, Spring, Summer, Summer, Summer, Autumn, Autumn, Autumn, Winter];
         for i in 0..12 {
-            assert_eq!(Season::at(i as u32 + 1, 35.7), north[i]);
+            assert_eq!(Season::at(i as u32 + 1, 52.5), north[i]);
             assert_eq!(Season::at(i as u32 + 1, -33.9), north[(i + 6) % 12]);
         }
     }

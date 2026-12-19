@@ -603,6 +603,7 @@ pub fn read_meta(name: &str) -> Result<Meta, String> {
     meta.chosen = std::fs::read_to_string(background_file(name)).ok().map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_file());
     resolve_scene(&mut meta, &dir);
+    drop_missing_slides(&mut meta);
     Ok(meta)
 }
 
@@ -654,6 +655,18 @@ fn resolve_scene(meta: &mut Meta, dir: &Path) {
     });
 }
 
+/// Leaves out the slides whose clip or picture is not on disk, so that a style
+/// shipped without its clip (shinigami's is made by clips/make.sh) shows its
+/// wallpaper instead of a scene that cannot play.
+fn drop_missing_slides(meta: &mut Meta) {
+    let Some(scene) = &mut meta.scene else { return };
+    let all = scene.slides.len();
+    scene.slides.retain(|slide| [&slide.video, &slide.image].into_iter().flatten().all(|p| p.exists()));
+    if scene.slides.len() < all {
+        log::info!("scene: {} of {all} slides left out, their files are not there", all - scene.slides.len());
+    }
+}
+
 /// The scene of the style `name`, read from its meta.toml alone (the scene's
 /// own process does not load styles).
 pub fn scene_of(name: &str) -> Result<Option<Scene>, String> {
@@ -664,6 +677,7 @@ pub fn scene_of(name: &str) -> Result<Option<Scene>, String> {
     let text = std::fs::read_to_string(dir.join("meta.toml")).map_err(|e| format!("style `{name}`: meta.toml: {e}"))?;
     let mut meta = toml::from_str::<Meta>(&text).map_err(|e| format!("style `{name}`: meta.toml: {e}"))?;
     resolve_scene(&mut meta, &dir);
+    drop_missing_slides(&mut meta);
     Ok(meta.scene)
 }
 
@@ -688,13 +702,39 @@ fn resolve(dir: &Path, path: &Path) -> PathBuf {
     dir.join(path)
 }
 
+/// Resolves each `@[English|Русский]@` in a style's file to the part in the
+/// interface language: the second for Russian, the first otherwise. A piece that
+/// is not such a pair stays as written.
+fn localize(text: &str, russian: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("@[") {
+        let (before, token) = rest.split_at(at);
+        out.push_str(before);
+        let pair = token[2..].find("]@").map(|end| (&token[2..2 + end], &token[end + 4..]));
+        match pair.and_then(|(body, after)| Some((body.split_once('|')?, after))) {
+            Some(((english, other), after)) if !english.contains('\n') && !other.contains('\n') => {
+                out.push_str(if russian { other } else { english });
+                rest = after;
+            }
+            _ => {
+                out.push_str("@[");
+                rest = &token[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Rewrites `current` from the style; files the style lacks become empty so
 /// nothing of the previous style lingers.
 fn export(dir: &Path, current: &Path) {
     let dir_str = dir.to_string_lossy();
+    let russian = crate::i18n::lang() == "ru";
     for (src, dst) in EXPORTS {
         let text = std::fs::read_to_string(dir.join(src)).unwrap_or_default();
-        let text = text.replace("@STYLE_DIR@", &dir_str);
+        let text = localize(&text.replace("@STYLE_DIR@", &dir_str), russian);
         if let Err(e) = util::write_atomic(&current.join(dst), text.as_bytes()) {
             log::warn!("export {dst}: {e}");
         }
@@ -817,7 +857,7 @@ pub(crate) fn displayed_image(output: Option<&str>) -> Option<PathBuf> {
     wallpaper_entry(output).map(|(_, image)| image)
 }
 
-/// The file to monitor and the path it describes. The laptop's swaybg /
+/// The file to monitor and the path it describes. Without awww, a swaybg /
 /// mpvpaper service shares one ii setting across all outputs.
 pub(crate) fn wallpaper_entry(output: Option<&str>) -> Option<(PathBuf, PathBuf)> {
     if glib::find_program_in_path("awww").is_none() {
@@ -877,6 +917,18 @@ fn run_awww(argv: Vec<String>, request: u64, attempts: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_style_file_carries_its_text_in_both_languages() {
+        let conf = "placeholder_text = @[password|пароль]@\nfail_text = <b>@[cold ($ATTEMPTS)|холодно ($ATTEMPTS)]@</b>\n";
+        assert_eq!(localize(conf, false), "placeholder_text = password\nfail_text = <b>cold ($ATTEMPTS)</b>\n");
+        assert_eq!(localize(conf, true), "placeholder_text = пароль\nfail_text = <b>холодно ($ATTEMPTS)</b>\n");
+        // Only a closed pair on one line is a token.
+        for plain in ["text = cmd[update:1000] date", "a @[b]@ c", "mail@[host", "@[one|\ntwo]@", ""] {
+            assert_eq!(localize(plain, true), plain);
+        }
+        assert_eq!(localize("@[a|b]@@[c|d]@", false), "ac");
+    }
 
     #[test]
     fn layout_is_selected_by_each_theme_without_writing_the_global_bar() {

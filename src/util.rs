@@ -89,7 +89,7 @@ pub fn may_own_bus_names() -> bool {
 }
 
 /// Restarts the systemd user unit yamato runs in: yamato.service under niri,
-/// yamato-desktop.service under Hyprland. False when it runs outside a unit.
+/// yamato-hyprland.service under Hyprland. False when it runs outside a unit.
 pub fn restart_self() -> bool {
     let Some(unit) = std::fs::read_to_string("/proc/self/cgroup").ok().and_then(|c| own_unit(&c)) else {
         return false;
@@ -98,7 +98,7 @@ pub fn restart_self() -> bool {
     true
 }
 
-/// The unit in a cgroup v2 line: "0::/user.slice/…/session.slice/yamato-desktop.service".
+/// The unit in a cgroup v2 line: "0::/user.slice/…/session.slice/yamato-hyprland.service".
 fn own_unit(cgroup: &str) -> Option<String> {
     let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
     let unit = path.rsplit('/').next()?;
@@ -345,8 +345,8 @@ mod tests {
 
     #[test]
     fn own_unit_from_cgroup() {
-        let line = "0::/user.slice/user-1000.slice/user@1000.service/session.slice/yamato-desktop.service\n";
-        assert_eq!(own_unit(line).as_deref(), Some("yamato-desktop.service"));
+        let line = "0::/user.slice/user-1000.slice/user@1000.service/session.slice/yamato-hyprland.service\n";
+        assert_eq!(own_unit(line).as_deref(), Some("yamato-hyprland.service"));
         assert_eq!(own_unit("0::/user.slice/user-1000.slice/session-2.scope\n"), None);
     }
 

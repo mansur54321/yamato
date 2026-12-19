@@ -99,7 +99,7 @@ const CHOICES: [Choice; 8] = [
         glyph: "管",
         title: m!("Open the system monitor"),
         label: m!("Processes"),
-        // ii's apps.taskManager (plasma-systemmonitor) is not installed here.
+        // ii's apps.taskManager is plasma-systemmonitor; Mission Center is the GTK one.
         command: Command::Sh("missioncenter"),
         confirm: false,
     },

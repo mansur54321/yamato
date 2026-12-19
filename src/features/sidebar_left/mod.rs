@@ -1,6 +1,5 @@
-//! quickshell ii's left sidebar, with a system monitor in place of the booru tab
-//! (the user's ii has AI chat and the translator turned off, so Anime was its only
-//! tab). Sampled every two seconds while open and not at all while closed.
+//! quickshell ii's left sidebar, with a system monitor in place of its AI chat,
+//! translator and booru tabs. Sampled every two seconds while open and not at all while closed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

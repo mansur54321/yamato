@@ -359,14 +359,14 @@ def city(s):
 
 
 SCENES = {  # name: (scene, kwargs, seed, title)
-    "day-1-mountains": (mountains, {}, 11, "горы"),
-    "day-2-sea": (sea, {}, 31, "маяк"),
-    "day-3-forest": (forest, {}, 41, "лес"),
-    "day-4-dunes": (dunes, {}, 51, "дюны"),
-    "day-5-tree": (tree, {}, 61, "дерево"),
-    "night-1-city": (city, {}, 71, "город"),
-    "night-2-moon": (sea, {"night": True}, 32, "луна"),
-    "night-3-stars": (mountains, {"night": True}, 12, "млечный путь"),
+    "day-1-mountains": (mountains, {}, 11, "mountains"),
+    "day-2-sea": (sea, {}, 31, "lighthouse"),
+    "day-3-forest": (forest, {}, 41, "forest"),
+    "day-4-dunes": (dunes, {}, 51, "dunes"),
+    "day-5-tree": (tree, {}, 61, "tree"),
+    "night-1-city": (city, {}, 71, "city"),
+    "night-2-moon": (sea, {"night": True}, 32, "moon"),
+    "night-3-stars": (mountains, {"night": True}, 12, "milky way"),
 }
 
 

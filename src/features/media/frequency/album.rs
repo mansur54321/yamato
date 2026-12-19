@@ -24,70 +24,70 @@ impl Design {
 }
 
 pub(super) static PRINTS: &[Design] = &[
-    print("akane/walls/Башня на закате - 266186.jpg", (4224, 2376), m!("Tower lighting and lights in the windows"), tower)
+    print("akane/walls/Tower at Sunset - 266186.jpg", (4224, 2376), m!("Tower lighting and lights in the windows"), tower)
         .trace(|[r, g, b]| (r.max(g).max(b) - 121) * 3),
-    print("akane/walls/Красный город - 247074.jpg", (2646, 1488), m!("Light in the upside-down city"), city)
+    print("akane/walls/Red City - 247074.jpg", (2646, 1488), m!("Light in the upside-down city"), city)
         .trace(|[r, g, b]| (r - g.max(b) - 21) * 3),
-    print("akane/walls/Ночной полёт - 321329.jpg", (6000, 3000), m!("Neon and light trails"), flight)
+    print("akane/walls/Night Flight - 321329.jpg", (6000, 3000), m!("Neon and light trails"), flight)
         .trace(|[r, g, b]| (r.max(b) - g.min(b) - 20) * 2 + (r.max(b) - 170) * 2),
-    print("akane/walls/Переход под дождём - 275030.jpg", (3857, 2000), m!("Drops on umbrellas and reflections"), crossing),
-    print("dmc/walls/Красный горизонт - 3935xy.jpg", (3840, 2160), m!("Sunset light and sparks"), horizon)
+    print("akane/walls/Crossing in the Rain - 275030.jpg", (3857, 2000), m!("Drops on umbrellas and reflections"), crossing),
+    print("dmc/walls/Red Horizon - 3935xy.jpg", (3840, 2160), m!("Sunset light and sparks"), horizon)
         .trace(|[r, g, _]| (r.min(g * 3) - 117) * 2),
-    print("dmc/walls/Крылья - mdzmg9.jpg", (2560, 1080), m!("Wave from the center to the wing tips"), wings)
+    print("dmc/walls/Wings - mdzmg9.jpg", (2560, 1080), m!("Wave from the center to the wing tips"), wings)
         .trace(|[r, g, b]| (r.max(g).max(b) - r.min(g).min(b) - 30) * 3),
-    print("dmc/walls/Неоновый город - 73911e.jpg", (6399, 3600), m!("Neon, sparks and brake lights"), neon),
-    print("dmc/walls/Неро - wyoqjq.jpg", (3840, 2160), m!("Embers and street fog"), ash),
+    print("dmc/walls/Neon City - 73911e.jpg", (6399, 3600), m!("Neon, sparks and brake lights"), neon),
+    print("dmc/walls/Nero - wyoqjq.jpg", (3840, 2160), m!("Embers and street fog"), ash),
     print("fuyu/walls/room.jpg", (3840, 1629), m!("Candle, steam over the cup and fairy lights"), hearth)
         .trace(|[r, g, b]| (r - b - 24) * 3 + g - 80),
     print("fuyu/walls/street.jpg", (3840, 1629), m!("Lights in the windows and on the Christmas tree"), village),
-    print("fuyu/walls/Клён за окном - 248890.jpg", (3236, 2000), m!("Maple leaves and ripples"), maple),
-    print("fuyu/walls/Тёплый свет - 214422.png", (3200, 1800), m!("Lamp, speaker and steam over the mug"), studio),
-    print("ii/walls/Летний трамвай - 317847.jpg", (4720, 2333), m!("Headlight and glints on the rails"), tram)
+    print("fuyu/walls/Maple Outside the Window - 248890.jpg", (3236, 2000), m!("Maple leaves and ripples"), maple),
+    print("fuyu/walls/Warm Light - 214422.png", (3200, 1800), m!("Lamp, speaker and steam over the mug"), studio),
+    print("ii/walls/Summer Tram - 317847.jpg", (4720, 2333), m!("Headlight and glints on the rails"), tram)
         .trace(|[r, g, b]| (g.max(b).max(r) - 157) * 3),
-    print("ii/walls/Остров в небе - 168494.jpg", (3000, 1800), m!("Surf and clouds around the island"), island),
-    print("ii/walls/Последний поезд - 284905.png", (3840, 2160), m!("Sunset glow on the train"), train),
-    print("ii/walls/Станция - 293553.jpg", (3840, 2160), m!("Headlights and light on the platform"), platform)
+    print("ii/walls/Island in the Sky - 168494.jpg", (3000, 1800), m!("Surf and clouds around the island"), island),
+    print("ii/walls/Last Train - 284905.png", (3840, 2160), m!("Sunset glow on the train"), train),
+    print("ii/walls/Station - 293553.jpg", (3840, 2160), m!("Headlights and light on the platform"), platform)
         .trace(|[r, g, b]| (r.min(g).min(b) - 120) * 3),
-    print("kami/walls/Весна на бумаге - 276274.jpg", (3424, 1766), m!("Light through the cherry blossom and petals"), cherry),
-    print("kami/walls/Долина - 183789.jpg", (5077, 2521), m!("Loose sheets in the wind and glints in the grass"), valley),
-    print("kami/walls/Затопленный сад - 304954.jpg", (4666, 3026), m!("Petals and rings on the water"), garden),
-    print("kami/walls/Под деревом - 174968.png", (3235, 2000), m!("Falling leaves and light in the canopy"), tree),
-    print("miku/walls/Белый шум - 302716.jpg", (5730, 3125), m!("Pink arc of the headphones and the 01 mark"), porcelain)
+    print("kami/walls/Spring on Paper - 276274.jpg", (3424, 1766), m!("Light through the cherry blossom and petals"), cherry),
+    print("kami/walls/Valley - 183789.jpg", (5077, 2521), m!("Loose sheets in the wind and glints in the grass"), valley),
+    print("kami/walls/Flooded Garden - 304954.jpg", (4666, 3026), m!("Petals and rings on the water"), garden),
+    print("kami/walls/Under the Tree - 174968.png", (3235, 2000), m!("Falling leaves and light in the canopy"), tree),
+    print("miku/walls/White Noise - 302716.jpg", (5730, 3125), m!("Pink arc of the headphones and the 01 mark"), porcelain)
         .trace(|[r, g, b]| (2 * r + b - 3 * g - 37) * 5),
-    print("miku/walls/Первый звук - 209351.png", (2560, 1440), m!("Star and pink arcs"), sound)
+    print("miku/walls/First Sound - 209351.png", (2560, 1440), m!("Star and pink arcs"), sound)
         .trace(|[r, g, b]| (r.min(b) - g - 23) * 4),
-    print("miku/walls/Созвездие - 289198.jpg", (9961, 5751), m!("Star orbits and a reflection"), stars)
+    print("miku/walls/Constellation - 289198.jpg", (9961, 5751), m!("Star orbits and a reflection"), stars)
         .trace(|[r, g, b]| (b.max(r).max(g) - 96) * 3),
     print(super::FILE, (4090, 2182), m!("Wind, breath and a spectrum in the headphone"), frequency),
-    print("nagi/walls/Дальний берег - 309571.jpg", (2560, 1440), m!("Distant light and glints on the waves"), shore),
-    print("nagi/walls/Звёздное озеро - 248891.jpg", (3840, 2160), m!("Fire in the boat and rings on the lake"), lake),
-    print("nagi/walls/Рояль у окна - 310093.png", (4174, 2352), m!("Piano keys and moonlight"), piano),
-    print("nagi/walls/Храм в сумерках - 189358.jpg", (4268, 2401), m!("Paper lanterns and fireflies"), shrine),
-    print("shinigami/walls/Двойник - 95y851.png", (3840, 2160), m!("Ink shadows and feathers"), shadow)
+    print("nagi/walls/Far Shore - 309571.jpg", (2560, 1440), m!("Distant light and glints on the waves"), shore),
+    print("nagi/walls/Starry Lake - 248891.jpg", (3840, 2160), m!("Fire in the boat and rings on the lake"), lake),
+    print("nagi/walls/Piano by the Window - 310093.png", (4174, 2352), m!("Piano keys and moonlight"), piano),
+    print("nagi/walls/Shrine at Dusk - 189358.jpg", (4268, 2401), m!("Paper lanterns and fireflies"), shrine),
+    print("shinigami/walls/Double - 95y851.png", (3840, 2160), m!("Ink shadows and feathers"), shadow)
         .trace(|[r, g, b]| (75 - r.max(g).max(b)) * 8),
-    print("shinigami/walls/Тень - d5v52m.jpg", (2560, 1440), m!("Light along the outline of the letter L"), letter)
+    print("shinigami/walls/Shadow - d5v52m.jpg", (2560, 1440), m!("Light along the outline of the letter L"), letter)
         .trace(|[r, g, b]| (r.min(g).min(b) - 67) * 4),
-    print("shinigami/walls/Чёрная тетрадь - 4vgv95.jpg", (2560, 1440), m!("Red glow on the white lines"), ink)
+    print("shinigami/walls/Black Notebook - 4vgv95.jpg", (2560, 1440), m!("Red glow on the white lines"), ink)
         .trace(|[r, _, _]| (r - 110) * 2),
-    print("shinigami/walls/Яблоко - nkjxmq.jpg", (2560, 1440), m!("Light from the apple and golden rays"), apple)
+    print("shinigami/walls/Apple - nkjxmq.jpg", (2560, 1440), m!("Light from the apple and golden rays"), apple)
         .trace(|[r, g, b]| (r - g.max(b) - 40) * 3),
-    print("sumi/walls/Вулкан - 5d2pg3.jpg", (3676, 2298), m!("Snowy peak and ripples"), fuji)
+    print("sumi/walls/Volcano - 5d2pg3.jpg", (3676, 2298), m!("Snowy peak and ripples"), fuji)
         .trace(|[r, _, _]| (r - 92) * 3),
-    print("sumi/walls/Выше облаков - md3vv1.jpg", (5120, 2880), m!("Mist and silvery ridges"), peaks)
+    print("sumi/walls/Above the Clouds - md3vv1.jpg", (5120, 2880), m!("Mist and silvery ridges"), peaks)
         .trace(|[r, _, _]| (r - 84) * 3),
-    print("sumi/walls/За стеклом - pk98lm.jpg", (5000, 2571), m!("Drops on the window pane"), pane),
-    print("sumi/walls/Линии города - zx9z8j.jpg", (3840, 2160), m!("Running light on the facades"), towers)
+    print("sumi/walls/Behind the Glass - pk98lm.jpg", (5000, 2571), m!("Drops on the window pane"), pane),
+    print("sumi/walls/City Lines - zx9z8j.jpg", (3840, 2160), m!("Running light on the facades"), towers)
         .trace(|[r, _, _]| (r - 61) * 3),
-    print("yoru/walls/Млечный путь - 314510.jpg", (3000, 1800), m!("Shooting stars and light on the water"), galaxy),
-    print("yoru/walls/Окно во Вселенную - 193653.jpg", (3600, 1800), m!("Stars beyond the window frames"), cosmos)
+    print("yoru/walls/Milky Way - 314510.jpg", (3000, 1800), m!("Shooting stars and light on the water"), galaxy),
+    print("yoru/walls/Window to the Universe - 193653.jpg", (3600, 1800), m!("Stars beyond the window frames"), cosmos)
         .trace(|[r, g, b]| (b.max(g).max(r) - 48) * 4),
-    print("yoru/walls/Спящий город - 236712.jpg", (3500, 1500), m!("Moths and light from the windows"), sleeping),
-    print("yoru/walls/Тихий берег - 150952.jpg", (3035, 1358), m!("Glow of the surf"), coast),
-    print("yuki/walls/Белый город - 278969.jpg", (2897, 1225), m!("Blizzard and tower lights"), citadel)
+    print("yoru/walls/Sleeping City - 236712.jpg", (3500, 1500), m!("Moths and light from the windows"), sleeping),
+    print("yoru/walls/Quiet Shore - 150952.jpg", (3035, 1358), m!("Glow of the surf"), coast),
+    print("yuki/walls/White City - 278969.jpg", (2897, 1225), m!("Blizzard and tower lights"), citadel)
         .trace(|[r, _, _]| (192 - r) * 4),
-    print("yuki/walls/Лес в полночь - 249150.png", (2667, 1500), m!("Moonbeams and snowflakes"), forest),
-    print("yuki/walls/Первая ночь года - 289581.png", (4090, 1425), m!("Lantern light on the snow"), lanterns),
-    print("yuki/walls/Фонарь в снегу - 193589.jpg", (3000, 1687), m!("Lantern light and golden glints"), birds)
+    print("yuki/walls/Forest at Midnight - 249150.png", (2667, 1500), m!("Moonbeams and snowflakes"), forest),
+    print("yuki/walls/First Night of the Year - 289581.png", (4090, 1425), m!("Lantern light on the snow"), lanterns),
+    print("yuki/walls/Lantern in the Snow - 193589.jpg", (3000, 1687), m!("Lantern light and golden glints"), birds)
         .trace(|[r, g, b]| (r.min(g).min(b) - 161) * 3),
 ];
 
